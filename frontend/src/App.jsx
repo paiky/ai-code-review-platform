@@ -130,6 +130,7 @@ import {
   settingsSectionHasDirtyDraft
 } from './settingsNavigation.js';
 import CommandCenterPage from './command-center/CommandCenterPage.jsx';
+import AgentRuntimeDashboard from './command-center/AgentRuntimeDashboard.jsx';
 import ProjectConfigurationPage from './project-config/ProjectConfigurationPage.jsx';
 import { createVisibilityRefreshLifecycle } from './visibilityRefreshLifecycle.js';
 import {
@@ -13451,7 +13452,9 @@ function HomePage() {
     return <Navigate to={`/tasks/${legacyTaskId}`} replace />;
   }
 
-  return <CommandCenterPage />;
+  return new URLSearchParams(location.search).get('view') === 'diagnostics'
+    ? <CommandCenterPage />
+    : <AgentRuntimeDashboard />;
 }
 
 const APP_SHELL_NAV_ICONS = {

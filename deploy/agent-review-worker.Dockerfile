@@ -33,6 +33,7 @@ COPY backend-python/app/__init__.py /opt/agent-review/app/__init__.py
 COPY backend-python/app/agent_review_spike /opt/agent-review/app/agent_review_spike
 COPY backend-python/app/agent_review/__init__.py /opt/agent-review/app/agent_review/__init__.py
 COPY backend-python/app/agent_review/worker.py /opt/agent-review/app/agent_review/worker.py
+COPY backend-python/app/agent_review/worker_resources.py /opt/agent-review/app/agent_review/worker_resources.py
 COPY backend-python/app/agent_review/schemas.py /opt/agent-review/app/agent_review/schemas.py
 COPY backend-python/app/review_prompt_metadata.py /opt/agent-review/app/review_prompt_metadata.py
 COPY backend-python/app/review_severity.py /opt/agent-review/app/review_severity.py

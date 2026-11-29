@@ -96,6 +96,7 @@ class AgentReviewWorker(Base):
     capacity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     active_job_id: Mapped[int | None] = mapped_column(BigInteger)
     active_run_id: Mapped[int | None] = mapped_column(BigInteger)
+    resource_window_json: Mapped[str | None] = mapped_column(Text, deferred=True)
     started_at: Mapped[object] = mapped_column(DateTime, nullable=False)
     last_heartbeat_at: Mapped[object] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[object] = mapped_column(DateTime, nullable=False)

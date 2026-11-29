@@ -210,6 +210,7 @@ def load_runtime_projection(
             AgentReviewWorker.capacity.label("capacity"),
             AgentReviewWorker.active_job_id.label("active_job_id"),
             AgentReviewWorker.active_run_id.label("active_run_id"),
+            AgentReviewWorker.resource_window_json,
             AgentReviewWorker.last_heartbeat_at.label("last_heartbeat_at"),
         )
         .order_by(AgentReviewWorker.last_heartbeat_at.desc())
@@ -339,7 +340,23 @@ def _load_lane_running_jobs(
     *,
     project_id: int | None,
 ) -> list[dict[str, Any]]:
-    statement = _lane_job_statement().where(
+    job = CodeQualitySchedulerJob
+    worker = AgentReviewWorker
+    run = AgentReviewRun
+    # ORM-created Worker tables can inherit a different MySQL collation from the scheduler.
+    owner = job.lease_owner
+    if db.get_bind().dialect.name == "mysql":
+        owner = owner.collate("utf8mb4_unicode_ci")
+    statement = _lane_job_statement().add_columns(
+        job.lease_owner, job.lease_expires_at, job.attempt,
+        worker.last_heartbeat_at.label("owner_heartbeat"),
+        run.id.label("run_id"), run.runner_version, run.tool_summary_json,
+    ).outerjoin(worker, and_(
+        job.job_type == "AGENT_REVIEW", worker.worker_id == owner,
+        worker.active_job_id == job.id,
+    )).outerjoin(run, and_(
+        run.id == worker.active_run_id, run.scheduler_job_id == job.id, run.status == "RUNNING",
+    )).where(
         CodeQualitySchedulerJob.job_type.in_(REVIEW_JOB_TYPES),
         CodeQualitySchedulerJob.status == "RUNNING",
     )

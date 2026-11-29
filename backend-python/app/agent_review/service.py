@@ -719,6 +719,7 @@ def worker_heartbeat(db: Session, request: dict[str, Any]) -> dict[str, Any]:
         capacity=capacity,
         active_job_id=active_job_id,
         active_run_id=active_run_id,
+        resource_sample=request.get("resourceSample"),
     )
 
 

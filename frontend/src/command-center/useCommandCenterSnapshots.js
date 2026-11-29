@@ -37,7 +37,7 @@ const RESOURCE_CONFIGS = Object.freeze({
 const RESOURCE_KEYS = Object.freeze(Object.keys(RESOURCE_CONFIGS));
 
 
-export function useCommandCenterSnapshots() {
+export function useCommandCenterSnapshots({ runtimeOnly = false } = {}) {
   const [resources, setResources] = useState(createInitialResources);
   const requestRef = useRef(createKeyedValue(null));
   const timerRef = useRef(createKeyedValue(null));
@@ -47,7 +47,7 @@ export function useCommandCenterSnapshots() {
   const diagnosticsRef = useRef(createPollingDiagnostics());
 
   const syncDiagnosticAttributes = useCallback(() => {
-    const root = document.querySelector('.command-center-page');
+    const root = document.querySelector('.command-center-page, .agent-dashboard');
     if (!root) return;
     const snapshot = readPollingDiagnostics({
       diagnostics: diagnosticsRef.current,
@@ -167,8 +167,10 @@ export function useCommandCenterSnapshots() {
   }, [clearResourceTimer, syncDiagnosticAttributes]);
 
   const reload = useCallback(
-    () => Promise.all(RESOURCE_KEYS.map(resourceKey => loadResource(resourceKey))),
-    [loadResource]
+    () => runtimeOnly
+      ? loadResource('runtime')
+      : Promise.all(RESOURCE_KEYS.map(resourceKey => loadResource(resourceKey))),
+    [loadResource, runtimeOnly]
   );
   const reloadRuntime = useCallback(() => loadResource('runtime'), [loadResource]);
   const reloadGovernance = useCallback(() => loadResource('governance'), [loadResource]);

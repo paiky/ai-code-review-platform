@@ -2,6 +2,7 @@ from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from app.agent_review.worker_resources import WorkerResourceSample
 
 
 CoverageStatus = Literal["FULL", "BOUNDED"]
@@ -113,6 +114,15 @@ class WorkerSnapshot(CommandCenterSchema):
     active_run_id: int | None = Field(default=None, alias="activeRunId")
     last_heartbeat_at: datetime | None = Field(default=None, alias="lastHeartbeatAt")
     source: Literal["REGISTERED", "LEGACY"]
+    resource_sample: WorkerResourceSample | None = Field(default=None, alias="resourceSample")
+
+
+class ResourceTrendPoint(CommandCenterSchema):
+    at: datetime
+    online_count: int = Field(alias="onlineCount")
+    sampled_count: int = Field(alias="sampledCount")
+    cpu_cores: float | None = Field(alias="cpuCores")
+    memory_bytes: int | None = Field(alias="memoryBytes")
 
 
 class WorkerPoolSnapshot(CommandCenterSchema):
@@ -124,6 +134,8 @@ class WorkerPoolSnapshot(CommandCenterSchema):
     busy_count: int = Field(alias="busyCount")
     draining_count: int = Field(alias="drainingCount")
     workers: list[WorkerSnapshot] = Field(default_factory=list)
+    resource_trend: list[ResourceTrendPoint] = Field(default_factory=list, alias="resourceTrend")
+    resource_trend_bounded: bool = Field(default=False, alias="resourceTrendBounded")
 
 
 class AgentQueueSnapshot(CommandCenterSchema):
@@ -142,6 +154,11 @@ class AgentSnapshot(FlowEngineSnapshot):
     queue_metrics: AgentQueueSnapshot = Field(alias="queueMetrics")
 
 
+class GroupProgressSummary(CommandCenterSchema):
+    status_counts: dict[str, int] = Field(alias="statusCounts")
+    omitted_count: int = Field(alias="omittedCount")
+
+
 class ReviewLaneItemSnapshot(CommandCenterSchema):
     job_id: int = Field(alias="jobId")
     task_id: int = Field(alias="taskId")
@@ -157,6 +174,8 @@ class ReviewLaneItemSnapshot(CommandCenterSchema):
     provider: str | None = None
     model: str | None = None
     worker_id: str | None = Field(default=None, alias="workerId")
+    run_id: int | None = Field(default=None, alias="runId")
+    group_progress_summary: GroupProgressSummary | None = Field(default=None, alias="groupProgressSummary")
     queued_at: datetime | None = Field(default=None, alias="queuedAt")
     started_at: datetime | None = Field(default=None, alias="startedAt")
     duration_seconds: int | None = Field(default=None, alias="durationSeconds")

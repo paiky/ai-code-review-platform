@@ -33,6 +33,7 @@ from app.agent_review.schemas import (
     ContextReviewSettings,
     GroupedReviewSettings,
 )
+from app.agent_review.worker_resources import WorkerResourceSampler
 from app.agent_review_spike.budgets import (
     AgentBudgetValidationError,
     validate_agent_budgets,
@@ -578,7 +579,12 @@ def _worker_heartbeat_loop(
     activity: _WorkerActivityState,
     wake: Event | None = None,
 ) -> None:
+    sampler = WorkerResourceSampler()
     while True:
+        try:
+            sample = sampler.sample()
+        except Exception:
+            sample = None
         try:
             _post(
                 backend_url,
@@ -590,6 +596,7 @@ def _worker_heartbeat_loop(
                     "cliVersion": CLI_VERSION,
                     "capabilities": WORKER_CAPABILITIES,
                     "responsesRunnerVersion": RESPONSES_RUNNER_VERSION,
+                    **({"resourceSample": sample} if sample is not None else {}),
                     **activity.snapshot(),
                 },
             )

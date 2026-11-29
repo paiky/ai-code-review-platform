@@ -313,6 +313,7 @@ BACKEND_PORT = 容器内后端监听端口，只在 Docker 网络内使用
 
 ## 浏览器控制台与扩展噪声
 
+- 首页只剩指标卡时，先查看缺失区块的 DOM 和实际尺寸。已验证仪表盘旧类名 `.ad-title`、`.ad-panel` 与 EasyList 的元素隐藏规则重名，线上 Chrome 中标题和四个面板均为 0 × 0。仪表盘改用 `agent-runtime-` 样式前缀后，在同一 Chrome 的本地页面可见。 [EasyList](https://easylist.to/easylist/easylist.txt)
 - 控制台出现 `Immersive Translate ERROR: sync dynamic-i18n error Error: dynamic-i18n version mismatch: expected 6, got 5`，表示沉浸式翻译扩展自身运行代码与已缓存或同步的动态国际化数据版本不一致，不是平台 React、接口或运行总览异常。
 - 判断时先看错误来源：若 stack / source 为 `chrome-extension://`、`moz-extension://` 或明确包含 `Immersive Translate`，并且在禁用该站点的扩展或无扩展浏览器中不再出现，应作为浏览器环境噪声排除。不要通过修改 CSP、前端 bundle、i18n 资源或吞掉全局 console error 来掩盖扩展错误。
 - 处理顺序：先更新沉浸式翻译扩展并重新加载页面；仍存在时重载扩展或重启浏览器；只有扩展自身功能持续异常时，才按其官方反馈渠道处理。清除扩展数据或重装可能丢失个人配置，不作为默认动作。
@@ -365,6 +366,7 @@ $env:DATABASE_URL="mysql+pymysql://root:root@localhost:3306/ai_code_review?chars
 - Agent Worker 上线后若出现 `1064 ... near 'SKIP LOCKED'`，通常是后端连接到了 MySQL 5.7。Agent Job claim 在 MySQL 5.7 下必须使用带行锁的普通 `FOR UPDATE` 串行领取，在 MySQL 8.0+ 才使用 `FOR UPDATE SKIP LOCKED`；不要通过移除行锁来规避语法错误。生产仍推荐 MySQL 8.0+。
 - MySQL 5.7 不支持 `COUNT(*) OVER (...)`、`ROW_NUMBER() OVER (...)` 等窗口函数；列表接口出现 `1064 ... near '(PARTITION BY ...'` 时，先从后端实际数据库连接执行 `SELECT VERSION()`，不能用同机其它 MySQL 容器的镜像版本代替。关联摘要使用分组计数与有序、有限条数的标量子查询兼容，保留总数与预览上限，无需迁移数据库。
 - 手动 SQL 使用 `@变量` 与 `utf8mb4_unicode_ci` 列比较时，只有 `SET NAMES utf8mb4` 可能让变量采用 `utf8mb4_general_ci`，在 MySQL 5.7 报 `1267 Illegal mix of collations ... for operation '='`。`SET NAMES ... COLLATE ...` 不会追溯修改已有变量的排序规则；客户端单独重跑语句或恢复连接设置时，仅设置会话规则仍可能报错。核对目标列规则后，在比较及混合文本拼接处显式使用 `CONVERT(@变量 USING utf8mb4) COLLATE utf8mb4_unicode_ci`，创建、查询、回滚均需覆盖，不需要修改表结构；事务中报错后先在同一会话 rollback，再完整重跑。
+- Runtime 返回 500、迁移账本落后时，分别核对实际列和失败 SQL。已验证 MySQL 8.0.45 上 Worker 登记表的 `worker_id` 使用 `utf8mb4_0900_ai_ci`，调度表的 `lease_owner` 使用 `utf8mb4_unicode_ci`，两列关联时报 1267。查询在租约 owner 表达式上显式使用 MySQL 5.7 同样支持的 `utf8mb4_unicode_ci` 后恢复。
 - MySQL 5.7 的只读事务会拒绝 `EXPLAIN INSERT/UPDATE`，报 `1792 Cannot execute statement in a READ ONLY transaction`；这不能直接证明原 SQL 有误。核对语法和执行计划时可在普通会话中仅执行 `EXPLAIN`，结束后 rollback；不要为了验证语法执行实际写语句。
 
 ## GitLab 本地仓库上下文

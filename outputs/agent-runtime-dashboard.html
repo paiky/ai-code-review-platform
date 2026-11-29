@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent 运行总览 · 单页参考</title>
+<style>
+:root{color-scheme:light;--ink:#20242c;--sub:#646d7b;--line:#e4e6eb;--wash:#f6f7f9;--rose:#ff819a;--mono:"IBM Plex Mono",Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--wash);color:var(--ink);font:14px/1.5 Inter,"Microsoft YaHei",sans-serif}button{font:inherit;cursor:pointer}button:focus-visible{outline:3px solid #538ecb;outline-offset:2px}h1,h2,h3,p,dl,dd,ul{margin:0}h1{font-size:clamp(24px,3vw,33px);letter-spacing:-.06em}h2{font-size:16px;letter-spacing:-.02em}h3{font-size:14px}small,.sub{font-size:12px;color:var(--sub)}.mono,time,.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.bar{height:53px;border-bottom:1px solid var(--line);background:white;display:flex;align-items:center;gap:10px;padding-inline:max(18px,calc((100% - 1360px)/2))}.brand-mark{background:#22262e;color:white;display:grid;place-items:center;border-radius:8px;width:28px;height:28px;font:600 15px var(--mono)}.demo{margin-left:auto;color:var(--sub);font-size:12px}
+main{max-width:1408px;margin:auto;padding:22px 24px 30px}.between{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.page-head{margin-bottom:16px}.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:14px}.card,.stat{background:white;border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 5px #18283b04}.stat{padding:13px 17px}.stat dt{font-size:12px;color:var(--sub)}.stat dd{font:600 26px/1.35 var(--mono);letter-spacing:-.055em;margin-top:3px}.stat dd span{font:12px Inter,"Microsoft YaHei",sans-serif;color:var(--sub);margin-left:5px;letter-spacing:0}.card{padding:18px 20px;min-width:0}.mid,.lower{display:grid;gap:14px;margin-bottom:14px}.mid{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}.lower{grid-template-columns:minmax(0,2.6fr) minmax(235px,1fr)}
+.dark{background:radial-gradient(ellipse at 28% 63%,#31333c,#191b20 68%);color:#f4f4f6;border:0}.dark small,.dark .sub{color:#c6c8d1}.pulse{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--rose);margin-right:8px}.capacity-grid{display:grid;grid-template-columns:minmax(145px,.9fr) minmax(160px,1.15fr);align-items:center;gap:22px;margin:13px 0}.dial{position:relative;aspect-ratio:1;width:min(100%,174px);justify-self:center;display:grid;place-content:center;text-align:center}.dial:before,.dial:after{content:"";position:absolute;border-radius:50%}.dial:before{inset:0;background:conic-gradient(from 225deg,var(--rose) 0 135deg,#464950 135deg 270deg,transparent 270deg);mask:radial-gradient(closest-side,transparent calc(100% - 7px),black calc(100% - 6px))}.dial:after{inset:12px;background:repeating-conic-gradient(from 225deg,#8e909a 0 1deg,transparent 1deg 7.5deg);mask:radial-gradient(closest-side,transparent calc(100% - 5px),black calc(100% - 4px)),conic-gradient(from 225deg,black 0 270deg,transparent 270deg);mask-composite:intersect}.dial strong{font:500 clamp(28px,3vw,42px)/1.35 var(--mono);letter-spacing:-.08em}.measures{display:grid;gap:13px}.measure header{display:flex;align-items:baseline;justify-content:space-between;gap:8px}.measure b{font:600 17px var(--mono)}.track{height:4px;background:#41444d;border-radius:5px;overflow:hidden;margin:4px 0}.track i{display:block;width:var(--value);height:100%;background:var(--tone,#aeb9c8)}.fine{border-top:1px solid #3b3e48;padding-top:9px}.fine,.chart-foot{font-size:12px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--sub)}.legend span:before{content:"";display:inline-block;width:16px;height:3px;margin-right:5px;vertical-align:middle;background:var(--color)}.chart{display:grid;grid-template-columns:34px 1fr;gap:6px;margin-top:18px}.ticks{display:flex;justify-content:space-between;flex-direction:column;text-align:right;font:11px var(--mono);color:var(--sub)}.plot{height:140px;width:100%;overflow:visible;background:repeating-linear-gradient(to top,#e8eaf0 0 1px,transparent 1px 25%);border-top:1px solid var(--line)}.xaxis{display:flex;justify-content:space-between;margin:4px 0 11px 40px;color:var(--sub);font:11px var(--mono)}.chart-foot{border-top:1px solid var(--line);padding-top:8px;color:var(--sub)}
+.workers{width:100%;border-collapse:collapse;margin-top:14px;font-size:13px}.workers th,.workers td{text-align:left;padding:10px 7px}.workers th{font-size:12px;font-weight:500;color:var(--sub);background:var(--wash)}.workers td{border-bottom:1px solid var(--line)}.workers small{display:block}.status{white-space:nowrap}.status:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;background:#548a70}.status.busy:before{background:#c45170}.ref{border:0;padding:0;background:none;color:#273f62;text-decoration:underline;text-underline-offset:3px}.queue-line{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#faf4e9;color:#76521c;border-radius:6px;padding:8px 12px;margin-top:12px;font-size:12px}.event{display:grid;grid-template-columns:7px 1fr auto;gap:8px;padding:15px 0;border-bottom:1px solid var(--line)}.event:last-child{border:0}.event i{width:7px;height:7px;background:#d99a45;border-radius:50%;margin-top:7px}.event small{display:block;margin-top:3px}
+dialog{width:min(460px,calc(100% - 26px));border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 16px 70px #111b3033;color:var(--ink)}dialog::backdrop{background:#1b223b5e}.close{border:0;border-radius:6px;padding:4px 10px;color:var(--ink)}.facts{margin-top:13px}.facts div{display:grid;grid-template-columns:95px 1fr;border-top:1px solid var(--line);padding:8px 0}.facts dt{color:var(--sub)}
+@media(max-width:1050px){.lower{grid-template-columns:1fr}.capacity-grid{gap:10px}.card{padding:16px}.workers{font-size:12px}}
+@media(max-width:760px){main{padding:17px 12px}.mid{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(3,1fr);gap:7px}.stat{padding:10px}.capacity-grid{grid-template-columns:1fr 1.15fr}.workers,.workers tbody,.workers tr,.workers td{display:block}.workers thead{display:none}.workers tr{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;border-top:1px solid var(--line);padding:12px 0}.workers td{border:0;padding:0}.workers td:before{content:attr(data-label);font-size:11px;display:block;color:var(--sub)}.workers td:first-child{font-weight:600}.page-head{align-items:flex-start}.plot{height:124px}}
+@media(max-width:390px){.stat dd{font-size:21px}.capacity-grid{gap:8px;grid-template-columns:0.8fr 1.2fr}.card{padding:13px}.kpis{grid-template-columns:repeat(2,1fr)}.kpis .stat:last-child{grid-column:span 2}.bar{padding:0 12px}}
+@media(min-width:761px) and (max-width:880px){.capacity-grid{grid-template-columns:minmax(0,.8fr) minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header class="bar"><span class="brand-mark" aria-hidden="true">⌁</span><b>AI 代码质量审查平台</b><span class="demo">布局预览 · 模拟数据</span></header>
+<main><header class="between page-head"><div><h1>Agent 运行总览</h1><p class="sub">Worker 调度与部署资源</p></div><small>快照 <time>14:30:00</time> UTC+8</small></header>
+<dl class="kpis">
+  <div class="stat"><dt>在线 Worker</dt><dd>2<span>个</span></dd></div>
+  <div class="stat"><dt>执行中</dt><dd>1<span>个任务</span></dd></div>
+  <div class="stat"><dt>待领取</dt><dd>1<span>个任务</span></dd></div>
+  <div class="stat"><dt>最长排队</dt><dd>3<span>秒</span></dd></div>
+  <div class="stat"><dt>执行中的审查组</dt><dd>4<span>组</span></dd></div>
+</dl>
+<div class="mid">
+ <section class="card dark"><header class="between"><h2><span class="pulse"></span>Worker 运行池</h2><small>当前部署</small></header>
+ <div class="capacity-grid"><div class="dial"><strong>1 / 2</strong><small>忙碌 / 在线</small></div>
+ <div class="measures"><div class="measure"><header><small>Worker CPU</small><b>30.0%</b></header><div class="track"><i style="--value:30%"></i></div><small>1.20 核 / 4 核配额</small></div>
+ <div class="measure"><header><small>Worker 内存</small><b>37.5%</b></header><div class="track"><i style="--value:37.5%;--tone:var(--rose)"></i></div><small>3.00 GiB / 8 GiB 限额</small></div></div></div>
+ <p class="fine sub">资源样本覆盖 2 / 2 个在线 Worker</p></section>
+ <section class="card"><header class="between"><h2>Worker 资源趋势</h2><div class="legend"><span style="--color:#48576c">CPU</span><span style="--color:#d45679">内存</span></div></header>
+ <div class="chart"><div class="ticks" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+ <svg class="plot" id="trend" viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="近十五分钟模拟趋势，末次 Worker CPU 占配额 30%，内存占限额 37.5%"></svg></div>
+ <div class="xaxis"><span>14:15</span><span>14:20</span><span>14:25</span><span>14:30</span></div>
+ <p class="chart-foot">近 15 分钟 · 每分钟采样 · 按在线 Worker 配额合计计算</p></section>
+</div>
+<div class="lower">
+ <section class="card"><header class="between"><h2>Worker 调度实况</h2><small>每个 Worker 同时领取 1 个 Job</small></header>
+ <table class="workers"><thead><tr><th>Worker / 心跳</th><th>状态</th><th>当前任务 / 阶段</th><th>审查组进度</th><th>CPU 使用率</th><th>内存使用率</th></tr></thead><tbody>
+ <tr><td data-label="Worker / 心跳"><span class="mono">worker-01</span><small>14:29:58</small></td><td data-label="状态"><span class="status busy">忙碌</span></td><td data-label="当前任务"><button class="ref" data-job="4201">iOS 客户端 · #4201</button><small>分组审查 · 7 分 24 秒</small></td><td data-label="审查组进度"><b>12 / 20</b> 已完成<small>4 组执行中 · 4 组待审</small></td><td data-label="CPU 使用率"><b>55%</b><small>1.10 / 2 核</small></td><td data-label="内存使用率"><b>60%</b><small>2.40 / 4 GiB</small></td></tr>
+ <tr><td data-label="Worker / 心跳"><span class="mono">worker-02</span><small>14:29:59</small></td><td data-label="状态"><span class="status">空闲</span></td><td data-label="当前任务">等待领取</td><td data-label="审查组进度">—</td><td data-label="CPU 使用率"><b>5%</b><small>0.10 / 2 核</small></td><td data-label="内存使用率"><b>15%</b><small>0.60 / 4 GiB</small></td></tr>
+ </tbody></table>
+ <div class="queue-line"><span>待领取　<button class="ref" data-job="4204">支付服务 · #4204</button></span><span>14:29:57 入队 · 已等待 3 秒</span></div>
+ </section>
+ <section class="card"><header class="between"><h2>最近运行告警</h2><small>1 条记录</small></header><div class="event"><i></i><div><h3>任务租约曾过期</h3><small>已重新领取，当前正在分组审查</small><button class="ref" data-job="4201">iOS 客户端 · #4201</button></div><time>14:21</time></div></section>
+</div>
+</main>
+<dialog aria-labelledby="detailTitle"><header class="between"><h2 id="detailTitle"></h2><form method="dialog"><button class="close">关闭</button></form></header><dl class="facts" id="facts"></dl></dialog>
+<script>
+const series=[
+  {color:'#48576c',values:[14,16,15,22,18,24,38,31,26,29,25,28,34,33,36,30]},
+  {color:'#d45679',values:[22,22,24,25,24,26,27,29,30,31,32,32,34,36,37,37.5]}
+];
+const trend=document.getElementById('trend');
+for(const {color,values} of series){
+  const points=values.map((value,index)=>[600*index/(values.length-1),100-value].join(',')).join(' ');
+  const line=document.createElementNS('http://www.w3.org/2000/svg','polyline');
+  line.setAttribute('points',points);
+  line.setAttribute('fill','none');
+  line.setAttribute('stroke',color);
+  line.setAttribute('stroke-width','2.5');
+  line.setAttribute('vector-effect','non-scaling-stroke');
+  trend.append(line);
+}
+const jobs={
+  4201:[['项目','定位 iOS 客户端'],['触发方式','Push'],['当前阶段','分组审查'],['领取 Worker','worker-01'],['开始时间','14:22:36'],['耗时','7 分 24 秒'],['审查组','已完成 12 · 执行中 4 · 待审 4']],
+  4204:[['项目','支付服务'],['触发方式','Push'],['当前阶段','待领取'],['入队时间','14:29:57'],['等待时长','3 秒']]
+};
+const dialog=document.querySelector('dialog');
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-job]');
+  if(button){
+    const id=button.dataset.job;
+    document.getElementById('detailTitle').textContent='任务 #'+id;
+    document.getElementById('facts').innerHTML=jobs[id].map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('');
+    dialog.showModal();
+  }else if(event.target===dialog){dialog.close()}
+});
+</script>
+</body>
+</html>

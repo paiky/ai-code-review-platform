@@ -5,6 +5,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.agent_review.schemas import GROUPED_RUNNER_CAPABILITIES
+from app.agent_review.worker_resources import WINDOW_MINUTES, read_resource_window, utc_seconds, valid_sample
 from app.command_center.repository import (
     FINDING_SCAN_LIMIT,
     LANE_RUNNING_ITEM_LIMIT,
@@ -27,11 +29,13 @@ from app.command_center.schemas import (
     FindingRiskSnapshot,
     FlowEngineSnapshot,
     GovernanceSnapshot,
+    GroupProgressSummary,
     IntakeSnapshot,
     NotificationGovernanceSnapshot,
     PolicySnapshot,
     PreflightSnapshot,
     ProviderSnapshot,
+    ResourceTrendPoint,
     ReviewLaneItemSnapshot,
     ReviewLanesSnapshot,
     ReviewLaneSnapshot,
@@ -476,6 +480,36 @@ def _build_today_results(
     )
 
 
+def _active_group_summary(row: dict[str, Any], now: datetime) -> GroupProgressSummary | None:
+    if (
+        not row.get("run_id") or not row.get("attempt")
+        or row.get("runner_version") not in GROUPED_RUNNER_CAPABILITIES
+        or not row.get("lease_expires_at") or row["lease_expires_at"] <= now
+        or not row.get("owner_heartbeat") or row["owner_heartbeat"] < now - timedelta(seconds=WORKER_HEARTBEAT_SECONDS)
+    ):
+        return None
+    # Grouped claim clears this Run's summary; only the locked current attempt can update it.
+    progress = _safe_json_object(row.get("tool_summary_json")).get("groupProgress")
+    if not isinstance(progress, dict) or not isinstance(progress.get("groups"), list):
+        return None
+    counts = Counter()
+    seen = set()
+    groups = progress["groups"]
+    omitted = progress.get("omittedCount", 0)
+    if type(omitted) is not int or omitted < 0:
+        return None
+    for group in groups[:250]:
+        if not isinstance(group, dict):
+            continue
+        group_id, status = group.get("groupId"), group.get("status")
+        if type(group_id) is int and group_id > 0 and group_id not in seen and status in (
+            "RUNNING", "QUEUED", "SUCCESS", "FAILED", "SKIPPED", "CANCELLED",
+        ):
+            counts[status] += 1
+            seen.add(group_id)
+    return GroupProgressSummary(statusCounts=dict(counts), omittedCount=omitted + len(groups) - len(seen))
+
+
 def _build_review_lane_item(
     row: dict[str, Any],
     *,
@@ -516,6 +550,9 @@ def _build_review_lane_item(
     provider = row.get("provider_code")
     if str(provider or "").upper() == "AGENT":
         provider = None
+    worker_id = worker_by_job_id.get(int(row["job_id"]))
+    if job_type == "AGENT_REVIEW" and row.get("lease_owner"):
+        worker_id = row["lease_owner"]
     return ReviewLaneItemSnapshot(
         jobId=int(row["job_id"]),
         taskId=task_id,
@@ -536,7 +573,9 @@ def _build_review_lane_item(
         stage=stage,
         provider=(str(provider) if provider else None),
         model=row.get("model"),
-        workerId=(worker_by_job_id.get(int(row["job_id"])) if status == "RUNNING" else None),
+        workerId=worker_id if status == "RUNNING" else None,
+        runId=row.get("run_id"),
+        groupProgressSummary=_active_group_summary(row, now),
         queuedAt=row.get("queued_at"),
         startedAt=row.get("started_at"),
         durationSeconds=_duration_seconds(
@@ -1161,21 +1200,53 @@ def _build_worker_pool(
         )
 
     worker_snapshots: list[WorkerSnapshot] = []
+    end = utc_seconds(now)
+    first_minute = end // 60 - WINDOW_MINUTES + 1
+    points = [
+        ResourceTrendPoint(at=datetime.fromtimestamp(min(end, minute * 60 + 59), timezone.utc),
+                           onlineCount=0, sampledCount=0, cpuCores=None, memoryBytes=None)
+        for minute in range(first_minute, end // 60 + 1)
+    ]
     for row in records[:WORKER_LIMIT]:
         state = _safe_enum(row.get("state"))
         if state not in {"IDLE", "BUSY", "DRAINING"}:
             state = "IDLE"
         heartbeat = row.get("last_heartbeat_at")
+        online_now = bool(heartbeat and heartbeat >= threshold)
+        history = read_resource_window(row.get("resource_window_json"))
+        if heartbeat:
+            # A legacy Worker/Backend may have supplied only a heartbeat timestamp.
+            last_seen = min(utc_seconds(heartbeat), end)
+            bucket = last_seen // 60
+            if last_seen > history.get(bucket, {}).get("at", -1):
+                history[bucket] = {"at": last_seen}
+        sample = None
+        for offset, point in enumerate(points):
+            minute = first_minute + offset
+            at = utc_seconds(point.at)
+            observation = history.get(minute) or history.get(minute - 1)
+            sample = None
+            if at == end and not online_now:
+                continue
+            if observation and 0 <= at - observation["at"] <= WORKER_HEARTBEAT_SECONDS:
+                point.online_count += 1
+                if observation["at"] // 60 == minute or at == end:
+                    sample = valid_sample(observation.get("sample"), at)
+                if sample is not None:
+                    point.sampled_count += 1
+                    point.cpu_cores = (point.cpu_cores or 0) + sample.cpu_cores
+                    point.memory_bytes = (point.memory_bytes or 0) + sample.memory_bytes
         worker_snapshots.append(
             WorkerSnapshot(
                 workerId=str(row.get("worker_id") or "unknown-worker"),
                 state=state,
-                online=bool(heartbeat and heartbeat >= threshold),
+                online=online_now,
                 capacity=max(int(row.get("capacity") or 1), 1),
                 activeJobId=_int_or_none(row.get("active_job_id")),
                 activeRunId=_int_or_none(row.get("active_run_id")),
                 lastHeartbeatAt=heartbeat,
                 source=str(row.get("source") or "REGISTERED"),
+                resourceSample=sample,
             )
         )
     online = [worker for worker in worker_snapshots if worker.online]
@@ -1193,6 +1264,11 @@ def _build_worker_pool(
             1 for worker in worker_snapshots if worker.state == "DRAINING"
         ),
         workers=worker_snapshots,
+        resourceTrend=points,
+        resourceTrendBounded=len(records) >= WORKER_LIMIT and (
+            not records[WORKER_LIMIT - 1].get("last_heartbeat_at")
+            or utc_seconds(records[WORKER_LIMIT - 1]["last_heartbeat_at"]) >= (first_minute - 1) * 60
+        ),
     )
 
 

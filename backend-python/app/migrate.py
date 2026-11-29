@@ -560,11 +560,18 @@ def _migration_statement_already_satisfied(
     connection, migration: MigrationFile, statement: str
 ) -> bool:
     """Reconcile migration effects that already exist outside the migration ledger."""
-    if migration.version == 69 and "ADD COLUMN grouped_review_config_json" in statement:
-        for column in inspect(connection).get_columns("code_quality_agent_settings"):
-            if column["name"] == "grouped_review_config_json":
+    optional_text_columns = {
+        69: ("code_quality_agent_settings", "grouped_review_config_json"),
+        70: ("code_quality_agent_workers", "resource_window_json"),
+    }
+    if migration.version in optional_text_columns:
+        table, name = optional_text_columns[migration.version]
+        if f"ADD COLUMN {name}" not in statement:
+            return False
+        for column in inspect(connection).get_columns(table):
+            if column["name"] == name:
                 if not column["nullable"] or str(column["type"]).lower() != "text":
-                    raise MigrationError("Existing code_quality_agent_settings.grouped_review_config_json is incompatible with V69")
+                    raise MigrationError(f"Existing {table}.{name} is incompatible with V{migration.version}")
                 return True
         return False
     if migration.version == 65 and "ADD COLUMN auto_fix_enabled" in statement:

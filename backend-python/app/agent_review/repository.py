@@ -10,7 +10,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from sqlalchemy import case, delete, func, inspect, or_, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from app.agent_review.crypto import decrypt_api_key, encrypt_api_key, encryption_available, mask_fingerprint
 from app.agent_review.models import (
@@ -50,6 +50,7 @@ from app.agent_review.schemas import (
     PARTIAL_DIFF_REVIEW_RUNNER_VERSION,
     ContextReviewSettings,
 )
+from app.agent_review.worker_resources import update_resource_window
 from app.agent_review_spike.budgets import (
     AGENT_BUDGET_KEYS,
     AGENT_BUDGET_LIMITS,
@@ -1249,15 +1250,19 @@ def record_worker_heartbeat(
     capacity: int,
     active_job_id: int | None,
     active_run_id: int | None,
+    resource_sample: object = None,
 ) -> dict[str, Any]:
     record = get_agent_settings_record(db)
+    worker = db.get(
+        AgentReviewWorker, worker_id, with_for_update=True, populate_existing=True,
+        options=[undefer(AgentReviewWorker.resource_window_json)],
+    )
     now = utc_now()
     record.worker_id = _bounded(worker_id, 128)
     record.worker_version = _bounded(worker_version, 64)
     record.cli_version = _bounded(cli_version, 64)
     record.last_worker_heartbeat_at = now
     record.updated_at = now
-    worker = db.get(AgentReviewWorker, worker_id)
     if worker is None:
         worker = AgentReviewWorker(
             worker_id=worker_id,
@@ -1274,6 +1279,7 @@ def record_worker_heartbeat(
     worker.capacity = capacity
     worker.active_job_id = active_job_id
     worker.active_run_id = active_run_id
+    worker.resource_window_json = update_resource_window(worker.resource_window_json, resource_sample, now)
     worker.last_heartbeat_at = now
     worker.updated_at = now
     cleanup_stale_agent_workers(db, now=now)
@@ -3116,6 +3122,7 @@ def _ensure_worker_columns(db: Session, inspector) -> None:
         "capacity": "INT NOT NULL DEFAULT 1",
         "active_job_id": "BIGINT NULL",
         "active_run_id": "BIGINT NULL",
+        "resource_window_json": "TEXT NULL",
         "started_at": "DATETIME NULL",
         "last_heartbeat_at": "DATETIME NULL",
         "updated_at": "DATETIME NULL",

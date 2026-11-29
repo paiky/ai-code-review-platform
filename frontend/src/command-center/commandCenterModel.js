@@ -72,6 +72,12 @@ export function normalizeRuntimeSnapshot(input, { now = Date.now() } = {}) {
       .includes(raw.schemaVersion),
     generatedAt,
     freshness: snapshotFreshness(generatedAt, RUNTIME_STALE_MS, now),
+    observed: {
+      workerPool: Array.isArray(raw.agent?.workerPool?.workers)
+        && ['onlineCount', 'busyCount'].every(key => Number.isInteger(raw.agent.workerPool[key])),
+      queueMetrics: Number.isInteger(raw.agent?.queueMetrics?.queued) && Number.isInteger(raw.agent?.queueMetrics?.running),
+      alerts: Array.isArray(raw.alerts)
+    },
     window: normalizeWindow(raw.window),
     intake: {
       taskCount: safeCount(raw.intake?.taskCount),
@@ -183,6 +189,11 @@ function normalizeReviewLaneItem(value) {
     provider: safeNullableText(raw.provider),
     model: safeNullableText(raw.model),
     workerId: safeNullableText(raw.workerId),
+    runId: safeNullableCount(raw.runId),
+    groupProgressSummary: isRecord(raw.groupProgressSummary?.statusCounts)
+      && Number.isInteger(raw.groupProgressSummary.omittedCount)
+      ? { statusCounts: safeCounts(raw.groupProgressSummary.statusCounts), omittedCount: raw.groupProgressSummary.omittedCount }
+      : null,
     queuedAt: safeIso(raw.queuedAt),
     startedAt: safeIso(raw.startedAt),
     durationSeconds: safeNullableCount(raw.durationSeconds)
@@ -371,6 +382,8 @@ function normalizeWorkerPool(value) {
     idleCount: safeCount(raw.idleCount),
     busyCount: safeCount(raw.busyCount),
     drainingCount: safeCount(raw.drainingCount),
+    resourceTrendBounded: raw.resourceTrendBounded === true,
+    resourceTrend: safeArray(raw.resourceTrend).slice(-15).filter(point => isRecord(point) && safeIso(point.at)),
     workers: safeArray(raw.workers)
       .slice(0, COMMAND_CENTER_LIMITS.workers)
       .map(worker => ({
@@ -382,6 +395,9 @@ function normalizeWorkerPool(value) {
         capacity: safePositiveCount(worker?.capacity, 1),
         activeJobId: safeNullableCount(worker?.activeJobId),
         activeRunId: safeNullableCount(worker?.activeRunId),
+        resourceSample: isRecord(worker?.resourceSample)
+          && Number.isFinite(worker.resourceSample.cpuCores) && Number.isFinite(worker.resourceSample.memoryBytes)
+          && safeIso(worker.resourceSample.sampledAt) ? worker.resourceSample : null,
         lastHeartbeatAt: safeIso(worker?.lastHeartbeatAt),
         source: safeEnum(worker?.source, 'REGISTERED')
       }))
@@ -540,7 +556,9 @@ function safeNullableEnum(value) {
 
 function safeIso(value) {
   if (!value) return null;
-  const time = Date.parse(value);
+  // Runtime also returns legacy MySQL UTC DATETIME fields without an offset.
+  const naiveUtc = typeof value === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?$/.test(value);
+  const time = Date.parse(naiveUtc ? value.replace(' ', 'T') + 'Z' : value);
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
 
