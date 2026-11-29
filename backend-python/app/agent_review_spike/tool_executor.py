@@ -22,6 +22,7 @@ from app.agent_review_spike.workspace import (
 
 
 _MAX_REVIEW_SCHEMA_SUBMIT_ATTEMPTS = 3
+_MAX_CONTEXT_DIFF_PAGE_BYTES = 64 * 1024
 
 
 def tool_definitions(*, context_review: bool = False, finding_anchors: bool = False) -> list[dict[str, Any]]:
@@ -349,11 +350,23 @@ class ReviewToolExecutor:
                     total_diff_lines=len(lines),
                 )
             selected = lines[start_line - 1 : end_line]
+            if self.workspace.context_review:
+                size = 0
+                for count, line in enumerate(selected):
+                    size += len(line.encode("utf-8")) + bool(count)
+                    if size > _MAX_CONTEXT_DIFF_PAGE_BYTES:
+                        selected = selected[:count]
+                        break
+                if not selected:
+                    raise ReviewToolError(
+                        "DIFF_LINE_TOO_LARGE", "diff line exceeds the page byte limit",
+                        total_diff_lines=len(lines),
+                    )
             content = "\n".join(selected)
             value = {
                 "path": path,
                 "startLine": start_line,
-                "endLine": min(end_line, len(lines)),
+                "endLine": start_line + len(selected) - 1,
                 "lineCount": len(selected),
                 "totalDiffLines": len(lines),
                 "content": content,

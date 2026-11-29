@@ -14,6 +14,7 @@ const allowedStatuses = new Set([
   'QUEUED',
   'RUNNING',
   'SUCCESS',
+  'PARTIAL',
   'FAILED',
   'CANCELLED',
   'SKIPPED',

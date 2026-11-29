@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.review_severity import FINDING_SEVERITY_INSTRUCTIONS
 
-STANDARD_SYSTEM_TEMPLATE = "STANDARD_SYSTEM_V1"
+
+STANDARD_SYSTEM_TEMPLATE = "STANDARD_SYSTEM_V2"
 
 # Keep the V1 text stable for persisted replay markers when adding a later version.
 STANDARD_PLATFORM_INSTRUCTIONS_V1 = (
@@ -34,6 +36,7 @@ STANDARD_PLATFORM_INSTRUCTIONS_V1 = (
     "Context Planner 只提示本次可能缺少的证据和 requestedContexts；它不能作为自动忽略、自动降级或覆盖硬风险的依据。\n"
     "你可以参考上下文，但最终只能报告由 changed files 白名单中的 diff 引入的问题。"
 )
+STANDARD_PLATFORM_INSTRUCTIONS_V2 = STANDARD_PLATFORM_INSTRUCTIONS_V1 + "\n\n" + FINDING_SEVERITY_INSTRUCTIONS
 
 
 def render_instructions(request: dict[str, Any]) -> str:
@@ -42,7 +45,7 @@ def render_instructions(request: dict[str, Any]) -> str:
     file_rules = request.get("_fileRuleInput") or {}
     parts = [
         item
-        for item in (instructions, policy_text, file_rules.get("text"), STANDARD_PLATFORM_INSTRUCTIONS_V1)
+        for item in (instructions, policy_text, file_rules.get("text"), STANDARD_PLATFORM_INSTRUCTIONS_V2)
         if item
     ]
     return "\n\n".join(parts)

@@ -21,6 +21,9 @@
 | 第三方向 | A3B · 组内自动复核 | 后处理增量，大 | 每遍结果、组预算、Worker 回传和结果读端 | Finding 详情展示复核状态和反证 | [按 74 验收组内复核、结果回传与展示](74-agent-review-fact-check-rollout-plan.md#4-a3b-组内自动复核)。 |
 | 第四方向 | A1A · 离线原文定位 | 离线增量，小 | 固定 diff 定位与歧义处理 | 无 | [75 阶段一](75-agent-review-finding-anchor-rollout-plan.md#2-阶段一--a1a-离线定位)。 |
 | 第四方向 | A1、C2A · 终态与异步定位 | 工具、回传及页面增量，大 | 逐遍候选、定位、复核和终态 | 每遍正式提交后显示定位，Finding 详情展示核验坐标 | [75 验收与大 diff 对照](75-agent-review-finding-anchor-rollout-plan.md#4-验收步骤与性能对照)。 |
+| 生产验收反馈 | 76 · 大 Diff 与历史 MR、Push 重试 | 原方案大，Push 补充中 | 固定提交补取、分组首轮预算、超大文件分页及覆盖校验 | 执行过程显示补取、缺失和分页 | 2571 和 2570 均已生产复验通过。 [76 验收与补充修复](76-agent-review-large-diff-production-validation-plan.md) |
+| 生产验收反馈 | 76 · 固定提交重试部分完成 | 执行与结果契约变更，大 | 缺材料组、成功组 Findings、终态及领取兼容 | Findings 区显示覆盖告警 | 完整覆盖、部分覆盖和无覆盖分别验收。 [76 部分完成结果](76-agent-review-large-diff-production-validation-plan.md#8-固定提交重试的部分完成结果) |
+| 生产验收反馈 | 76 · Push 2570 详情优化 | Worker、Backend 和详情页联动，大 | 固定提交原文回查、Finding 分级判例 | Agent 五阶段与裁剪提示 | 回放 2570 检查阶段，新一轮 Review 验证定位和分级。 [76 成功后的生产验收优化](76-agent-review-large-diff-production-validation-plan.md#9-push-2570-成功后的生产验收优化) |
 | 后续 | C2B · 取证中显示增量候选 | 前端增量，中 | 任务进度轮询与候选关联 | 取证中逐条显示候选与状态 | 核对取证中首条候选、刷新、取消和接管。 |
 | 按需 | C1 · 长对话压缩 | Runner 内部局部调整，中 | 对话历史、上下文预算与证据引用 | 无 | 复现长对话触顶，核对关键证据可重读及召回、Token 变化。 |
 | 最低 | D1 · 运行总览重构 | 首页及指标接口重构，大 | 运行总览、质量监测跳转、运营指标及部署资源用量 | 首页重排 | 对账人员、采纳和误报指标并追到代表任务。用运行时样本核对 CPU 和内存用量。 |
@@ -78,6 +81,8 @@
 **进度。** 73 已合入 `main`（`d77b02c`），构建和本地替身闭环通过。生产验收按 72 的顺序安排。 [73 本地推进结果](73-agent-review-grouped-execution-rollout-plan.md#本地推进结果)
 
 73 的统一预算调整以第 7 节为准。新任务固定启用自动拆分，使用组内共享期限和当前对话的上下文软上限。 [73 统一审查预算与上下文收敛](73-agent-review-grouped-execution-rollout-plan.md#7-统一审查预算与上下文收敛)
+
+**生产验收反馈。** 旧 MR 任务 2571 曾因 Diff 不齐退回整任务内联，首轮估算达到 500,575 Token。76 上线后从固定提交补回 108 个文件的 Diff，全部 191 个文件在 50 组完成，无材料缺失。Push 任务 2570 的运行 `1108` 覆盖 112 个文件，25 组全部成功，无材料缺失。 [76 生产复验记录](76-agent-review-large-diff-production-validation-plan.md#生产复验记录) · [2570 详情优化](76-agent-review-large-diff-production-validation-plan.md#9-push-2570-成功后的生产验收优化)
 
 ### A3B · 主审查接入组内事实复核
 

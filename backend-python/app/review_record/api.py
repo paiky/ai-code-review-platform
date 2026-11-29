@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
@@ -78,12 +80,18 @@ async def list_code_quality_results(task_id: int, db: Session = Depends(get_db))
 
 
 @router.get("/{task_id}/code-quality-progress")
-async def get_code_quality_progress(
+def get_code_quality_progress(
     task_id: int,
     review_key: str | None = Query(default=None, alias="reviewKey"),
+    view: Literal["latest", "groupPasses"] | None = Query(default=None),
+    run_id: int | None = Query(default=None, alias="runId", ge=1),
+    claim_attempt: int | None = Query(default=None, alias="claimAttempt", ge=1),
+    group_id: int | None = Query(default=None, alias="groupId", ge=1, le=250),
     db: Session = Depends(get_db),
 ) -> dict:
-    return ok(get_progress_response(db, task_id, review_key))
+    return ok(get_progress_response(
+        db, task_id, review_key, view=view, run_id=run_id, claim_attempt=claim_attempt, group_id=group_id,
+    ))
 
 
 @router.get("/{task_id}/code-quality-gate")

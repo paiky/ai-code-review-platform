@@ -301,6 +301,7 @@ const TASK_REVIEW_STATUS_OPTIONS = [
   { label: '紧急', value: 'CRITICAL' },
   { label: '已跳过', value: 'SKIPPED' },
   { label: '审查失败', value: 'REVIEW_FAILED' },
+  { label: '部分完成', value: 'REVIEW_PARTIAL' },
   { label: '任务失败', value: 'TASK_FAILED' }
 ];
 const EVALUATION_RUN_TYPE_OPTIONS = [
@@ -763,6 +764,7 @@ function taskReviewStatusColor(value) {
     CRITICAL: 'red',
     SKIPPED: 'default',
     REVIEW_FAILED: 'red',
+    REVIEW_PARTIAL: 'gold',
     TASK_FAILED: 'red'
   }[value] || 'default';
 }
@@ -771,6 +773,7 @@ function terminalReviewStatusFromTask(value) {
   const status = String(value || '').toUpperCase();
   if (status === 'SKIPPED') return 'SKIPPED';
   if (status === 'REVIEW_FAILED' || status === 'TASK_FAILED') return 'FAILED';
+  if (status === 'REVIEW_PARTIAL') return 'PARTIAL';
   if (status === 'CANCELLED') return 'CANCELLED';
   return null;
 }
@@ -1453,6 +1456,7 @@ function schedulerStatusColor(status) {
     QUEUED: 'default',
     RUNNING: 'processing',
     SUCCESS: 'success',
+    PARTIAL: 'warning',
     FAILED: 'error',
     SKIPPED: 'warning'
   }[status] || 'default';
@@ -1463,6 +1467,7 @@ function schedulerStatusLabel(status) {
     QUEUED: '排队中',
     RUNNING: '运行中',
     SUCCESS: '已完成',
+    PARTIAL: '部分完成',
     FAILED: '失败',
     SKIPPED: '已跳过'
   }[status] || status || '-';
@@ -3571,10 +3576,13 @@ function FindingAnchor({ anchor, showHeading = false }) {
   return (
     <Space size={6} wrap>
       {showHeading && <Text strong>原文定位</Text>}
-      <Tag color={anchor.status === 'MATCHED' ? 'green' : 'default'}>{label}</Tag>
+      <Tag color={anchor.status === 'MATCHED' ? 'green' : 'default'}>
+        {location ? '已核验位置' : label}
+      </Tag>
       {location && (
         <Text type="secondary">
-          {location.side === 'OLD' ? '变更前' : '变更后'} · {codeLocationText(
+          {location.side === 'OLD' ? '变更前' : '变更后'}
+          {location.source === 'FIXED_COMMIT' ? ' · 固定提交原文' : ''} · {codeLocationText(
             location.filePath, location.startLine, location.endLine,
           )}
         </Text>
@@ -4455,16 +4463,26 @@ function ContextStageDrawerDetails({ details }) {
       )}
       {fileRules && (
         <section>
-          <Title level={5}>文件审查规则</Title>
+          <Title level={5}>
+            {fileRules.defaultFallback ? '回退默认文件规则'
+              : fileRules.groupFallback ? '入队备用文件规则' : '文件审查规则'}
+          </Title>
           <Descriptions size="small" column={{ xs: 1, md: 2 }}>
             <Descriptions.Item label="规则版本">
               <Text title={fileRules.catalogVersion} code>{fileRules.catalogVersion.slice(0, 12)}</Text>
             </Descriptions.Item>
-            <Descriptions.Item label="命中">{countText(fileRules.matchedCount)}</Descriptions.Item>
-            <Descriptions.Item label="通用回退">{countText(fileRules.fallbackCount)}</Descriptions.Item>
-            <Descriptions.Item label="解析错误">{countText(fileRules.errorCount)}</Descriptions.Item>
-            <Descriptions.Item label=".m 内容不可用">{countText(fileRules.contentUnavailableCount)}</Descriptions.Item>
-            <Descriptions.Item label="注入字节">
+            {fileRules.defaultFallback ? (
+              <Descriptions.Item label="默认规则">{fileRules.defaultRuleKey || '不可用'}</Descriptions.Item>
+            ) : (
+              <>
+                <Descriptions.Item label="命中">{countText(fileRules.matchedCount)}</Descriptions.Item>
+                <Descriptions.Item label="通用回退">{countText(fileRules.fallbackCount)}</Descriptions.Item>
+                <Descriptions.Item label="解析错误">{countText(fileRules.errorCount)}</Descriptions.Item>
+                <Descriptions.Item label=".m 内容不可用">{countText(fileRules.contentUnavailableCount)}</Descriptions.Item>
+              </>
+            )}
+            <Descriptions.Item label={fileRules.groupFallback || fileRules.defaultFallback
+              ? '备用规则字节' : '注入字节'}>
               <Space>
                 {countText(fileRules.promptBytes)}
                 {fileRules.promptTruncated && <Tag color="orange">发生裁剪</Tag>}
@@ -4750,6 +4768,7 @@ function safeTraceSequenceLabel(event) {
 
 const retrievalReasonLabels = {
   DIFF_CONTENT_UNAVAILABLE: 'Diff 无可读内容',
+  DIFF_LINE_TOO_LARGE: '单行 Diff 超过分页字节上限',
   INVALID_REQUEST: '参数无效',
   ACCESS_DENIED: '工具拒绝读取',
   BUDGET_EXHAUSTED: '取证预算已用完',
@@ -5147,14 +5166,63 @@ function AgentGroupPassProgress({ pass, groupStatus }) {
   );
 }
 
-function AgentGroupedProgress({ progress }) {
+function AgentGroupPassDetails({ taskId, reviewKey, runId, claimAttempt, groupId, groupStatus }) {
+  const [passes, setPasses] = useState(null);
+  const [error, setError] = useState(false);
+  const running = ['QUEUED', 'RUNNING'].includes(groupStatus);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer;
+    const params = new URLSearchParams({ view: 'groupPasses', reviewKey, runId, claimAttempt, groupId });
+    const refresh = async () => {
+      try {
+        const rows = await fetchApi(`/api/review-tasks/${taskId}/code-quality-progress?${params}`, {
+          signal: controller.signal
+        });
+        if (controller.signal.aborted) return;
+        const records = safeArray(rows).filter(row => row.phase === 'AGENT_GROUP_PASS_PROGRESS'
+          && row.reviewKey === reviewKey).flatMap(row => {
+          try {
+            const pass = JSON.parse(row.detail);
+            return pass?.runId === runId && pass.claimAttempt === claimAttempt && pass.groupId === groupId ? [pass] : [];
+          } catch {
+            return [];
+          }
+        });
+        setPasses(records.sort((left, right) => left.passNo - right.passNo));
+        setError(false);
+      } catch {
+        if (!controller.signal.aborted) setError(true);
+      } finally {
+        if (running && !controller.signal.aborted) timer = window.setTimeout(refresh, 5000);
+      }
+    };
+    refresh();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [taskId, reviewKey, runId, claimAttempt, groupId, running]);
+  return (
+    <>
+      {error && <Text type="secondary">遍次详情暂不可用，可重新展开重试。</Text>}
+      {!error && passes === null && <Spin size="small" />}
+      {!error && passes?.length === 0 && <Text type="secondary">暂无遍次详情</Text>}
+      {passes?.map(pass => <AgentGroupPassProgress key={pass.passNo} pass={pass} groupStatus={groupStatus} />)}
+    </>
+  );
+}
+
+function AgentGroupedProgress({ progress, review }) {
   const statusLabels = {
     QUEUED: '排队', RUNNING: '审查中', SUCCESS: '已完成',
     FAILED: '失败', SKIPPED: '跳过', CANCELLED: '已取消'
   };
   const reasonLabels = {
     EFFORT_LIMIT: '达到遍次上限', NO_NEW_FINDINGS: '本遍无新增问题',
-    TOKEN_BUDGET: '达到任务 Token 上限', AGENT_TIMEOUT: '审查超时', AGENT_CANCELLED: '任务已取消'
+    TOKEN_BUDGET: '达到任务 Token 上限', AGENT_TIMEOUT: '审查超时', AGENT_CANCELLED: '任务已取消',
+    AGENT_CONTEXT_LIMIT_EXCEEDED: '超过上下文预算', AGENT_MR_DIFF_UNAVAILABLE: '历史 Diff 不可用',
+    AGENT_MR_DIFF_TOO_LARGE: '历史 Diff 超过材料上限', AGENT_MR_WORKTREE_MISMATCH: '工作树与历史提交不一致'
   };
   const modeLabels = {
     SINGLE_GROUP: '单组审查',
@@ -5166,6 +5234,10 @@ function AgentGroupedProgress({ progress }) {
   };
   const passesByGroup = progress.passesByGroup || {};
   const hasPasses = Object.keys(passesByGroup).length > 0;
+  const canLoadPasses = Boolean(review?.taskId && review?.reviewKey && progress.runId > 0 && progress.claimAttempt > 0);
+  const hasPassDetails = row => passesByGroup[row.groupId]?.length || (canLoadPasses && row.passNo > 0);
+  const hasPlanningDetails = row => row.fileRuleSummary || Number.isSafeInteger(row.initialContextTokens);
+  const hasExpandableGroups = progress.groups.some(row => hasPlanningDetails(row) || hasPassDetails(row));
   return (
     <div className="review-execution-summary">
       <Space wrap>
@@ -5175,22 +5247,64 @@ function AgentGroupedProgress({ progress }) {
         <Tag>并发槽位 {progress.concurrency}</Tag>
         <Tag>每组最多 {progress.maxPasses} 遍</Tag>
         {Number.isSafeInteger(progress.maxTurns) && <Tag>每遍最多 {progress.maxTurns} 回合</Tag>}
+        {progress.restoredFileCount > 0 && <Tag>补取 Diff {progress.restoredFileCount} 个文件</Tag>}
+        {progress.missingFileCount > 0 && <Tag>缺少 Diff {progress.missingFileCount} 个文件</Tag>}
       </Space>
       <Table
+        key={`${progress.runId}:${progress.claimAttempt}`}
         size="small"
         rowKey="groupId"
         dataSource={progress.groups}
         pagination={progress.groups.length > 8 ? { pageSize: 8, showSizeChanger: false } : false}
         scroll={{ x: true }}
-        expandable={hasPasses ? {
-          rowExpandable: row => Boolean(passesByGroup[row.groupId]?.length),
-          expandedRowRender: row => passesByGroup[row.groupId]?.map(pass => (
-            <AgentGroupPassProgress key={pass.passNo} pass={pass} groupStatus={row.status} />
-          ))
+        expandable={hasExpandableGroups ? {
+          rowExpandable: row => Boolean(hasPlanningDetails(row) || hasPassDetails(row)),
+          expandedRowRender: (row, _index, _indent, expanded) => (
+            <Space orientation="vertical" className="full-width">
+              {hasPlanningDetails(row) && (
+                <Space wrap aria-label="组预算与规则">
+                  {Number.isSafeInteger(row.initialContextTokens) && (
+                    <Tag>首轮估算 {countText(row.initialContextTokens)} Token</Tag>
+                  )}
+                  {row.fileRuleSummary && (
+                    <>
+                      <Tag>
+                        {row.fileRuleSummary.defaultFallback ? '回退默认规则' : '完整规则'}{' '}
+                        {countText(row.fileRuleSummary.promptBytes)} 字节
+                      </Tag>
+                      {Object.entries(row.fileRuleSummary.rules).map(([key, count]) => (
+                        <Tag key={key}>{key} · {count} 个文件</Tag>
+                      ))}
+                    </>
+                  )}
+                </Space>
+              )}
+              {passesByGroup[row.groupId]?.map(pass => (
+                <AgentGroupPassProgress key={pass.passNo} pass={pass} groupStatus={row.status} />
+              ))}
+              {expanded && canLoadPasses && row.passNo > 0 && !passesByGroup[row.groupId]?.length && (
+                <AgentGroupPassDetails
+                  taskId={review.taskId}
+                  reviewKey={review.reviewKey}
+                  runId={progress.runId}
+                  claimAttempt={progress.claimAttempt}
+                  groupId={row.groupId}
+                  groupStatus={row.status}
+                />
+              )}
+            </Space>
+          )
         } : undefined}
         columns={[
           { title: '组', dataIndex: 'groupId' },
-          { title: '文件数', dataIndex: 'fileCount' },
+          { title: '文件数', dataIndex: 'fileCount', render: (count, row) => (
+            <Space wrap size={4}>
+              {count}
+              {row.diffMode === 'TOOL_PAGED' && <Tag>Diff 分页</Tag>}
+              {row.splitFromFileCount > 1 && <Tag>预算拆分 · 原 {row.splitFromFileCount} 个文件</Tag>}
+              {row.fileRulesTruncated && <Tag color="orange">文件规则已裁剪</Tag>}
+            </Space>
+          ) },
           { title: '状态', dataIndex: 'status', render: status => statusLabels[status] || '—' },
           { title: '遍次', dataIndex: 'passNo', render: pass => pass || '—' },
           ...(hasPasses ? [{
@@ -5208,11 +5322,16 @@ function AgentGroupedProgress({ progress }) {
           { title: '本遍新增', dataIndex: 'lastPassFindingCount', render: value => value ?? '—' },
           { title: 'Token', dataIndex: 'tokens' },
           { title: '耗时', dataIndex: 'durationMs', render: ms => ms ? formatDuration(ms / 1000) : '—' },
-          { title: '结束原因', dataIndex: 'reason', render: reason => reasonLabels[reason] || reason || '—' }
+          { title: '结束原因', dataIndex: 'reason', render: (reason, row) => (
+            row.filePath ? `${reasonLabels[reason] || reason} · ${row.filePath}` : reasonLabels[reason] || reason || '—'
+          ) }
         ]}
       />
       {progress.omittedCount > 0 && (
         <Text type="secondary">还有 {progress.omittedCount} 组超出进度展示上限</Text>
+      )}
+      {progress.diagnosticsOmittedCount > 0 && (
+        <Text type="secondary">另有 {progress.diagnosticsOmittedCount} 组的预算和规则明细超出进度展示上限</Text>
       )}
     </div>
   );
@@ -5311,7 +5430,7 @@ function ReviewExecutionProcess({ journey, review, onViewFormalResult }) {
       </section>
       <section className="review-execution-bubble">
         <Title level={5}>执行过程</Title>
-        {journey?.groupProgress && <AgentGroupedProgress progress={journey.groupProgress} />}
+        {journey?.groupProgress && <AgentGroupedProgress progress={journey.groupProgress} review={review} />}
         {retrieval && (
           <Space size={[6, 6]} wrap aria-label="取证摘要">
             <Tag>有效 {retrieval.returned}</Tag>
@@ -5512,7 +5631,7 @@ function ReviewStageDrawerContent({
       {stage.id === 'context' && (
         <ContextStageDrawerDetails details={stage.details?.context} />
       )}
-      {isPreflight && (
+      {(isPreflight || (stage.id === 'context' && journey?.groupedAgent)) && (
         <PreflightStageDrawerDetails
           details={stage.details?.preflight}
           running={taskCheckRunning}
@@ -5585,7 +5704,8 @@ function ReviewJourneyTimeline({
   const focusReturnStageIdRef = useRef(null);
   const journeyKeyRef = useRef(journey?.selectorKey);
   const showOtherEvents = openStageId === 'other-events' && otherEvents.length > 0;
-  const taskCheckInModelStage = mode === 'COMPACT' && stages.some(stage => stage.id === 'model-review');
+  const taskCheckInModelStage = !journey?.groupedAgent && mode === 'COMPACT'
+    && stages.some(stage => stage.id === 'model-review');
   const openStage = allowHiddenPreflight && openStageId === 'preflight'
     ? journey?.stages?.find(stage => stage.id === 'preflight') || null
     : resolveOpenReviewJourneyStage(journey, openStageId);
@@ -5599,7 +5719,7 @@ function ReviewJourneyTimeline({
   const openDrawer = stageId => {
     setOpenAlertStageId(null);
     setAllowHiddenPreflight(false);
-    setModelView('details');
+    setModelView(journey?.groupedAgent && stageId === 'model-review' ? 'execution' : 'details');
     focusReturnStageIdRef.current = stageId;
     setOpenStageId(stageId);
   };
@@ -5695,10 +5815,11 @@ function ReviewJourneyTimeline({
         </div>
       </div>
       {stages.length > 0 && (
-        <ol className="review-journey-stages" aria-label="Review 六阶段进度">
+        <ol className="review-journey-stages" aria-label="Review 阶段进度">
           {stages.map((stage, index) => {
             const alert = buildStageAlertModel(stage);
-            const title = mode === 'COMPACT' && stage.id === 'terminal' ? '审查结果' : stage.title;
+            const title = !journey?.groupedAgent && mode === 'COMPACT' && stage.id === 'terminal'
+              ? '审查结果' : stage.title;
             const statusLabel = reviewJourneyStageStatusLabel(stage.status);
             const duration = formatJourneyDuration(stage.durationMs);
             return (
@@ -5781,7 +5902,7 @@ function ReviewJourneyTimeline({
         {openStage && (
           <>
             {openStage.id === 'model-review' && (
-              <div className="review-stage-model-view" role="group" aria-label="模型 Review 显示方式">
+              <div className="review-stage-model-view" role="group" aria-label={`${openStage.title}显示方式`}>
                 <Button
                   type={showExecution ? 'primary' : 'default'}
                   aria-pressed={showExecution}
@@ -6167,7 +6288,7 @@ function ReviewResultSummary({
           </div>
           {(presentation.status === 'SUCCESS' || presentation.issueCount > 0) && (
             <Text strong className="review-result-count">
-              {presentation.status === 'SUCCESS'
+              {['SUCCESS', 'PARTIAL'].includes(presentation.status)
                 ? `发现 ${presentation.issueCount} 个代码质量问题`
                 : `已有 ${presentation.issueCount} 个正式代码质量问题`}
             </Text>
@@ -6263,7 +6384,7 @@ function CodeQualityReviewView({
     setFixPreviewByIndex(Object.fromEntries(previews.map(item => [item.findingIndex, item])));
   }, [initialFixPreviews]);
   useEffect(() => {
-    if (!review || initializedFindingReviewsRef.current.has(reviewStateKey)) return;
+    if (!findings.length || initializedFindingReviewsRef.current.has(reviewStateKey)) return;
     initializedFindingReviewsRef.current.add(reviewStateKey);
     setFindingExpansionByReview(current => initializeFindingExpansionRegistry(
       current,
@@ -6271,7 +6392,7 @@ function CodeQualityReviewView({
       findings,
       location.hash
     ));
-  }, [reviewStateKey]);
+  }, [reviewStateKey, findings.length]);
   useEffect(() => {
     if (!review) return;
     const deepLink = resolveFindingDeepLink(location.hash, findings.length);
@@ -6280,13 +6401,14 @@ function CodeQualityReviewView({
       ...current,
       [reviewStateKey]: mergeDeepLinkedFinding(current[reviewStateKey], location.hash, findings.length)
     }));
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       document.getElementById(deepLink.targetId)?.scrollIntoView({
         behavior: reducedMotion ? 'auto' : 'smooth',
         block: 'center'
       });
     }, 180);
+    return () => window.clearTimeout(timer);
   }, [location.hash, reviewStateKey, findings.length]);
   if (!review) {
     if (isTerminalReviewStatus(journey?.status)) {
@@ -6437,10 +6559,36 @@ function CodeQualityReviewView({
     </Space>
   );
   const hasSupportingAlerts = Boolean(reviewCoverage || fallbackDiagnosticText);
-  const findingsSection = (terminalResult && (journey?.status === 'SUCCESS' || findings.length > 0)) ? (
+  const partialCoverage = resultPresentation.status === 'PARTIAL' ? agentRunSummary?.coverage : null;
+  const findingsSection = (terminalResult && (['SUCCESS', 'PARTIAL'].includes(resultPresentation.status)
+    || findings.length > 0)) ? (
     <Card className="review-findings-card" title={`质量问题（${findings.length}）`}>
+        {partialCoverage && (
+          <Alert
+            type="warning"
+            showIcon
+            title={`审查覆盖不完整 · 已审查 ${partialCoverage.reviewedFileCount}/${partialCoverage.requiredFileCount} 个文件`}
+            description={
+              <>
+                <div>还有 {partialCoverage.missingFileCount} 个必审文件未审查。本结果仅适用于已完成审查的文件。</div>
+                {partialCoverage.missingFiles?.length > 0 && (
+                  <ul>
+                    {partialCoverage.missingFiles.map(({ filePath, reason }) => (
+                      <li key={filePath}>
+                        {filePath} · {reason === 'AGENT_MR_DIFF_TOO_LARGE' ? '历史 Diff 超过材料上限' : '历史 Diff 不可用'}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {partialCoverage.missingFilesOmittedCount > 0 && (
+                  <div>另有 {partialCoverage.missingFilesOmittedCount} 个文件路径未展示。</div>
+                )}
+              </>
+            }
+          />
+        )}
         {findings.length === 0 ? (
-          <Empty description="本次 Review 未发现需要报告的代码质量问题" />
+          <Empty description={partialCoverage ? '已审查文件中未发现需要报告的代码质量问题' : '本次 Review 未发现需要报告的代码质量问题'} />
         ) : (
           <Collapse
             className="review-finding-list"
@@ -6468,6 +6616,9 @@ function CodeQualityReviewView({
               const filePath = finding.filePath || '';
               const fileNameStart = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1;
               const findingLocation = codeLocationText(filePath, finding.startLine, finding.endLine);
+              const referenceLabel = review.requestedEngine === 'AGENT' && review.effectiveEngine === 'AGENT'
+                ? '参考位置'
+                : null;
               const contextIncomplete = ['PARTIAL', 'INSUFFICIENT'].includes(finding.contextStatus)
                 || normalizeTextList(finding.missingContext).length > 0;
               return {
@@ -6483,8 +6634,9 @@ function CodeQualityReviewView({
                       <Text
                         type="secondary"
                         className="review-finding-location"
-                        title={findingLocation}
+                        title={referenceLabel ? `${referenceLabel} · ${findingLocation}` : findingLocation}
                       >
+                        {referenceLabel && <span>{referenceLabel} · </span>}
                         {fileNameStart > 0 && (
                           <span className="review-finding-directory">{filePath.slice(0, fileNameStart)}</span>
                         )}
@@ -6499,7 +6651,9 @@ function CodeQualityReviewView({
                 children: (
                   <div className="review-finding-content" id={`fix-preview-${index}`}>
                     {filePath && (
-                      <Text type="secondary" className="review-finding-full-location">{findingLocation}</Text>
+                      <Text type="secondary" className="review-finding-full-location">
+                        {referenceLabel ? `${referenceLabel} · ` : ''}{findingLocation}
+                      </Text>
                     )}
                     {finding.body && <Paragraph className="review-finding-copy">{cleanAiMarkdown(finding.body)}</Paragraph>}
                     {finding.suggestion && (
@@ -6718,6 +6872,7 @@ function reviewJourneyStatusColor(status) {
   if (status === 'QUEUED') return 'blue';
   if (status === 'RUNNING') return 'processing';
   if (status === 'SUCCESS') return 'green';
+  if (status === 'PARTIAL') return 'gold';
   if (status === 'FAILED') return 'red';
   if (status === 'CANCELLED') return 'default';
   if (status === 'SKIPPED') return 'gold';
@@ -6770,6 +6925,13 @@ function CodeQualityReviewsPanel({
   onRunDeterministicCheck
 }) {
   const reviewItems = Array.isArray(reviews) ? reviews : [];
+  const previewsForReview = review => {
+    const reviewStarted = parseEventTime(review?.startedAt);
+    return (fixPreviews || []).filter(item =>
+      (!review?.reviewKey || item.reviewKey === review.reviewKey)
+      && (!reviewStarted || !item.createdAt || parseEventTime(item.createdAt) >= reviewStarted)
+    );
+  };
   const journeys = Array.isArray(providedJourneys)
     ? providedJourneys
     : buildReviewJourneys(reviewItems, progress, { deterministicChecks });
@@ -6784,6 +6946,7 @@ function CodeQualityReviewsPanel({
       : progress;
     return (
       <CodeQualityReviewView
+        key={resolveReviewPresentationKey(review, journey)}
         taskId={taskId}
         projectId={projectId}
         targetType={targetType}
@@ -6792,7 +6955,7 @@ function CodeQualityReviewsPanel({
         progress={scopedProgress}
         changedFilesSummary={changedFilesSummary}
         diffContextCapabilities={diffContextCapabilities}
-        initialFixPreviews={fixPreviews}
+        initialFixPreviews={previewsForReview(review)}
         triggerType={triggerType}
         onRefresh={onRefresh}
         onRetry={onRetry}
@@ -6821,6 +6984,7 @@ function CodeQualityReviewsPanel({
             label: <ReviewSelectorIdentity journey={journey} compact />,
             children: (
               <CodeQualityReviewView
+                key={resolveReviewPresentationKey(review, journey)}
                 taskId={taskId}
                 projectId={projectId}
                 targetType={targetType}
@@ -6831,9 +6995,7 @@ function CodeQualityReviewsPanel({
                 })}
                 changedFilesSummary={changedFilesSummary}
                 diffContextCapabilities={diffContextCapabilities}
-                initialFixPreviews={review.reviewKey
-                  ? (fixPreviews || []).filter(item => item.reviewKey === review.reviewKey)
-                  : []}
+                initialFixPreviews={review.reviewKey ? previewsForReview(review) : []}
                 triggerType={triggerType}
                 active={journey.selectorKey === displayedActiveReviewKey}
                 onRefresh={onRefresh}
@@ -6894,6 +7056,9 @@ function TaskDetail({ taskId, onBack, onOpen }) {
   const [error, setError] = useState(null);
   const [activeReviewKey, setActiveReviewKey] = useState(null);
   const [presentationNow, setPresentationNow] = useState(() => Date.now());
+  const loadGeneration = useRef(0);
+  const loadOrder = useRef({ requested: 0, applied: 0 });
+  const pendingLoad = useRef(null);
   const reviewSelectionTaskRef = useRef(taskId);
   const journeys = useMemo(() => buildReviewJourneys(
     codeQualityResults,
@@ -7011,86 +7176,95 @@ function TaskDetail({ taskId, onBack, onOpen }) {
     });
   }, [journeys, location.pathname, location.search, location.hash, location.state, navigate]);
 
-  const load = async ({ silent = false } = {}) => {
+  const load = ({ silent = false, reusePending = false } = {}) => {
+    const generation = loadGeneration.current;
+    const current = pendingLoad.current;
+    if (reusePending && current?.generation === generation) return current.promise;
+    const order = ++loadOrder.current.requested;
+    const canApply = () => generation === loadGeneration.current && order >= loadOrder.current.applied;
+    const apiRoot = `/api/review-tasks/${taskId}`;
     if (!silent) {
       setLoading(true);
       setError(null);
     }
-    try {
-      const taskDetail = await fetchApi(`/api/review-tasks/${taskId}`);
-      setDetail(taskDetail);
+    const promise = (async () => {
+      const progress = fetchApi(`${apiRoot}/code-quality-progress?view=latest`).catch(() => null);
+      const auxiliary = Promise.all([
+        fetchApi(`${apiRoot}/code-quality-gate`).catch(() => null),
+        fetchApi(`${apiRoot}/code-quality-fix-previews`).catch(() => null),
+        fetchApi(`${apiRoot}/deterministic-checks`).catch(() => null)
+      ]);
+      const results = fetchApi(`${apiRoot}/code-quality-results`).catch(() => (
+        fetchApi(`${apiRoot}/code-quality-result`).then(result => result ? [result] : []).catch(() => [])
+      ));
       try {
-        const qualityResults = await fetchApi(`/api/review-tasks/${taskId}/code-quality-results`);
+        const [taskDetail, qualityResults] = await Promise.all([fetchApi(apiRoot), results]);
+        if (!canApply()) return;
+        loadOrder.current.applied = order;
         const normalizedResults = Array.isArray(qualityResults) ? qualityResults : [];
+        setDetail(taskDetail);
         setCodeQualityResults(normalizedResults);
         setCodeQualityResult(normalizedResults[0] || null);
-      } catch {
-        try {
-          const qualityResult = await fetchApi(`/api/review-tasks/${taskId}/code-quality-result`);
-          setCodeQualityResult(qualityResult);
-          setCodeQualityResults(qualityResult ? [qualityResult] : []);
-        } catch {
-          setCodeQualityResult(null);
-          setCodeQualityResults([]);
+        setError(null);
+      } catch (err) {
+        if (canApply()) {
+          loadOrder.current.applied = order;
+          setError(err.message);
+        }
+        return;
+      } finally {
+        if (!silent && generation === loadGeneration.current) {
+          setLoading(false);
+          setDetailLoaded(true);
         }
       }
-      try {
-        const gate = await fetchApi(`/api/review-tasks/${taskId}/code-quality-gate`);
-        setCodeQualityGate(gate);
-      } catch {
-        setCodeQualityGate(null);
-      }
-      try {
-        const progress = await fetchApi(`/api/review-tasks/${taskId}/code-quality-progress`);
-        setCodeQualityProgress(Array.isArray(progress) ? progress : []);
-      } catch {
-        setCodeQualityProgress([]);
-      }
-      try {
-        const previews = await fetchApi(`/api/review-tasks/${taskId}/code-quality-fix-previews`);
-        setFixPreviews(Array.isArray(previews) ? previews : []);
-      } catch {
-        setFixPreviews([]);
-      }
-      try {
-        const checks = await fetchApi(`/api/review-tasks/${taskId}/deterministic-checks`);
-        setDeterministicChecks(checks);
-      } catch {
-        setDeterministicChecks(null);
-      }
-      setError(null);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      if (!silent) {
-        setLoading(false);
-        setDetailLoaded(true);
-      }
-    }
+      await Promise.all([
+        progress.then(rows => {
+          if (canApply() && Array.isArray(rows)) setCodeQualityProgress(rows);
+        }),
+        auxiliary.then(([gate, previews, checks]) => {
+          if (!canApply()) return;
+          setCodeQualityGate(gate);
+          if (Array.isArray(previews)) setFixPreviews(previews);
+          setDeterministicChecks(checks);
+        })
+      ]);
+    })().finally(() => {
+      if (pendingLoad.current?.promise === promise) pendingLoad.current = null;
+    });
+    pendingLoad.current = { generation, promise };
+    return promise;
   };
 
   useEffect(() => {
     setDetailLoaded(false);
+    setCodeQualityProgress([]);
+    setFixPreviews([]);
     load();
+    return () => { loadGeneration.current += 1; };
   }, [taskId]);
 
+  const shouldPoll = detail?.reviewStatus === 'REVIEWING'
+    || [codeQualityResult, ...codeQualityResults, ...fixPreviews]
+      .some(item => ['PENDING', 'QUEUED', 'RUNNING'].includes(item?.status));
+
   useEffect(() => {
-    const hasRunningFixPreview = fixPreviews.some(item => ['QUEUED', 'RUNNING'].includes(item?.status));
-    const hasRunningReview = codeQualityResults.some(
-      item => ['PENDING', 'QUEUED', 'RUNNING'].includes(item?.status)
-    );
-    const hasDispatchingTask = detail?.reviewStatus === 'REVIEWING';
-    if (
-      !hasDispatchingTask
-      && !hasRunningReview
-      && !['PENDING', 'QUEUED', 'RUNNING'].includes(codeQualityResult?.status)
-      && !hasRunningFixPreview
-    ) return undefined;
-    const timer = window.setInterval(() => load({ silent: true }), 5000);
-    return () => window.clearInterval(timer);
-  }, [taskId, detail?.reviewStatus, codeQualityResult?.status, codeQualityResults, fixPreviews]);
+    if (!shouldPoll) return undefined;
+    let stopped = false;
+    let timer;
+    const poll = async () => {
+      await load({ silent: true, reusePending: true });
+      if (!stopped) timer = window.setTimeout(poll, 5000);
+    };
+    timer = window.setTimeout(poll, 5000);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [taskId, shouldPoll]);
 
   const retryCodeQualityReview = async (reviewKey, reviewEngine) => {
+    const generation = loadGeneration.current;
     setRetrying(true);
     setError(null);
     try {
@@ -7101,55 +7275,65 @@ function TaskDetail({ taskId, onBack, onOpen }) {
           ...(reviewEngine ? { reviewEngine, comparisonMode: true } : {})
         })
       });
-      const optimisticReviews = (retryResult.reviews || [retryResult]).map(item => ({
-        taskId: retryResult.taskId,
-        projectId: detail?.projectId,
-        reviewKey: item.reviewKey,
+      if (generation !== loadGeneration.current) return;
+      const agentRetry = retryResult.requestedEngine === 'AGENT';
+      const targets = (retryResult.reviews || [retryResult]).filter(item => {
+        if (agentRetry) return item.reviewKey === retryResult.reviewKey;
+        if (reviewKey) return item.reviewKey === reviewKey;
+        return (item.requestedEngine || 'STANDARD') === 'STANDARD';
+      });
+      const pending = new Set(['PENDING', 'QUEUED', 'RUNNING']);
+      const optimisticReviews = targets.map(item => ({
+        ...item,
+        taskId: item.taskId ?? retryResult.taskId,
+        projectId: item.projectId ?? retryResult.projectId ?? detail?.projectId,
         profileCode: item.profileCode || retryResult.profileCode,
         provider: item.provider || retryResult.provider,
-        model: item.model,
-        displayName: item.displayName,
         requestedEngine: item.requestedEngine || retryResult.requestedEngine || reviewEngine || 'STANDARD',
         effectiveEngine: item.effectiveEngine || retryResult.effectiveEngine || reviewEngine || 'STANDARD',
-        agentRunSummary: item.agentRunSummary || retryResult.agentRunSummary,
+        agentRunId: item.agentRunId ?? retryResult.agentRunId,
         status: item.status || retryResult.status,
-        overallLevel: item.overallLevel || retryResult.overallLevel,
-        summary: 'AI code review is running',
         findingCount: item.findingCount ?? retryResult.findingCount,
-        findings: []
+        findings: item.findings || []
       }));
+      loadGeneration.current += 1;
+      const byKey = new Map(optimisticReviews.map(item => [item.reviewKey, item]));
       setCodeQualityResults(current => {
-        if (!reviewKey && !reviewEngine) return optimisticReviews;
-        const byKey = new Map(optimisticReviews.map(item => [item.reviewKey, item]));
         const merged = current.map(item => byKey.get(item.reviewKey) || item);
         const knownKeys = new Set(current.map(item => item.reviewKey));
         return [...merged, ...optimisticReviews.filter(item => !knownKeys.has(item.reviewKey))];
       });
-      setCodeQualityResult(current => (
-        reviewKey
-          ? optimisticReviews.find(item => item.reviewKey === current?.reviewKey) || current
-          : optimisticReviews[0] || null
-      ));
-      setCodeQualityProgress(current => {
-        const localQueued = {
-          id: `local-queued-${reviewKey || 'all'}`,
-          taskId,
-          reviewKey: reviewKey || retryResult.reviewKey,
-          phase: 'QUEUED',
-          level: 'INFO',
-          message: 'AI Review 已重新进入执行队列',
-          detail: `provider=${retryResult.provider}, profile=${retryResult.profileCode}`,
-          createdAt: new Date().toISOString()
-        };
-        if (!reviewKey && !reviewEngine) return [localQueued];
-        return [...current.filter(item => item.reviewKey !== reviewKey), localQueued];
-      });
-      setFixPreviews(current => (
-        reviewKey ? current.filter(item => item.reviewKey !== reviewKey) : reviewEngine ? current : []
-      ));
+      setCodeQualityResult(current => byKey.get(current?.reviewKey) || current || optimisticReviews[0] || null);
+      const queuedAt = new Date().toISOString();
+      const localQueue = optimisticReviews.filter(item => pending.has(item.status)).map(item => ({
+        id: `local-queued-${item.reviewKey}`,
+        taskId,
+        reviewKey: item.reviewKey,
+        phase: item.agentRunId ? 'AGENT_QUEUED' : 'QUEUED',
+        level: 'INFO',
+        message: 'AI Review 已重新进入执行队列',
+        detail: JSON.stringify(item.agentRunId ? { runId: item.agentRunId } : { retry: true }),
+        createdAt: queuedAt
+      }));
+      setCodeQualityProgress(current => [...current.filter(item => !byKey.has(item.reviewKey)), ...localQueue]);
+      setFixPreviews(current => current.filter(item => !byKey.has(item.reviewKey)));
+      const nextReview = optimisticReviews[0];
+      if (nextReview) {
+        if (localQueue.length) setDetail(current => current && { ...current, reviewStatus: 'REVIEWING' });
+        const search = new URLSearchParams(location.search);
+        if (nextReview.reviewKey) {
+          setActiveReviewKey(nextReview.reviewKey);
+          search.set('reviewKey', nextReview.reviewKey);
+        }
+        navigate({ pathname: location.pathname, search: search.toString(), hash: '' }, {
+          replace: true,
+          state: location.state
+        });
+      }
       requestJobQueueRefresh();
+      await load({ silent: true });
     } catch (err) {
-      setError(err.message);
+      if (generation === loadGeneration.current) setError(err.message);
     } finally {
       setRetrying(false);
     }
@@ -7315,7 +7499,9 @@ function TaskDetail({ taskId, onBack, onOpen }) {
       <Tag>{targetTypeLabel(detail.targetType)}</Tag>
       <Text>{detail.authorName || detail.authorUsername || '-'}</Text>
       <Text type="secondary"><ClockCircleOutlined /> {formatDateTime(detail.eventTime)}</Text>
-      <Tag color={taskExecutionStatusColor(detail.status)}>任务状态：{taskExecutionStatusLabel(detail.status)}</Tag>
+      {detail.reviewStatus === 'REVIEWING' || activeJourney?.running
+        ? <Tag color="processing">审查中</Tag>
+        : <Tag color={taskExecutionStatusColor(detail.status)}>任务状态：{taskExecutionStatusLabel(detail.status)}</Tag>}
       {detail.externalUrl && (
         <Button
           type="link"
@@ -7362,7 +7548,7 @@ function TaskDetail({ taskId, onBack, onOpen }) {
       <Spin spinning={loading}>
         {detail ? (
           <Space direction="vertical" size="large" className="full-width">
-            {detail.errorMessage && (
+            {detail.errorMessage && detail.reviewStatus !== 'REVIEWING' && !activeJourney?.running && (
               <Alert type="error" showIcon message="任务执行失败" description={detail.errorMessage} />
             )}
             <Paper variant="outlined" sx={{ p: { xs: 1.25, md: 2 }, borderRadius: 1, backgroundColor: '#ffffff' }}>
@@ -10131,6 +10317,7 @@ function TaskDetailPage() {
 
   return (
     <TaskDetail
+      key={numericTaskId}
       taskId={numericTaskId}
       onBack={() => navigate(backTarget)}
       onOpen={(nextTaskId) => navigate(`/tasks/${nextTaskId}`, { state: { from: backTarget } })}

@@ -35,6 +35,7 @@ COPY backend-python/app/__init__.py /opt/agent-review/app/__init__.py
 COPY backend-python/app/agent_review_spike /opt/agent-review/app/agent_review_spike
 COPY backend-python/app/agent_review/__init__.py backend-python/app/agent_review/schemas.py /opt/agent-review/app/agent_review/
 COPY backend-python/app/review_prompt_metadata.py /opt/agent-review/app/review_prompt_metadata.py
+COPY backend-python/app/review_severity.py /opt/agent-review/app/review_severity.py
 COPY backend-python/app/code_quality/__init__.py backend-python/app/code_quality/prompt.py /opt/agent-review/app/code_quality/
 
 USER 10001:10001

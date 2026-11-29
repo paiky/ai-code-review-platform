@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.review_severity import FINDING_SEVERITY_INSTRUCTIONS
 
-AGENT_SYSTEM_TEMPLATE = "AGENT_SYSTEM_V1"
+
+AGENT_SYSTEM_TEMPLATE = "AGENT_SYSTEM_V2"
 _DEFAULT_REVIEW_INSTRUCTIONS_V1 = """你是资深代码审查工程师。
 只报告本次 diff 引入的、可执行的正确性、安全、数据一致性、事务、SQL、缓存、MQ、异常处理和关键测试问题。
 不要报告风格、命名、格式、注释或主观重构建议。不能编造文件、行号、调用方或运行期状态。
@@ -36,7 +38,7 @@ _AGENT_TOOL_INSTRUCTIONS_V1 = _AGENT_TOOL_SCOPE + """
 完成判断后必须且只能成功调用一次 submit_review；不要在最终文本中重复源码或完整 Review。"""
 
 
-DEFAULT_REVIEW_INSTRUCTIONS = _DEFAULT_REVIEW_INSTRUCTIONS_V1
+DEFAULT_REVIEW_INSTRUCTIONS = _DEFAULT_REVIEW_INSTRUCTIONS_V1 + "\n\n" + FINDING_SEVERITY_INSTRUCTIONS
 AGENT_TOOL_INSTRUCTIONS = _AGENT_TOOL_INSTRUCTIONS_V1
 
 
@@ -97,16 +99,17 @@ def agent_system_prompt(
             anchor_instructions = (
                 "如果已有可信候选且还要继续取证，可以用 submit_candidate 提交候选及原文，后台会定位。"
                 "最终在 submit_review 的对应 Finding 引用 candidateId，或者直接附上 anchorQuote。"
-                "引文须来自本文件 diff 的同一侧连续源码行，保留缩进，勿附 diff 前缀或行号。"
+                "从本文件 diff 或取证工具返回中原样复制同一侧连续、完整的源码行，明确标记 OLD（变更前）或 NEW（变更后）。"
+                "保留缩进和空白，勿附 diff 前缀、行号、省略号或围栏。无法提供可信原文时省略引文。"
             )
         return "\n\n".join(part for part in (
-            custom, _DEFAULT_REVIEW_INSTRUCTIONS_V1, scope, anchor_instructions,
+            custom, DEFAULT_REVIEW_INSTRUCTIONS, scope, anchor_instructions,
             "只在缺少关键证据时读取源码或搜索。优先复用已获得的证据，避免重复调用。"
             "完成判断后调用 submit_review。没有可信问题时提交空 Finding 列表。"
             "收到最后一轮提示时，使用已获得的证据提交结果。",
         ) if part)
     return "\n\n".join(
-        part for part in (custom, agent_platform_instructions_v1(submit_by_turn)) if part
+        part for part in (custom, agent_platform_instructions_v2(submit_by_turn)) if part
     )
 
 
@@ -115,3 +118,7 @@ def agent_platform_instructions_v1(submit_by_turn: int) -> str:
     return _DEFAULT_REVIEW_INSTRUCTIONS_V1 + "\n\n" + _AGENT_TOOL_INSTRUCTIONS_V1.format(
         submit_by_turn=int(submit_by_turn)
     )
+
+
+def agent_platform_instructions_v2(submit_by_turn: int) -> str:
+    return agent_platform_instructions_v1(submit_by_turn) + "\n\n" + FINDING_SEVERITY_INSTRUCTIONS

@@ -46,6 +46,8 @@ from app.agent_review.schemas import (
     GROUPED_REVIEW_RUNNER_VERSION,
     GROUPED_RUNNER_CAPABILITIES,
     CONTEXT_REVIEW_RUNNER_VERSION,
+    CONTEXT_REVIEW_RUNNER_VERSIONS,
+    PARTIAL_DIFF_REVIEW_RUNNER_VERSION,
     ContextReviewSettings,
 )
 from app.agent_review_spike.budgets import (
@@ -68,6 +70,7 @@ from app.code_quality.models import (
     CodeQualitySchedulerJob,
 )
 from app.code_quality.repository import (
+    append_progress,
     ensure_result_schema,
     ensure_scheduler_job_schema,
     format_datetime,
@@ -77,6 +80,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.json_utils import utc_now
 from app.review_prompt_metadata import REVIEW_PLATFORM_PROMPT
+from app.review_rules.catalog import built_in_catalog
 
 
 AGENT_REVIEW_KEY = DEFAULT_REVIEW_KEY
@@ -1742,7 +1746,9 @@ def create_agent_job(
         requested_engine="AGENT",
         effective_engine=None,
         runner_version=(
-            CONTEXT_REVIEW_RUNNER_VERSION
+            PARTIAL_DIFF_REVIEW_RUNNER_VERSION
+            if unified_review and isinstance((input_payload.get("case") or {}).get("fixedMrDiff"), dict)
+            else CONTEXT_REVIEW_RUNNER_VERSION
             if unified_review
             else GROUPED_REVIEW_RUNNER_VERSION
             if (input_payload.get("case") or {}).get("groupedReview")
@@ -1987,6 +1993,11 @@ def claim_agent_job(db: Session, *, worker_id: str) -> dict[str, Any] | None:
         _fail_unclaimable_runtime_job(job, run, exception.code, exception.message, now)
         db.commit()
         return {"_fallbackRunId": run.id}
+    if run.runner_version in GROUPED_RUNNER_CAPABILITIES:
+        append_progress(
+            db, run.task_id, "AGENT_JOB_CLAIMED", "INFO", "Agent Worker 已领取任务",
+            json.dumps({"runId": run.id, "claimAttempt": job.attempt}), review_key=run.review_key,
+        )
     db.commit()
     return {
         "jobId": job.id,
@@ -2090,7 +2101,7 @@ def expire_exhausted_agent_jobs(db: Session) -> list[int]:
         job.finished_at = now
         job.lease_expires_at = None
         job.updated_at = now
-        if run is not None and run.status not in {"SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT"}:
+        if run is not None and run.status not in {"SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED", "TIMED_OUT"}:
             run.status = "FAILED"
             run.effective_engine = "STANDARD_FALLBACK"
             run.failure_code = "AGENT_LEASE_EXHAUSTED"
@@ -2139,6 +2150,7 @@ def finish_agent_records(
     failure_code: str | None = None,
     failure_message: str | None = None,
     clear_input: bool = True,
+    coverage: dict[str, Any] | None = None,
 ) -> None:
     if "groupPassProgress" in summary:
         _save_group_pass_progress(db, run, int(job.attempt or 0), summary["groupPassProgress"])
@@ -2151,15 +2163,18 @@ def finish_agent_records(
     run.updated_at = now
     submit_by_turn = _dispatched_submit_by_turn(run)
     _apply_safe_run_summary(run, summary)
-    if submit_by_turn is not None:
+    if submit_by_turn is not None or coverage is not None:
         audit = _read_json(run.tool_summary_json, {})
-        audit["dispatchedSubmitByTurn"] = submit_by_turn
+        if submit_by_turn is not None:
+            audit["dispatchedSubmitByTurn"] = submit_by_turn
+        if coverage is not None:
+            audit["coverage"] = coverage
         run.tool_summary_json = json.dumps(audit, ensure_ascii=False)
     if clear_input:
         from app.review_memory.summary import retain_memory_summary
 
         run.input_json = retain_memory_summary(run.input_json)
-    job.status = "SUCCESS" if status == "SUCCEEDED" else ("SKIPPED" if status == "CANCELLED" else "FAILED")
+    job.status = {"SUCCEEDED": "SUCCESS", "PARTIAL": "PARTIAL", "CANCELLED": "SKIPPED"}.get(status, "FAILED")
     job.error_message = _bounded(failure_message or failure_code, 1024)
     job.finished_at = now
     job.lease_expires_at = None
@@ -2172,7 +2187,7 @@ def run_to_summary(run: AgentReviewRun, *, fallback_triggered: bool | None = Non
     effective_budgets = _safe_effective_budgets(
         tool_summary.get("effectiveBudgets") if isinstance(tool_summary, dict) else None
     )
-    if not effective_budgets and run.runner_version != CONTEXT_REVIEW_RUNNER_VERSION:
+    if not effective_budgets and run.runner_version not in CONTEXT_REVIEW_RUNNER_VERSIONS:
         input_payload = _read_json(run.input_json, {})
         if isinstance(input_payload, dict):
             effective_budgets = _safe_effective_budgets(input_payload.get("budgets"))
@@ -2201,6 +2216,8 @@ def run_to_summary(run: AgentReviewRun, *, fallback_triggered: bool | None = Non
     if run.runner_version in GROUPED_RUNNER_CAPABILITIES and isinstance(tool_summary, dict):
         if grouped := sanitize_group_progress(tool_summary.get("groupProgress")):
             result["groupProgress"] = grouped
+        if run.status == "PARTIAL" and isinstance(coverage := tool_summary.get("coverage"), dict):
+            result["coverage"] = coverage
     return result
 
 
@@ -2464,7 +2481,9 @@ def sanitize_group_progress(value: Any) -> dict[str, Any]:
     if mode not in ("SINGLE_GROUP", "WHOLE_TASK", "SMALL_CHANGE", "SEMANTIC", "PER_FILE", "PER_FILE_FALLBACK"):
         return {}
     groups = []
+    diagnostics = []
     seen = set()
+    path_bytes = 0
     for row in rows[:250]:
         if not isinstance(row, dict):
             continue
@@ -2476,7 +2495,7 @@ def sanitize_group_progress(value: Any) -> dict[str, Any]:
             continue
         seen.add(group_id)
         reason = str(row.get("reason") or "")
-        groups.append({
+        group = {
             "groupId": group_id,
             "status": status,
             "fileCount": _non_negative(row.get("fileCount")),
@@ -2488,22 +2507,77 @@ def sanitize_group_progress(value: Any) -> dict[str, Any]:
             "tokens": _non_negative(row.get("tokens")),
             "durationMs": _non_negative(row.get("durationMs")),
             "reason": reason if re.fullmatch(r"[A-Z_]{1,64}", reason) else None,
-        })
+        }
+        if row.get("diffMode") == "TOOL_PAGED":
+            group["diffMode"] = "TOOL_PAGED"
+        if row.get("fileRulesTruncated") is True:
+            group["fileRulesTruncated"] = True
+        extra = _safe_group_pass_metrics(row, ("initialContextTokens", "splitFromFileCount"))
+        if rule_summary := _safe_group_file_rule_summary(row.get("fileRuleSummary"), group["fileCount"]):
+            extra["fileRuleSummary"] = rule_summary
+        if extra:
+            diagnostics.append((group, extra))
+        if status == "FAILED" and reason in {
+            "AGENT_MR_DIFF_UNAVAILABLE", "AGENT_MR_DIFF_TOO_LARGE", "AGENT_MR_WORKTREE_MISMATCH",
+        } and isinstance(path := row.get("filePath"), str) and len(path) <= 320:
+            try:
+                safe_path = validate_review_path(path)
+            except ReviewToolError:
+                safe_path = None
+            if safe_path and scrub_sensitive(safe_path) == safe_path and all(char.isprintable() for char in safe_path):
+                size = len(json.dumps(safe_path))
+                if path_bytes + size <= 4_000:
+                    group["filePath"] = safe_path
+                    path_bytes += size
+        groups.append(group)
+    # Keep progress JSON below the existing event limit, reserving space for other run metrics.
+    remaining = 46_000 - len(json.dumps(groups, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    diagnostics_omitted = _non_negative(value.get("diagnosticsOmittedCount"))
+    for group, extra in diagnostics:
+        size = len(json.dumps(extra, separators=(",", ":"))) - 1
+        if size <= remaining:
+            group.update(extra)
+            remaining -= size
+        else:
+            diagnostics_omitted += 1
     max_turns = value.get("maxTurns")
     return {
         "mode": mode,
         "concurrency": _non_negative(value.get("concurrency")),
         "maxPasses": _limited_non_negative(value.get("maxPasses"), 3),
         **({"maxTurns": max_turns} if type(max_turns) is int and 6 <= max_turns <= ABSOLUTE_MAX_TURNS else {}),
+        **{key: _non_negative(value[key]) for key in ("restoredFileCount", "missingFileCount") if key in value},
+        **_safe_group_pass_metrics(value, ("plannedAtMs",)),
+        **({"diagnosticsOmittedCount": diagnostics_omitted} if diagnostics_omitted else {}),
         "omittedCount": _non_negative(value.get("omittedCount")) + max(0, len(rows) - 250),
         "groups": groups,
     }
 
 
+def _safe_group_file_rule_summary(value: Any, file_count: int) -> dict[str, Any]:
+    if not isinstance(value, dict) or not isinstance(rules := value.get("rules"), dict):
+        return {}
+    metrics = _safe_group_pass_metrics(value, ("promptBytes",))
+    if not metrics:
+        return {}
+    known_rules = {
+        name.removesuffix(".md") for name in built_in_catalog().documents
+    }
+    safe_rules = {
+        key: count for key, count in rules.items()
+        if key in known_rules and type(count) is int and 0 < count <= file_count
+    }
+    if sum(safe_rules.values()) > file_count:
+        return {}
+    if value.get("defaultFallback") is True:
+        metrics["defaultFallback"] = True
+    return {**metrics, "rules": safe_rules}
+
+
 def _save_group_pass_progress(
     db: Session, run: AgentReviewRun | None, claim_attempt: int, value: Any,
 ) -> bool:
-    if run is None or run.runner_version != CONTEXT_REVIEW_RUNNER_VERSION or not isinstance(value, list):
+    if run is None or run.runner_version not in CONTEXT_REVIEW_RUNNER_VERSIONS or not isinstance(value, list):
         return False
     try:
         # The caller holds the job's claim lock. Keep diagnostic storage failures isolated.
@@ -2511,6 +2585,7 @@ def _save_group_pass_progress(
             payload = _read_json(run.input_json, {})
             case = payload.get("case") or {}
             paths = frozenset(case.get("changedFiles") or [])
+            old_paths = (case.get("fixedMrDiff") or {}).get("oldPaths") or {}
             sections = None
 
             def anchor_path_matches(path: str, location: AnchorLocation) -> bool:
@@ -2518,6 +2593,8 @@ def _save_group_pass_progress(
                     return True
                 if location.side != "OLD":
                     return False
+                if old_paths.get(path) == location.filePath:
+                    return True
                 nonlocal sections
                 if sections is None:
                     sections = owned_diff_sections(str(case.get("diff") or ""), list(paths), unified=True)
@@ -2698,7 +2775,7 @@ def _safe_pass_anchor(
 
 def _safe_group_pass_metrics(value: dict[str, Any], keys: tuple[str, ...]) -> dict[str, int]:
     return {key: number for key in keys if type(number := value.get(key)) is int and 0 <= number < (
-        253_402_300_800_000 if key.lower().endswith("startedatms") else 2_147_483_648
+        253_402_300_800_000 if key.lower().endswith("atms") else 2_147_483_648
     )}
 
 

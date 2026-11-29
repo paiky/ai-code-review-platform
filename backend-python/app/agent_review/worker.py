@@ -25,7 +25,11 @@ from app.agent_review.schemas import (
     UNIFIED_REVIEW_CAPABILITY,
     UNIFIED_REVIEW_RUNNER_VERSION,
     CONTEXT_REVIEW_CAPABILITY,
-    CONTEXT_REVIEW_RUNNER_VERSION,
+    CONTEXT_REVIEW_RUNNER_VERSIONS,
+    MR_DIFF_REVIEW_CAPABILITY,
+    FIXED_DIFF_REVIEW_RUNNER_VERSIONS,
+    PARTIAL_DIFF_REVIEW_CAPABILITY,
+    PARTIAL_DIFF_REVIEW_RUNNER_VERSION,
     ContextReviewSettings,
     GroupedReviewSettings,
 )
@@ -72,6 +76,8 @@ WORKER_CAPABILITIES = [
     GROUPED_REVIEW_CAPABILITY,
     UNIFIED_REVIEW_CAPABILITY,
     CONTEXT_REVIEW_CAPABILITY,
+    MR_DIFF_REVIEW_CAPABILITY,
+    PARTIAL_DIFF_REVIEW_CAPABILITY,
     ANTHROPIC_MESSAGES_RUNNER,
 ]
 AGENT_WORKER_SHUTDOWN_GRACE_SECONDS = 930
@@ -370,7 +376,7 @@ def _run_job(
             )
             summary = _run_openai_review(
                 chat_runner, job.get("input") or {}, worktree, cancelled, latest_audit, review_progress,
-                runner_version=job.get("runnerVersion"),
+                runner_version=job.get("runnerVersion"), workspace_root=workspace_root,
             )
         elif runner_type == OPENAI_RESPONSES_RUNNER or runtime_type == CUSTOM_RUNTIME:
             endpoint = f"{str(runtime.get('baseUrl') or '').rstrip('/')}/responses"
@@ -388,7 +394,7 @@ def _run_job(
             )
             summary = _run_openai_review(
                 responses_runner, job.get("input") or {}, worktree, cancelled, latest_audit, review_progress,
-                runner_version=job.get("runnerVersion"),
+                runner_version=job.get("runnerVersion"), workspace_root=workspace_root,
             )
         elif runner_type == CLAUDE_CODE_RUNNER or runtime_type == DEFAULT_RUNTIME:
             summary = run_agent_candidate(
@@ -413,7 +419,7 @@ def _run_job(
         }
         if cancelled.is_set():
             _post(backend_url, token, f"/internal/agent-review/jobs/{job_id}/cancelled", base)
-        elif summary.get("status") == "SUCCESS" and isinstance(summary.get("reviewCard"), dict):
+        elif summary.get("status") in {"SUCCESS", "PARTIAL"} and isinstance(summary.get("reviewCard"), dict):
             _post(backend_url, token, f"/internal/agent-review/jobs/{job_id}/complete", {**base, "reviewCard": summary["reviewCard"]})
         else:
             error_code = summary.get("errorCode") or "AGENT_RUN_FAILED"
@@ -729,6 +735,12 @@ def _failure_message(error_code: str) -> str:
         return "Agent Review reached the turn budget before submitting a Review Card"
     if error_code == "AGENT_CONTEXT_LIMIT_EXCEEDED":
         return "Agent Review could not fit the input context after compression"
+    if error_code == "AGENT_MR_DIFF_UNAVAILABLE":
+        return "The diff from the original commits is unavailable for one or more required files"
+    if error_code == "AGENT_MR_DIFF_TOO_LARGE":
+        return "The diff from the original commits exceeded the material limit for one or more required files"
+    if error_code == "AGENT_MR_WORKTREE_MISMATCH":
+        return "The review worktree does not match the frozen head commit"
     if error_code == "AGENT_REVIEW_SCHEMA_RETRY_EXHAUSTED":
         return "Review Card schema repair attempts reached the safety limit"
     if error_code == "AGENT_CLI_FAILED":
@@ -814,6 +826,7 @@ def _run_openai_review(
     review_progress: AgentReviewProgress,
     *,
     runner_version: str | None = None,
+    workspace_root: Path | None = None,
 ) -> dict[str, Any]:
     normalize = (
         _normalize_responses_summary
@@ -821,7 +834,7 @@ def _run_openai_review(
         else _normalize_chat_summary
     )
     options = case.get("groupedReview")
-    context_review = runner_version == CONTEXT_REVIEW_RUNNER_VERSION
+    context_review = runner_version in CONTEXT_REVIEW_RUNNER_VERSIONS
     unified = context_review or runner_version == UNIFIED_REVIEW_RUNNER_VERSION
     if not unified and not isinstance(options, dict):
         return normalize(runner.run(
@@ -837,6 +850,9 @@ def _run_openai_review(
         runner, case, worktree, settings.model_validate(options),
         cancel_event=cancelled, progress=latest_audit.update_groups, unified=unified,
         on_pass_progress=latest_audit.update_group_pass if context_review else None,
+        fixed_mr_diff=case["fixedMrDiff"] if runner_version in FIXED_DIFF_REVIEW_RUNNER_VERSIONS else None,
+        workspace_root=workspace_root,
+        allow_partial=runner_version == PARTIAL_DIFF_REVIEW_RUNNER_VERSION,
     )
     return {**normalize(result), "runnerVersion": version}
 

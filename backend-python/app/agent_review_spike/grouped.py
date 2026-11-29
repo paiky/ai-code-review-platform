@@ -16,6 +16,7 @@ from app.agent_review_spike.chat_completions_runner import (
 from app.agent_review_spike.diff import DiffSection, owned_diff_sections
 from app.agent_review_spike.fact_check import FactCheckOutcome, check_findings
 from app.agent_review_spike.finding_anchor import AnchorPool, FindingAnchorIndex
+from app.agent_review_spike.mr_diff import MISSING_DIFF_REASONS, restore_mr_diff_sections
 from app.agent_review_spike.responses_runner import (
     OpenAIResponsesAgentRunner,
     ResponsesAgentError,
@@ -163,12 +164,9 @@ def _partition(
     for group in groups:
         for offset in range(0, len(group), GROUP_MAX_FILES):
             batch = group[offset:offset + GROUP_MAX_FILES]
-            diffs = [sections[changes[index]["path"]] for index in batch]
-            if context_review:
-                oversized = estimate_context_tokens(diffs) >= COMPRESSION_THRESHOLD
-            else:
-                oversized = sum(len(diff.encode("utf-8")) + 1 for diff in diffs) > runner.config.inline_diff_bytes
-            if len(batch) > 1 and oversized:
+            if not context_review and len(batch) > 1 and sum(
+                len(sections[changes[index]["path"]].encode("utf-8")) + 1 for index in batch
+            ) > runner.config.inline_diff_bytes:
                 result.extend([index] for index in batch)
             else:
                 result.append(batch)
@@ -177,16 +175,22 @@ def _partition(
 
 def _group_case(
     case: dict[str, Any], paths: list[str], changes: list[dict[str, Any]], sections: dict[str, str],
-    *, match_file_rules: bool = True,
+    *, match_file_rules: bool = True, complete_file_rules: bool = False,
 ) -> dict[str, Any]:
     diff = "\n".join(sections[path] for path in paths)
     instructions = case.get("reviewInstructions")
     if match_file_rules:
-        rules = build_file_rule_input(paths, diff)
+        rules = build_file_rule_input(paths, diff, complete=complete_file_rules)
         instructions = "\n\n".join(
             value for value in (case.get("groupBaseInstructions"), rules["text"] if rules else None)
             if value
         )
+        case = {**case, "fileRulesTruncated": bool(rules and rules["summary"]["promptTruncated"])}
+        if complete_file_rules and rules:
+            rule_summary = rules["summary"]
+            case["fileRuleSummary"] = {
+                "promptBytes": rule_summary["promptBytes"], "rules": rule_summary["promptRules"],
+            }
     included = set(paths)
     other = [item for item in changes if item["path"] not in included]
     visible = []
@@ -232,13 +236,19 @@ def _combine_cards(cards: list[dict[str, Any]], paths: list[str]) -> dict[str, A
     )
 
 
-def validate_group_coverage(value: Any, paths: list[str]) -> None:
+def validate_group_coverage(
+    value: Any, paths: list[str], *, partial: bool = False,
+) -> tuple[list[str], dict[str, str]]:
     if not isinstance(value, list) or not value:
         raise ValueError("Grouped review requires completed group coverage")
     remaining = set(paths)
     group_ids = set()
+    reviewed = []
+    missing = {}
     for entry in value:
-        if not isinstance(entry, dict) or entry.get("status") != "SUCCESS":
+        if not isinstance(entry, dict) or entry.get("status") not in (
+            ("SUCCESS", "FAILED") if partial else ("SUCCESS",)
+        ):
             raise ValueError("Grouped review contains an incomplete required group")
         group_id = entry.get("groupId")
         group_paths = entry.get("paths")
@@ -246,13 +256,25 @@ def validate_group_coverage(value: Any, paths: list[str]) -> None:
             raise ValueError("Grouped review contains an invalid group identifier")
         if not isinstance(group_paths, list) or not group_paths:
             raise ValueError("Grouped review contains an empty required group")
+        if entry["status"] == "FAILED" and (
+            len(group_paths) != 1 or not isinstance(entry.get("reason"), str)
+            or entry["reason"] not in MISSING_DIFF_REASONS
+        ):
+            raise ValueError("Partial review requires a missing Diff reason for each incomplete file")
         group_ids.add(group_id)
         for path in group_paths:
             if not isinstance(path, str) or path not in remaining:
                 raise ValueError("Grouped review has duplicate or unrelated file coverage")
             remaining.remove(path)
+            if entry["status"] == "SUCCESS":
+                reviewed.append(path)
+            else:
+                missing[path] = entry["reason"]
     if remaining:
         raise ValueError("Grouped review does not cover all required files")
+    if partial and not (reviewed and missing):
+        raise ValueError("Partial review requires both reviewed and unreviewed files")
+    return reviewed, missing
 
 
 def run_grouped_review(
@@ -265,40 +287,109 @@ def run_grouped_review(
     progress: Callable[[dict[str, Any]], None],
     unified: bool = False,
     on_pass_progress: Callable[[dict[str, Any]], None] | None = None,
+    fixed_mr_diff: dict[str, Any] | None = None,
+    workspace_root: Path | None = None,
+    allow_partial: bool = False,
 ) -> dict[str, Any]:
     started = monotonic()
     context_review = isinstance(options, ContextReviewSettings)
     max_passes = options.maxPasses
     paths = case["changedFiles"]
+    if cancel_event.is_set():
+        return {"status": "FAILED", "errorCode": "AGENT_CANCELLED"}
     diff_sections = owned_diff_sections(str(case.get("diff") or ""), paths, unified=unified)
-    complete_diff = bool(paths) and len(diff_sections) == len(paths)
+    restored = 0
+    missing = {}
+    if fixed_mr_diff is not None:
+        restored, missing = restore_mr_diff_sections(
+            worktree, fixed_mr_diff, paths, diff_sections, cancel_event, workspace_root=workspace_root,
+        )
+    reviewable_paths = [path for path in paths if path not in missing]
+    complete_diff = bool(reviewable_paths) and len(diff_sections) == len(reviewable_paths)
     sections = {path: section.text for path, section in diff_sections.items()}
     patches = {path: section.patch for path, section in diff_sections.items()}
     if cancel_event.is_set():
         return {"status": "FAILED", "errorCode": "AGENT_CANCELLED"}
     changes = []
     match_file_rules = case.get("groupRuleCatalogVersion") == built_in_catalog().version
-    if unified and complete_diff and (len(paths) == 1 or (not context_review and not options.enabled)):
-        grouped_paths, usage, mode = [paths], {}, "SINGLE_GROUP"
+    if missing and not reviewable_paths:
+        grouped_paths, usage, mode = [], {}, "PER_FILE"
+    elif unified and complete_diff and (len(reviewable_paths) == 1 or (not context_review and not options.enabled)):
+        grouped_paths, usage, mode = [reviewable_paths], {}, "SINGLE_GROUP" if not missing else "PER_FILE"
+        if fixed_mr_diff is not None or (context_review and match_file_rules):
+            changes = _file_changes(reviewable_paths, diff_sections)
     elif complete_diff and (context_review or match_file_rules):
-        changes = _file_changes(paths, diff_sections)
+        changes = _file_changes(reviewable_paths, diff_sections)
         groups, usage, mode = _partition(runner, changes, sections, context_review=context_review)
-        grouped_paths = [[paths[index] for index in group] for group in groups]
+        grouped_paths = [[reviewable_paths[index] for index in group] for group in groups]
     else:
         grouped_paths, usage, mode = [paths], {}, "WHOLE_TASK"
         if not unified:
             max_passes = 1
+
+    def plan_group(
+        group: list[str], *, split_from_file_count: int | None = None,
+    ) -> list[tuple[list[str], dict[str, Any]]]:
+        group_case = (
+            _group_case(
+                case, group, changes, sections, match_file_rules=match_file_rules,
+                complete_file_rules=context_review and mode != "WHOLE_TASK",
+            )
+            if changes else case
+        )
+        if not (changes and match_file_rules) and (default_rule := case.get("defaultFileRule")):
+            group_case = {
+                **group_case, "fileRuleSummary": {
+                    "promptBytes": default_rule["promptBytes"],
+                    "rules": {default_rule["ruleKey"]: len(group)},
+                    "defaultFallback": True,
+                },
+            }
+        if context_review and mode != "WHOLE_TASK":
+            tokens = estimate_context_tokens(runner.initial_request(
+                group_case, context_review=True, finding_anchors=True,
+            ))
+            if tokens >= COMPRESSION_THRESHOLD:
+                if len(group) > 1:
+                    return [
+                        entry for path in group
+                        for entry in plan_group([path], split_from_file_count=len(group))
+                    ]
+                group_case = {**group_case, "diffMode": "TOOL_PAGED"}
+                tokens = estimate_context_tokens(runner.initial_request(
+                    group_case, context_review=True, finding_anchors=True,
+                ))
+            group_case = {**group_case, "initialContextTokens": tokens}
+            if split_from_file_count is not None:
+                group_case["splitFromFileCount"] = split_from_file_count
+        return [(group, group_case)]
+
+    group_cases: list[tuple[list[str], dict[str, Any] | None]] = [
+        entry for group in grouped_paths for entry in plan_group(group)
+    ]
+    group_cases.extend(([path], None) for path in missing)
+    grouped_paths = [group for group, _ in group_cases]
+    planned_at_ms = int(time() * 1000)
     parallel_groups = min(options.concurrency, len(grouped_paths))
     group_progress = [
         {
-            "groupId": index, "fileCount": len(group), "status": "QUEUED",
+            "groupId": index, "fileCount": len(group), "status": "QUEUED" if group_case is not None else "FAILED",
             "passNo": 0, "findingCount": 0, "lastPassFindingCount": None, "tokens": 0, "durationMs": 0,
+            **({"diffMode": "TOOL_PAGED"} if context_review and group_case
+               and group_case.get("diffMode") == "TOOL_PAGED" else {}),
+            **({"fileRulesTruncated": True} if group_case and group_case.get("fileRulesTruncated") else {}),
+            **({key: group_case[key] for key in ("fileRuleSummary", "initialContextTokens", "splitFromFileCount")
+                if key in group_case} if group_case is not None else {}),
+            **({"reason": missing[group[0]], "filePath": group[0]} if group_case is None else {}),
         }
-        for index, group in enumerate(grouped_paths, 1)
+        for index, (group, group_case) in enumerate(group_cases, 1)
     ]
     fact_checks: list[dict[tuple[Any, ...], dict[str, Any]]] = [{} for _ in grouped_paths]
     anchors: list[dict[tuple[Any, ...], dict[str, Any]]] = [{} for _ in grouped_paths]
-    anchor_index = FindingAnchorIndex(diff_sections) if context_review else None
+    anchor_index = FindingAnchorIndex(
+        diff_sections, worktree=worktree, snapshot=fixed_mr_diff or case.get("anchorSnapshot"),
+        workspace_root=workspace_root,
+    ) if context_review else None
     anchor_pool = AnchorPool(cancel_event) if context_review else None
     lock = Lock()
     totals = {"turnCount": 0, "toolCallCount": 0, "sourceBytesReturned": 0, "diffBytesReturned": 0}
@@ -310,7 +401,9 @@ def run_grouped_review(
             progress({
                 "mode": mode, "concurrency": parallel_groups if unified else options.concurrency,
                 "maxPasses": max_passes,
+                "plannedAtMs": planned_at_ms,
                 **({"maxTurns": runner.config.max_turns} if unified else {}),
+                **({"restoredFileCount": restored, "missingFileCount": len(missing)} if fixed_mr_diff is not None else {}),
                 "groups": [dict(group) for group in group_progress],
             })
 
@@ -318,15 +411,15 @@ def run_grouped_review(
         with lock:
             return not context_review and options.maxTokens > 0 and _total_tokens(usage) >= options.maxTokens
 
-    def run_group(index: int, group: list[str]) -> tuple[dict[str, Any] | None, str | None]:
+    def run_group(
+        index: int, group: list[str], group_case: dict[str, Any] | None,
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        if group_case is None:
+            return None, missing[group[0]]
         group_start = monotonic()
         deadline = (
             runner.clock() + options.timeoutMinutesPerPass * 60 * max_passes
             if options.timeoutMinutesPerPass > 0 else None
-        )
-        group_case = (
-            _group_case(case, group, changes, sections, match_file_rules=match_file_rules)
-            if changes else case
         )
         cards = []
         known = {}
@@ -528,7 +621,8 @@ def run_grouped_review(
     update()
     try:
         with ThreadPoolExecutor(max_workers=parallel_groups) as pool:
-            futures = [pool.submit(run_group, index, group) for index, group in enumerate(grouped_paths)]
+            futures = [pool.submit(run_group, index, group, group_case)
+                       for index, (group, group_case) in enumerate(group_cases)]
             results = [future.result() for future in futures]
     finally:
         if anchor_pool is not None:
@@ -541,11 +635,14 @@ def run_grouped_review(
     }
     if cancel_event.is_set():
         return {**result, "status": "FAILED", "errorCode": "AGENT_CANCELLED"}
-    if any(card is None for card, _ in results):
+    partial = allow_partial and bool(missing) and all(
+        reason in MISSING_DIFF_REASONS for reason in missing.values()
+    ) and bool(reviewable_paths) and all(card is not None for card, _ in results[:len(grouped_paths) - len(missing)])
+    if not partial and any(card is None for card, _ in results):
         error = next(error for card, error in results if card is None)
         return {**result, "status": "FAILED", "errorCode": error or "AGENT_GROUP_INCOMPLETE"}
     try:
-        card = _combine_cards([card for card, _ in results if card is not None], paths)
+        card = _combine_cards([card for card, _ in results if card is not None], reviewable_paths)
     except ReviewSchemaError:
         return {**result, "status": "FAILED", "errorCode": "AGENT_GROUP_CARD_INVALID"}
     checks = {identity: data for group_checks in fact_checks for identity, data in group_checks.items()}
@@ -562,12 +659,15 @@ def run_grouped_review(
     ]
     return {
         **result,
-        "status": "SUCCESS",
+        "status": "PARTIAL" if partial else "SUCCESS",
         "card": card,
         **({"factCheckResults": fact_check_results} if fact_check_results else {}),
         **({"anchorResults": anchor_results} if anchor_results else {}),
         "groupCoverage": [
-            {"groupId": index, "paths": group, "status": "SUCCESS"}
-            for index, group in enumerate(grouped_paths, 1)
+            {
+                "groupId": index, "paths": group, "status": "SUCCESS" if group_case is not None else "FAILED",
+                **({"reason": missing[group[0]]} if group_case is None else {}),
+            }
+            for index, (group, group_case) in enumerate(group_cases, 1)
         ],
     }

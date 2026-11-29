@@ -74,6 +74,26 @@ def owned_diff_sections(diff: str, files: list[str], *, unified: bool) -> dict[s
     return sections
 
 
+def has_complete_hunks(patch: str) -> bool:
+    seen = False
+    old_remaining = new_remaining = 0
+    for line in patch.split("\n"):
+        if hunk := _HUNK.match(line):
+            if old_remaining or new_remaining:
+                return False
+            seen = True
+            old_remaining = int(hunk[1] or "1")
+            new_remaining = int(hunk[2] or "1")
+        elif seen and line != "\\ No newline at end of file":
+            if line.startswith((" ", "-")):
+                old_remaining -= 1
+            if line.startswith((" ", "+")):
+                new_remaining -= 1
+            if not line.startswith((" ", "+", "-")) or min(old_remaining, new_remaining) < 0:
+                return False
+    return seen and old_remaining == new_remaining == 0
+
+
 def split_diff_sections(diff_text: str, *, unheaded_path: str | None = None) -> list[DiffSection]:
     lines = [line.removesuffix("\r") for line in diff_text.split("\n")]
     boundaries = [0]

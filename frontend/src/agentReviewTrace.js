@@ -8,6 +8,7 @@ export const agentTracePhases = new Set([
   'AGENT_REVIEW_SUBMITTED',
   'AGENT_OUTPUT_CONVERGENCE_FAILED',
   'AGENT_FINISHED',
+  'AGENT_PARTIAL',
   'AGENT_FALLBACK',
   'AGENT_CANCELLED'
 ]);
@@ -20,6 +21,7 @@ const agentToolTracePhases = new Set([
 
 const agentTerminalPhases = new Set([
   'AGENT_FINISHED',
+  'AGENT_PARTIAL',
   'AGENT_FALLBACK',
   'AGENT_CANCELLED'
 ]);
@@ -220,6 +222,7 @@ export function formatAgentTraceDetail(detail, eventPhase = '') {
   };
   const terminalActivity = {
     AGENT_FINISHED: 'FINISHED',
+    AGENT_PARTIAL: 'FINISHED',
     AGENT_FALLBACK: 'FALLBACK',
     AGENT_CANCELLED: 'CANCELLED'
   }[eventPhase || value.phase];
@@ -320,7 +323,7 @@ function matchesScope(detail, scope) {
 
 function traceSortValue(event, detail) {
   if (event?.phase === 'AGENT_RECLAIMED') return -1;
-  if (event?.phase === 'AGENT_FINISHED') return 10_001;
+  if (['AGENT_FINISHED', 'AGENT_PARTIAL'].includes(event?.phase)) return 10_001;
   if (event?.phase === 'AGENT_FALLBACK') return 10_002;
   if (event?.phase === 'AGENT_CANCELLED') return 10_003;
   if (
@@ -352,7 +355,7 @@ function summarizeAgentSubmission(trace, reviewBudget) {
     || event.phase === 'AGENT_OUTPUT_CONVERGENCE_FAILED'
   ));
   const legacyAccepted = !hasNewSubmissionOutcome
-    && events.some(event => event.phase === 'AGENT_FINISHED');
+    && events.some(event => ['AGENT_FINISHED', 'AGENT_PARTIAL'].includes(event.phase));
   const submitAttemptCount = Math.min(3, Math.max(
     0,
     ...details.map(detail => safeNumber(detail.submitAttemptCount || detail.attempt))

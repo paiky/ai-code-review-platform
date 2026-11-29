@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import delete, func, inspect, select, text, update
+from sqlalchemy import Integer, Select, case, delete, func, inspect, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1796,7 +1797,7 @@ def list_scheduler_queue_snapshot(db: Session, limit: int = 100) -> dict[str, An
     ).all()
     recent = db.scalars(
         select(CodeQualitySchedulerJob)
-        .where(CodeQualitySchedulerJob.status.in_(["SUCCESS", "FAILED", "SKIPPED"]))
+        .where(CodeQualitySchedulerJob.status.in_(["SUCCESS", "PARTIAL", "FAILED", "SKIPPED"]))
         .where(CodeQualitySchedulerJob.updated_at >= cutoff)
         .order_by(CodeQualitySchedulerJob.updated_at.desc(), CodeQualitySchedulerJob.id.desc())
         .limit(fetch_limit)
@@ -2359,16 +2360,129 @@ def delete_progress(db: Session, task_id: int, review_key: str | None = None) ->
     db.flush()
 
 
-def list_progress(db: Session, task_id: int, review_key: str | None = None) -> list[dict[str, Any]]:
-    from app.review_prompt_metadata import REVIEW_PLATFORM_PROMPT, public_platform_prompt_detail
-
+def _progress_query(task_id: int, review_key: str | None) -> Select[tuple[CodeQualityReviewProgressEvent]]:
     stmt = (
         select(CodeQualityReviewProgressEvent)
         .where(CodeQualityReviewProgressEvent.task_id == task_id)
     )
     if review_key:
         stmt = stmt.where(CodeQualityReviewProgressEvent.review_key == review_key)
-    records = db.scalars(stmt.order_by(CodeQualityReviewProgressEvent.id.asc())).all()
+    return stmt
+
+
+def list_progress(db: Session, task_id: int, review_key: str | None = None) -> list[dict[str, Any]]:
+    stmt = _progress_query(task_id, review_key).order_by(CodeQualityReviewProgressEvent.id)
+    return _serialize_progress(db.scalars(stmt))
+
+
+def list_latest_progress(db: Session, task_id: int, review_key: str | None) -> list[dict[str, Any]]:
+    from app.agent_review.models import AgentReviewRun
+
+    event = CodeQualityReviewProgressEvent
+    result = CodeQualityReviewResult
+    current = (
+        select(result.review_key, result.agent_run_id, CodeQualitySchedulerJob.attempt)
+        .select_from(result)
+        .outerjoin(AgentReviewRun, AgentReviewRun.id == result.agent_run_id)
+        .outerjoin(CodeQualitySchedulerJob, CodeQualitySchedulerJob.id == AgentReviewRun.scheduler_job_id)
+        .where(result.task_id == task_id)
+    )
+    if review_key:
+        current = current.where(result.review_key == review_key)
+    reviews = db.execute(current).all()
+    agent_keys = {key for key, run_id, _ in reviews if run_id}
+    preflight = {"DETERMINISTIC_PRECHECK_STARTED", "DETERMINISTIC_PRECHECK_COMPLETED", "DETERMINISTIC_PRECHECK_FAILED"}
+    stmt = _progress_query(task_id, review_key)
+    records = db.scalars(
+        stmt.where(event.phase.not_in(("AGENT_HEARTBEAT", "AGENT_GROUP_PASS_PROGRESS"))).order_by(event.id)
+    ).all()
+    entries = [(row, read_json(row.detail, {})) for row in records]
+    entries = [(row, detail if isinstance(detail, dict) else {}) for row, detail in entries]
+    queued_dispatches = {
+        (row.review_key, detail.get("runId")): (index, detail.get("dispatchAttemptId"))
+        for index, (row, detail) in enumerate(entries)
+        if row.phase == "AGENT_QUEUED" and type(detail.get("runId")) is int
+    }
+    retry_boundaries = {
+        row.review_key: row.id for row, detail in entries
+        if row.phase == "QUEUED" and row.review_key and detail.get("retry") is True
+    }
+    scoped_preflight = bool(reviews) and all(
+        queued_dispatches.get((key, run_id), (None, None))[1] for key, run_id, _ in reviews
+    )
+    selected = {
+        row.id: row for row, detail in entries
+        if row.review_key not in agent_keys
+        and not (detail.get("dispatchAttemptId") and str(detail.get("reviewKey") or "") in agent_keys)
+        and not (scoped_preflight and row.review_key is None and row.phase in preflight)
+        and row.id >= retry_boundaries.get(row.review_key, 0)
+    }
+    heartbeat = stmt.where(event.phase == "AGENT_HEARTBEAT")
+    if not agent_keys:
+        if not reviews and (last := db.scalar(heartbeat.order_by(event.id.desc()).limit(1))) is not None:
+            selected[last.id] = last
+        return _serialize_progress(selected[key] for key in sorted(selected))
+
+    # Both MySQL 5.7 and SQLite support these JSON functions. The CASE protects older plain-text rows.
+    valid_detail = case((func.json_valid(event.detail) == 1, event.detail))
+    run_number = func.json_extract(valid_detail, "$.runId").cast(Integer)
+    claim_number = func.json_extract(valid_detail, "$.claimAttempt").cast(Integer)
+    sequence = func.json_extract(valid_detail, "$.heartbeatSequence").cast(Integer)
+    for key, run_id, attempt in reviews:
+        if not run_id:
+            continue
+        queue_index, dispatch_id = queued_dispatches.get((key, run_id), (None, None))
+        start = queue_index or 0
+        if dispatch_id:
+            start = next(index for index, (_, detail) in enumerate(entries) if detail.get("dispatchAttemptId") == dispatch_id)
+        shared_start = start
+        while dispatch_id and shared_start > 0:
+            preceding = entries[shared_start - 1][0]
+            if preceding.review_key is not None or preceding.phase not in preflight:
+                break
+            shared_start -= 1
+        for row, _ in entries[shared_start:start]:
+            selected[row.id] = row
+        run_heartbeat = heartbeat.where(event.review_key == key, run_number == run_id)
+        if queue_index is not None:
+            run_heartbeat = run_heartbeat.where(event.id > entries[queue_index][0].id)
+        if attempt == 1:
+            run_heartbeat = run_heartbeat.where(or_(claim_number == 1, claim_number.is_(None)))
+        elif attempt:
+            run_heartbeat = run_heartbeat.where(claim_number == attempt)
+        last = db.scalar(run_heartbeat.order_by(claim_number.desc(), sequence.desc(), event.id.desc()).limit(1))
+        if last is not None:
+            selected[last.id] = last
+            if not attempt:
+                attempt = read_json(last.detail, {}).get("claimAttempt")
+        for row, detail in entries[start:]:
+            row_dispatch = detail.get("dispatchAttemptId")
+            if row.review_key != key and not (row_dispatch and row_dispatch == dispatch_id and row.review_key is None):
+                continue
+            if row_dispatch and dispatch_id and row_dispatch != dispatch_id:
+                continue
+            if detail.get("runId") is not None and detail["runId"] != run_id:
+                continue
+            if attempt and detail.get("claimAttempt") is not None and detail["claimAttempt"] != attempt:
+                continue
+            selected[row.id] = row
+    return _serialize_progress(selected[key] for key in sorted(selected))
+
+
+def list_group_pass_progress(
+    db: Session, task_id: int, review_key: str, run_id: int, claim_attempt: int, group_id: int,
+) -> list[dict[str, Any]]:
+    event = CodeQualityReviewProgressEvent
+    stmt = _progress_query(task_id, review_key).where(
+        event.phase == "AGENT_GROUP_PASS_PROGRESS",
+        event.message.in_(f"{run_id}:{claim_attempt}:{group_id}:{pass_no}" for pass_no in range(1, 4)),
+    ).order_by(event.id)
+    return _serialize_progress(db.scalars(stmt))
+
+
+def _serialize_progress(records: Iterable[CodeQualityReviewProgressEvent]) -> list[dict[str, Any]]:
+    from app.review_prompt_metadata import REVIEW_PLATFORM_PROMPT, public_platform_prompt_detail
+
     return [
         {
             "id": record.id,

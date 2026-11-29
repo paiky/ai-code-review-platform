@@ -276,7 +276,9 @@ docker version
 - Stage 3 升级时，Worker 容器显示 `Started` 但 `onlineCapacity` 持续为 0，可先用
   `docker compose logs --tail=80 agent-worker` 检查启动异常。若日志报 `No module named 'app.agent_review.schemas'`，
   检查 Worker 和独立 Agent CLI 镜像是否一并打包共享 schema、提示词元数据、标准提示词模块和 Pydantic 2。
-  两个镜像在构建时都用运行用户导入入口模块，以便打包时发现缺失依赖。
+  两个镜像按清单复制 Python 模块，并在构建时用运行用户导入入口模块。新增顶层共享模块时同步更新两份 Dockerfile
+  的复制清单，例如缺少分级提示词会触发 `No module named 'app.review_severity'`。若打包日志只记录构建退出码，
+  可从仓库根目录执行 `docker build --progress=plain -f deploy/agent-review-worker.Dockerfile .` 查看完整回溯。
 - 非 root Squid 容器若启动后立即退出，先检查是否仍尝试写默认 PID 文件；只读代理镜像可配置 `pid_filename none`，并关闭 cache/access log，再用 `squid -k parse -f /etc/squid/squid.conf` 验证。仅设置 `read_only` 不能限制外网，必须结合 internal network 与域名白名单代理或等效防火墙。
 - Docker 前端镜像构建使用 `npm ci`，要求 `frontend/package.json` 和 `frontend/package-lock.json` 同步。不要使用 `latest` 或浮动顶层依赖；更新依赖后同步 lock。
 - 如果本机 npm 与 Dockerfile 的 Node / npm 版本差异导致 lock 不一致，用与 Dockerfile 一致的 Node 镜像更新 lock。
@@ -328,6 +330,7 @@ BACKEND_PORT = 容器内后端监听端口，只在 Docker 网络内使用
 - 配置测试约 90 秒返回 `AGENT_TIMEOUT` 时，先确认运行时。Claude CLI 路径检查子进程是否正确继承代理变量，HTTP Runner 检查模型端点和出站链路。CLI 子进程只选择性继承代理变量。局域网上游代理配置在 Squid 的 `AGENT_REVIEW_UPSTREAM_PROXY`。
 - `connect_error: [Errno -2] Name or service not known` 是发起请求一侧的 DNS / 出站链路错误，不是模型业务错误。Agent 可用但普通 DeepSeek 失败时，通常是只配置了 `AGENT_REVIEW_UPSTREAM_PROXY`；普通 Provider 应配置 `CODE_QUALITY_REVIEW_PROXY`，该变量只代理模型请求，不要用全局 `HTTP_PROXY` 误伤 GitLab、钉钉和内网请求。
 - Linux 生产不使用 Windows 专用 Compose。生产 Worker 通过 internal 网络访问 Compose backend，并与 backend 只读挂载同一个 `LOCAL_REPO_WORKSPACE_HOST_DIR`。
+- Backend 和 Worker 内的共享目录挂载路径可能不同。Git linked Worktree 的 `.git` 文件记录 Backend 绝对路径。在 Worker 补取历史 MR Diff 时，使用 Job 保存的相对 Git 元数据目录解析到 Worker 自己的挂载，再显式传给 Git。排查时同时检查 Worker 镜像包含 Git、相对目录在只读挂载内可读，以及 `HEAD` 与任务冻结提交一致。 [76 历史 MR 补取](76-agent-review-large-diff-production-validation-plan.md#4-阶段二--历史-mr-固定提交补取与覆盖诊断)
 - Windows 的 `run-backend.ps1 dev` 会异步启动 Worker，不能在 uvicorn 启动前同步等待 Worker 心跳，否则会形成启动死锁。失败详情查看 `.local/agent-worker-startup.*.log`；设置 `AGENT_REVIEW_AUTO_START_WORKER=false` 可排除 Docker 启动因素。
 - Worker 镜像存在时，`run-agent-worker.ps1 ensure` 会复用镜像；若宿主 Backend/Worker 心跳契约已更新，可能表现为容器
   长期 `health: starting` 且本地池无节点。先比较宿主与容器内 `worker.py` 摘要，确认过期后使用

@@ -258,20 +258,16 @@ class OpenAIResponsesAgentRunner:
                     conversation_callback,
                     self.config.submit_by_turn,
                 )
-                history: list[dict[str, Any]] = [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "input_text", "text": review_input(effective_case)}
-                        ],
-                    }
-                ]
+                initial_payload = self.initial_request(
+                    effective_case, context_review=context_review, finding_anchors=candidates is not None,
+                )
+                history = initial_payload["input"]
                 seen_call_ids: set[str] = set()
                 context = ReviewContext(len(history), context_soft_limit) if context_soft_limit is not None else None
                 final_submission = False
                 while not final_submission and (context is not None or turn_count < self.config.max_turns):
                     self._check_control(cancel_event, deadline)
-                    payload = self._request_payload(
+                    payload = initial_payload if not turn_count else self._request_payload(
                         effective_case, history, context_review=context_review, finding_anchors=candidates is not None,
                     )
                     if context is not None:
@@ -389,6 +385,12 @@ class OpenAIResponsesAgentRunner:
                 budgets=self.config.effective_budgets(),
                 error_code="AGENT_RESPONSES_PROTOCOL_INVALID",
             )
+
+    def initial_request(
+        self, case: dict[str, Any], *, context_review: bool = False, finding_anchors: bool = False,
+    ) -> dict[str, Any]:
+        history = [{"role": "user", "content": [{"type": "input_text", "text": review_input(case)}]}]
+        return self._request_payload(case, history, context_review=context_review, finding_anchors=finding_anchors)
 
     def _request_payload(
         self, case: dict[str, Any], history: list[dict[str, Any]], *,

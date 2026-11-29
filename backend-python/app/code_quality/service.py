@@ -48,6 +48,8 @@ from app.code_quality.repository import (
     list_ai_review_failure_notifications,
     list_result_responses,
     list_progress,
+    list_latest_progress,
+    list_group_pass_progress,
     list_fix_preview_responses,
     list_provider_responses,
     list_scheduler_queue_snapshot,
@@ -89,7 +91,7 @@ from app.project_integration.repository import (
 from app.project_review_policy.service import build_project_review_policy_prompt_context
 from app.review_context.service import build_review_context_pack
 from app.notification.service import send_review_summary
-from app.review_record.models import AUTO_FIX_REVIEW_TRIGGER, ReviewTask
+from app.review_record.models import AUTO_FIX_REVIEW_TRIGGER, ReviewResult, ReviewTask
 from app.review_record.repository import (
     create_review_task,
     mark_task_failed,
@@ -639,21 +641,21 @@ def enqueue_retry_review(db: Session, task_id: int, review_key: str | None = Non
         targets = [target for target in targets if target["reviewKey"] == review_key]
         if not targets:
             raise AppError("BAD_REQUEST", f"Review model not found for task {task_id}: {review_key}", 400)
-    delete_progress(db, task.id, review_key=review_key)
-    delete_fix_previews(db, task.id, review_key=review_key)
     queued_reviews = []
     for target in targets:
         provider = target["provider"]
         request = _request_from_task_event(db, task, profile)
         request["model"] = target["model"]
         request["reviewKey"] = target["reviewKey"]
+        delete_progress(db, task.id, review_key=target["reviewKey"])
+        delete_fix_previews(db, task.id, review_key=target["reviewKey"])
         append_progress(
             db,
             task.id,
             "QUEUED",
             "INFO",
             "AI Review 已进入执行队列",
-            f"provider={provider.provider_code}, profile={profile.profile_code}",
+            json.dumps({"retry": True, "provider": provider.provider_code, "profileCode": profile.profile_code}),
             review_key=target["reviewKey"],
         )
         save_result(
@@ -2492,9 +2494,18 @@ def list_results_response(db: Session, task_id: int) -> list[dict[str, Any]]:
     return list_result_responses(db, task_id)
 
 
-def get_progress_response(db: Session, task_id: int, review_key: str | None = None) -> list[dict[str, Any]]:
+def get_progress_response(
+    db: Session, task_id: int, review_key: str | None = None, *, view: str | None = None,
+    run_id: int | None = None, claim_attempt: int | None = None, group_id: int | None = None,
+) -> list[dict[str, Any]]:
     if db.get(ReviewTask, task_id) is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {task_id}", 404)
+    if view == "latest":
+        return list_latest_progress(db, task_id, review_key)
+    if view == "groupPasses":
+        if not review_key or run_id is None or claim_attempt is None or group_id is None:
+            raise AppError("BAD_REQUEST", "Group progress requires reviewKey, runId, claimAttempt and groupId", 400)
+        return list_group_pass_progress(db, task_id, review_key, run_id, claim_attempt, group_id)
     return list_progress(db, task_id, review_key)
 
 
@@ -3309,10 +3320,14 @@ def _sync_task_status_after_review(db: Session, task_id: int, result: dict[str, 
     status = str(result.get("status") or "").upper()
     if status == "FAILED":
         results = list_result_responses(db, task_id)
-        if not any(item.get("status") in {"SUCCESS", "RUNNING"} for item in results):
+        if not any(item.get("status") in {"SUCCESS", "PARTIAL", "RUNNING"} for item in results):
             mark_task_failed(task, result.get("errorMessage") or "AI Review failed")
             refresh_review_status(db, task_id)
         return
+    if status == "PARTIAL" and task.status == "FAILED" and db.scalar(
+        select(ReviewResult.id).where(ReviewResult.task_id == task_id).limit(1)
+    ) is not None:
+        mark_task_success(task, task.risk_level or "LOW")
     if status == "SUCCESS" and (
         task.trigger_type in {"CODE_QUALITY_MANUAL", AUTO_FIX_REVIEW_TRIGGER}
         or task.status == "FAILED"

@@ -29,17 +29,23 @@ from app.agent_review.runtime import (
 from app.agent_review.schemas import (
     GROUPED_RUNNER_CAPABILITIES,
     CONTEXT_REVIEW_CAPABILITY,
+    CONTEXT_REVIEW_RUNNER_VERSIONS,
+    PARTIAL_DIFF_REVIEW_CAPABILITY,
+    PARTIAL_DIFF_REVIEW_RUNNER_VERSION,
     AgentConversationTurnEvent,
     parse_agent_conversation_events,
 )
-from app.agent_review_spike.diff import DiffSection, diff_by_file, split_diff_sections, with_diff_section_header
+from app.agent_review_spike.diff import (
+    DiffSection, diff_by_file, has_complete_hunks, owned_diff_sections, split_diff_sections, with_diff_section_header,
+)
 from app.agent_review_spike.fact_check import attach_fact_checks
 from app.agent_review_spike.finding_anchor import attach_finding_anchors
 from app.agent_review_spike.grouped import validate_group_coverage
+from app.agent_review_spike.mr_diff import restore_mr_diff_sections, validate_mr_diff_section
 from app.agent_review_spike.schema import ReviewSchemaError, validate_review_card
 from app.agent_review_spike.workspace import ReviewToolError, validate_review_path
 from app.code_quality.models import CodeQualitySchedulerJob
-from app.code_quality.repository import append_progress, save_result, scrub_sensitive
+from app.code_quality.repository import append_progress, delete_fix_previews, save_result, scrub_sensitive
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.core.errors import AppError
@@ -48,7 +54,9 @@ from app.project_integration import gitlab_client
 from app.project_integration.models import Project
 from app.project_integration.repository import get_project_review_policy
 from app.project_review_policy.service import build_project_review_policy_prompt_context
-from app.review_context.local_repo import prepare_local_repository_context, task_head_worktree_path
+from app.review_context.local_repo import (
+    LocalRepoUnavailableError, prepare_local_repository_context, task_head_worktree_path,
+)
 from app.review_record.models import AUTO_FIX_REVIEW_TRIGGER, ReviewTask
 from app.review_record.repository import (
     parse_agent_completion_context,
@@ -56,7 +64,7 @@ from app.review_record.repository import (
 )
 from app.review_memory.service import select_review_memories
 from app.review_prompt_metadata import PlatformPromptMarker, review_profile_input
-from app.review_rules.input import build_file_rule_input
+from app.review_rules.input import build_default_file_rule_input, build_file_rule_input
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -239,7 +247,12 @@ def enqueue_agent_review(
     runtime = repository.selected_agent_runtime_snapshot(db)
     runner_type = runtime.get("runnerType")
     unified_review = runner_type in {OPENAI_CHAT_RUNNER, OPENAI_RESPONSES_RUNNER}
-    if unified_review and not repository.worker_capability_online(db, CONTEXT_REVIEW_CAPABILITY, runner_type):
+    fixed_diff_retry = unified_review and comparison_mode and (
+        task.trigger_type == "GITLAB_MR_WEBHOOK"
+        or (task.trigger_type == "GITLAB_PUSH_WEBHOOK" and _has_fixed_commit_range(task.before_sha, task.after_sha))
+    )
+    required_capability = PARTIAL_DIFF_REVIEW_CAPABILITY if fixed_diff_retry else CONTEXT_REVIEW_CAPABILITY
+    if unified_review and not repository.worker_capability_online(db, required_capability, runner_type):
         raise AppError("AGENT_REVIEW_UNAVAILABLE", "No online Worker supports unified Agent Review for this Runtime", 409)
     runtime_code = str(runtime.get("runtimeCode") or DEFAULT_RUNTIME)
     review_key = runtime_review_key(runtime_code)
@@ -275,9 +288,15 @@ def enqueue_agent_review(
             409,
         )
     diff_text = _filter_review_diff(request, changed_files, allow_unheaded=not excluded_files)
+    fixed_diff_snapshot = None
+    if fixed_diff_retry:
+        diff_text, fixed_diff_snapshot = _prepare_fixed_retry_diff(task, request, changed_files, diff_text)
     if task.trigger_type == "GITLAB_MR_WEBHOOK":
-        diff_text = _complete_mr_diff(task, project, changed_files, diff_text)
-    if excluded_files and not diff_text.strip():
+        diff_text = _complete_mr_diff(
+            task, project, changed_files, diff_text,
+            mr_old_paths=fixed_diff_snapshot["oldPaths"] if fixed_diff_snapshot is not None else None,
+        )
+    if excluded_files and not diff_text.strip() and fixed_diff_snapshot is None:
         raise AppError(
             "AGENT_SAFE_DIFF_UNAVAILABLE",
             "Allowed changed files could not be separated from excluded sensitive diff content",
@@ -391,9 +410,10 @@ def enqueue_agent_review(
         )
         profile_instructions = str(getattr(profile, "review_instructions", None) or "").strip()
         profile_input = review_profile_input(profile.profile_code, profile_instructions)
-        file_rules = (
-            None if request.get("_skipFileRules") else build_file_rule_input(changed_files, diff_text)
-        )
+        file_rules = None
+        if not request.get("_skipFileRules"):
+            file_rules = (build_default_file_rule_input() if unified_review
+                          else build_file_rule_input(changed_files, diff_text))
         if review_snapshot and file_rules:
             review_snapshot["fileRuleCatalogVersion"] = file_rules["summary"]["catalogVersion"]
         base_instructions = "\n\n".join(
@@ -426,13 +446,21 @@ def enqueue_agent_review(
                 "excludedPaths": excluded_files,
             },
         }
+        if fixed_diff_snapshot is not None:
+            # Keep the frozen input compatible with Workers already supporting MR retry.
+            input_case["fixedMrDiff"] = fixed_diff_snapshot
         if unified_review:
             grouped = repository.effective_grouped_review_settings(settings_record)
             budgets = {**budgets, "maxTurns": grouped.maxTurns, "submitByTurn": grouped.maxTurns - 3}
             input_case["groupedReview"] = grouped.model_dump()
             if file_rules:
-                input_case["groupRuleCatalogVersion"] = file_rules["summary"]["catalogVersion"]
+                rule_summary = file_rules["summary"]
+                input_case["groupRuleCatalogVersion"] = rule_summary["catalogVersion"]
                 input_case["groupBaseInstructions"] = base_instructions
+                if rule_summary["ruleKey"]:
+                    input_case["defaultFileRule"] = {
+                        "ruleKey": rule_summary["ruleKey"], "promptBytes": rule_summary["promptBytes"],
+                    }
         input_case["inputSources"] = [
             {
                 "source": "PROJECT_POLICY",
@@ -459,6 +487,12 @@ def enqueue_agent_review(
                 "Agent Review worktree is outside the configured workspace root",
                 409,
             ) from exception
+        if fixed_diff_snapshot is not None:
+            fixed_diff_snapshot["gitDir"] = _worktree_git_dir_relative(worktree, workspace_root)
+        elif unified_review and _has_fixed_commit_range(task.before_sha, task.after_sha):
+            git_dir = _worktree_git_dir_relative(worktree, workspace_root)
+            if git_dir is not None:
+                input_case["anchorSnapshot"] = {"baseSha": task.before_sha, "headSha": task.after_sha, "gitDir": git_dir}
     except Exception as exception:
         wrapped = _persist_dispatch_failure(
             db,
@@ -500,12 +534,15 @@ def enqueue_agent_review(
     )
     if file_rules:
         summary = file_rules["summary"]
+        if unified_review:
+            summary = {**summary, "dispatchAttemptId": dispatch_attempt_id}
         append_progress(
             db,
             int(task.id),
             "FILE_RULES_RESOLVED",
             "WARN" if summary["errorCount"] or summary["promptTruncated"] else "INFO",
-            "文件审查规则已匹配",
+            ("默认文件规则已准备" if summary["ruleKey"] else "默认文件规则不可用")
+            if unified_review else "文件审查规则已匹配",
             json.dumps(summary, ensure_ascii=True, separators=(",", ":")),
             review_key=review_key,
         )
@@ -558,6 +595,8 @@ def enqueue_agent_review(
             "agentRunSummary": repository.run_to_summary(run),
             "reviewSnapshot": review_snapshot,
         }
+        if comparison_mode:
+            delete_fix_previews(db, int(task.id), review_key=review_key)
         save_result(
             db,
             task_id=int(task.id),
@@ -801,7 +840,7 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         claim_attempt=claim_attempt,
     )
     run_summary = request.get("runSummary") if isinstance(request.get("runSummary"), dict) else {}
-    if run.status == "SUCCEEDED":
+    if run.status in {"SUCCEEDED", "PARTIAL"}:
         _persist_agent_conversation_safely(
             db,
             job_id=job_id,
@@ -809,7 +848,7 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
             worker_id=worker_id,
             claim_attempt=claim_attempt,
             value=run_summary.get("conversationEvents"),
-            terminal_status="SUCCEEDED",
+            terminal_status=run.status,
             idempotency_key=idempotency_key,
         )
         return {"accepted": True, "idempotent": True, "run": repository.run_to_summary(run)}
@@ -820,15 +859,28 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         else {}
     )
     changed_files = ((input_payload.get("case") or {}).get("changedFiles") or [])
+    partial = run_summary.get("status") == "PARTIAL"
+    terminal_status = "PARTIAL" if partial else "SUCCEEDED"
+    covered_paths = changed_files
+    coverage = None
     if run.runner_version in GROUPED_RUNNER_CAPABILITIES:
         if run.status != "RUNNING" or job.status != "RUNNING":
             raise AppError("AGENT_JOB_LEASE_LOST", "Grouped Agent Review is no longer running", 409)
         if job.cancel_requested_at is not None:
             return fail_job(db, job_id, {**request, "failureCode": "AGENT_CANCELLED"})
     try:
+        if partial and (
+            run.runner_version != PARTIAL_DIFF_REVIEW_RUNNER_VERSION or not run.comparison_mode
+            or not (input_payload.get("case") or {}).get("fixedMrDiff")
+        ):
+            raise ValueError("Partial review requires a compatible fixed-commit retry")
         if run.runner_version in GROUPED_RUNNER_CAPABILITIES:
-            validate_group_coverage(run_summary.get("groupCoverage"), changed_files)
-        card = validate_review_card(request.get("reviewCard"), changed_files)
+            covered_paths, missing = validate_group_coverage(
+                run_summary.get("groupCoverage"), changed_files, partial=partial,
+            )
+            if partial:
+                coverage = _partial_review_coverage(len(covered_paths), missing)
+        card = validate_review_card(request.get("reviewCard"), covered_paths)
     except (ReviewSchemaError, ValueError, TypeError) as exception:
         raise AppError("AGENT_REVIEW_SCHEMA_INVALID", str(exception), 400) from exception
     _persist_agent_trace_safely(
@@ -843,7 +895,7 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         else None
     )
     result = {
-        "status": "SUCCESS",
+        "status": "PARTIAL" if partial else "SUCCESS",
         "overallLevel": card.get("overallLevel"),
         "summary": card.get("summary"),
         "findings": card.get("findings") or [],
@@ -857,7 +909,7 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         "agentRunId": run.id,
     }
     review_snapshot = input_payload.get("reviewSnapshot")
-    if isinstance(review_snapshot, dict):
+    if isinstance(review_snapshot, dict) and not partial:
         result["reviewSnapshot"] = {
             **review_snapshot,
             "complete": bool(
@@ -877,29 +929,60 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         db,
         job=job,
         run=run,
-        status="SUCCEEDED",
+        status=terminal_status,
         effective_engine="AGENT",
         summary=run_summary,
+        coverage=coverage,
     )
     result["agentRunSummary"] = repository.run_to_summary(run, fallback_triggered=False)
     task = db.get(ReviewTask, run.task_id)
     if task is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {run.task_id}", 404)
     stored_result = result
+    successful_groups = [
+        group for group in run_summary.get("groupCoverage", []) if group["status"] == "SUCCESS"
+    ] if run.runner_version in GROUPED_RUNNER_CAPABILITIES else []
+    validation_diff = str((input_payload.get("case") or {}).get("diff") or "")
+    worktree = None
+    anchor_snapshot = None
+    if run.runner_version in CONTEXT_REVIEW_RUNNER_VERSIONS and (
+        run_summary.get("factCheckResults") or run_summary.get("anchorResults")
+    ):
+        case = input_payload.get("case") or {}
+        anchor_snapshot = case.get("fixedMrDiff") or case.get("anchorSnapshot")
+        if anchor_snapshot and result["findings"]:
+            try:
+                worktree = task_head_worktree_path(task.id)
+            except LocalRepoUnavailableError:
+                pass
+        if case.get("fixedMrDiff") and result["findings"]:
+            finding_paths = {finding["filePath"] for finding in result["findings"]}
+            evidence_paths = {
+                path for group in successful_groups if finding_paths.intersection(group["paths"])
+                for path in group["paths"]
+            }
+            sections = owned_diff_sections(validation_diff, changed_files, unified=True)
+            if worktree is not None:
+                restore_mr_diff_sections(
+                    worktree, case["fixedMrDiff"], [path for path in changed_files if path in evidence_paths], sections,
+                    workspace_root=Path(get_settings().local_repo_workspace_root).expanduser(),
+                )
+            validation_diff = "\n".join(section.text for section in sections.values())
     if run.runner_version in GROUPED_RUNNER_CAPABILITIES and run_summary.get("factCheckResults"):
         findings = attach_fact_checks(
-            result["findings"], run_summary["factCheckResults"], run_summary["groupCoverage"],
-            str((input_payload.get("case") or {}).get("diff") or ""),
+            result["findings"], run_summary["factCheckResults"], successful_groups,
+            validation_diff,
         )
         for finding in findings:
             check = finding.get("factCheck")
             if check and "reason" in check:
                 check["reason"] = scrub_sensitive(check["reason"])
         stored_result = {**result, "findings": findings}
-    if run.runner_version == repository.CONTEXT_REVIEW_RUNNER_VERSION and run_summary.get("anchorResults"):
+    if run.runner_version in CONTEXT_REVIEW_RUNNER_VERSIONS and run_summary.get("anchorResults"):
         stored_result = {**stored_result, "findings": attach_finding_anchors(
-            stored_result["findings"], run_summary["anchorResults"], run_summary["groupCoverage"],
-            str((input_payload.get("case") or {}).get("diff") or ""),
+            stored_result["findings"], run_summary["anchorResults"], successful_groups,
+            validation_diff, worktree=worktree, snapshot=anchor_snapshot,
+            workspace_root=Path(get_settings().local_repo_workspace_root).expanduser(),
         )}
     saved = save_result(
         db,
@@ -925,21 +1008,22 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
     append_progress(
         db,
         run.task_id,
-        "AGENT_FINISHED",
-        "INFO",
-        "Agent Review 已完成并保存正式结果",
+        "AGENT_PARTIAL" if partial else "AGENT_FINISHED",
+        "WARN" if partial else "INFO",
+        "Agent Review 部分完成，已保存通过首审的组结果" if partial else "Agent Review 已完成并保存正式结果",
         json.dumps(
             {
                 **result["agentRunSummary"],
                 "claimAttempt": claim_attempt,
             },
             ensure_ascii=False,
+            separators=(",", ":"),
         ),
         review_key=run.review_key,
         detail_limit=54000 if "groupProgress" in result["agentRunSummary"] else 4000,
     )
     _finish_existing_review_flow(db, run, result)
-    if task.trigger_type == "GITLAB_MR_WEBHOOK" and not run.comparison_mode:
+    if not partial and task.trigger_type == "GITLAB_MR_WEBHOOK" and not run.comparison_mode:
         from app.code_quality.service import record_auto_fix_candidate
 
         record_auto_fix_candidate(db, saved)
@@ -952,10 +1036,34 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         worker_id=worker_id,
         claim_attempt=claim_attempt,
         value=run_summary.get("conversationEvents"),
-        terminal_status="SUCCEEDED",
+        terminal_status=terminal_status,
         idempotency_key=idempotency_key,
     )
     return {"accepted": True, "idempotent": False, "run": result["agentRunSummary"]}
+
+
+def _partial_review_coverage(reviewed: int, missing: dict[str, str]) -> dict[str, Any]:
+    files = []
+    size = 0
+    for path, reason in missing.items():
+        try:
+            path = validate_review_path(path)
+        except ReviewToolError:
+            continue
+        if scrub_sensitive(path) != path or not all(char.isprintable() for char in path):
+            continue
+        item = {"filePath": path, "reason": reason}
+        size += len(json.dumps(item))
+        if size > 4_000:
+            break
+        files.append(item)
+    return {
+        "requiredFileCount": reviewed + len(missing),
+        "reviewedFileCount": reviewed,
+        "missingFileCount": len(missing),
+        "missingFiles": files,
+        "missingFilesOmittedCount": len(missing) - len(files),
+    }
 
 
 def fail_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str, Any]:
@@ -973,7 +1081,7 @@ def fail_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str, Any
     cancelled = failure_code == "AGENT_CANCELLED"
     terminal_status = "CANCELLED" if cancelled else ("TIMED_OUT" if failure_code == "AGENT_TIMEOUT" else "FAILED")
     run_summary = request.get("runSummary") if isinstance(request.get("runSummary"), dict) else {}
-    if run.runner_version in GROUPED_RUNNER_CAPABILITIES and run.status == "SUCCEEDED":
+    if run.runner_version in GROUPED_RUNNER_CAPABILITIES and run.status in {"SUCCEEDED", "PARTIAL"}:
         return {"accepted": True, "idempotent": True, "run": repository.run_to_summary(run)}
     if run.status in {"FAILED", "CANCELLED", "TIMED_OUT"}:
         if run.status == terminal_status:
@@ -1054,6 +1162,7 @@ def fail_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str, Any
                 "failureChain": safe_audit.get("failureChain") or [],
             },
             ensure_ascii=False,
+            separators=(",", ":"),
         ),
         review_key=run.review_key,
         detail_limit=54000 if run.runner_version in GROUPED_RUNNER_CAPABILITIES else 4000,
@@ -1128,6 +1237,7 @@ def _persist_agent_conversation_safely(
     expected_job_status = {
         None: "RUNNING",
         "SUCCEEDED": "SUCCESS",
+        "PARTIAL": "PARTIAL",
         "FAILED": "FAILED",
         "TIMED_OUT": "FAILED",
         "CANCELLED": "SKIPPED",
@@ -1876,7 +1986,68 @@ def _filter_review_diff(
     return original if original_lines == filtered_lines else filtered
 
 
-def _complete_mr_diff(task: ReviewTask, project: Project, changed_files: list[str], diff_text: str) -> str:
+def _worktree_git_dir_relative(worktree: Path, root: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(worktree), "rev-parse", "--absolute-git-dir"],
+            capture_output=True, timeout=5, check=True,
+        )
+        return Path(os.fsdecode(result.stdout.rstrip(b"\r\n"))).resolve(strict=True).relative_to(root).as_posix()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _prepare_fixed_retry_diff(
+    task: ReviewTask, request: dict[str, Any], paths: list[str], diff_text: str,
+) -> tuple[str, dict[str, Any]]:
+    allowed = set(paths)
+    sections = owned_diff_sections(diff_text, paths, unified=True)
+    old_paths = {}
+    incomplete = set()
+    seen = set()
+    for detail in request.get("changedFileDetails") or []:
+        if not isinstance(detail, dict):
+            continue
+        path = str(detail.get("path") or "").strip().replace("\\", "/")
+        if path not in allowed:
+            continue
+        if path in seen or detail.get("collapsed") or detail.get("tooLarge"):
+            incomplete.add(path)
+        seen.add(path)
+        old_path = detail.get("oldPath")
+        if old_path and old_path != path:
+            old_path = validate_review_path(old_path)
+            old_paths[path] = old_path
+            section = sections.get(path)
+            patch = detail.get("diffText")
+            # GitLab can supply only hunks for a rename. The platform header only carries its new path.
+            if (
+                section is not None and section.old_path is None and section.new_path == path
+                and isinstance(patch, str) and patch.startswith("@@ ")
+                and patch.replace("\r\n", "\n").rstrip("\n") == section.patch
+            ):
+                candidates = split_diff_sections(with_diff_section_header(path, section.patch, old_path=old_path))
+                if len(candidates) == 1:
+                    sections[path] = candidates[0]
+
+    parts = []
+    remaining = repository.MAX_DIFF_BYTES
+    for path, section in sections.items():
+        if path in incomplete or not (
+            validate_mr_diff_section(section, path, old_paths.get(path, path)) and has_complete_hunks(section.patch)
+        ):
+            continue
+        size = len(section.text.encode("utf-8")) + bool(parts)
+        if size <= remaining:
+            remaining -= size
+            parts.append(section.text)
+    return "\n".join(parts), {"baseSha": task.before_sha, "headSha": task.after_sha, "oldPaths": old_paths}
+
+
+def _complete_mr_diff(
+    task: ReviewTask, project: Project, changed_files: list[str], diff_text: str,
+    *, mr_old_paths: dict[str, str] | None = None,
+) -> str:
     base_sha, head_sha = task.before_sha, task.after_sha
     project_id, mr_iid = project.git_project_id, task.external_source_id
     if not all((base_sha, head_sha, project_id, mr_iid)):
@@ -1913,6 +2084,12 @@ def _complete_mr_diff(task: ReviewTask, project: Project, changed_files: list[st
         ))
         if len(sections) != 1 or not sections[0].patch or (sections[0].new_path or sections[0].old_path) != path:
             continue
+        if mr_old_paths is not None and (
+            item.get("collapsed") or item.get("tooLarge")
+            or not validate_mr_diff_section(sections[0], path, mr_old_paths.get(path, path))
+            or not has_complete_hunks(sections[0].patch)
+        ):
+            continue
         section = sections[0].text
         byte_count = len(section.encode("utf-8")) + int(bool(parts))
         if byte_count > remaining_bytes:
@@ -1925,6 +2102,10 @@ def _complete_mr_diff(task: ReviewTask, project: Project, changed_files: list[st
     return "\n".join(parts)
 
 
+def _has_fixed_commit_range(before: str | None, after: str | None) -> bool:
+    return all(ref and _COMMIT_SHA.fullmatch(ref) and ref.strip("0") for ref in (before, after))
+
+
 def _complete_push_diff(
     task: ReviewTask,
     worktree: Path,
@@ -1934,7 +2115,7 @@ def _complete_push_diff(
     changed_file_details: list[Any] | None = None,
 ) -> str:
     before, after = task.before_sha or "", task.after_sha or ""
-    if not all(_COMMIT_SHA.fullmatch(ref) and ref.strip("0") for ref in (before, after)):
+    if not _has_fixed_commit_range(before, after):
         return diff_text
     remaining_bytes = repository.MAX_DIFF_BYTES - len(diff_text.encode("utf-8"))
     if remaining_bytes <= 0:

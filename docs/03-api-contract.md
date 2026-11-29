@@ -131,7 +131,7 @@ GET /api/review-tasks
 | targetType | String | 否 | 端类型，例如 BACKEND / WEB_PC |
 | triggerType | String | 否 | GITLAB_MR_WEBHOOK / GITLAB_PUSH_WEBHOOK / MANUAL |
 | status | String | 否 | PENDING / RUNNING / SUCCESS / FAILED |
-| reviewStatus | String[] | 否 | 可重复传入；NOT_TRIGGERED / REVIEWING / NO_RISK / MINOR / MAJOR / CRITICAL / SKIPPED / REVIEW_FAILED / TASK_FAILED |
+| reviewStatus | String[] | 否 | 可重复传入。NOT_TRIGGERED / REVIEWING / NO_RISK / MINOR / MAJOR / CRITICAL / SKIPPED / REVIEW_PARTIAL / REVIEW_FAILED / TASK_FAILED |
 | riskLevel | String | 否 | NONE / LOW / MEDIUM / HIGH / CRITICAL |
 | keyword | String | 否 | 项目名、分支、MR 关键字 |
 | pageNo | Integer | 否 | 默认 1 |
@@ -698,6 +698,10 @@ GET /api/review-tasks/{taskId}/code-quality-results
 GET /api/review-tasks/{taskId}/code-quality-progress
 ```
 
+- 无 `view` 时返回原全量列表。可选 `reviewKey` 沿用原筛选语义。
+- `view=latest` 返回同样格式的轻量列表。Agent 只包含当前 Run 的阶段、当前领取代次的最近心跳和执行记录。完整组内遍次通过下述查询获取。
+- `view=groupPasses&reviewKey=…&runId=…&claimAttempt=…&groupId=…` 返回指定组的完整遍次快照，行格式与全量列表一致。四项范围参数均必填。遍次记录可能在原 ID 下更新。
+
 响应 data：
 
 ```json
@@ -728,12 +732,18 @@ GET /api/review-tasks/{taskId}/code-quality-progress
 - 该接口返回持久化的 AI Review 过程事件，前端在 `RUNNING` 时轮询展示；可追加 `?reviewKey=...` 只查看某个模型的事件。
 - API Provider 会记录请求构建、Provider 调用、响应摘要、解析和保存结果等阶段，敏感字段会脱敏或省略。
 - Chat Completions 和 Responses Agent 任务可在 `AGENT_HEARTBEAT`、终态事件及 AI 结果的 `agentRunSummary` 中返回 `groupProgress`。它包含分组方式、并发槽位、最多遍次、可选省略数量及各组的标识、文件数、状态、当前遍次、本遍新增与累计问题数、Token、耗时与结束原因。统一审查新增 `SINGLE_GROUP` 方式和 `maxTurns` 每遍上限，可与材料回退方式 `WHOLE_TASK` 区分。进度仅包含安全摘要，正式 Finding 仍由原结果字段返回。历史任务可省略此字段。
+- 统一审查的组使用分页取证时可返回 `groupProgress.groups[].diffMode`，值为 `TOOL_PAGED`。使用固定提交补取的 MR 或 Push 重试可返回 `groupProgress.restoredFileCount` 和 `missingFileCount`。材料不可用的单文件组在路径通过脱敏与长度校验后可附 `filePath`，对应的 `reason` 说明材料缺失、超过恢复上限或工作树提交不一致。正式成功仍要求完整覆盖。 [76 Push 重试固定提交补取](76-agent-review-large-diff-production-validation-plan.md#7-push-重试固定提交补取)
+- 分组任务领取时新增可选进度 `AGENT_JOB_CLAIMED`，其详情包含 `runId` 和 `claimAttempt`。新 Worker 可在 `groupProgress.plannedAtMs` 返回分组计划就绪的 Unix 毫秒时间戳，并在 `groups[].fileRulesTruncated` 标记该组实际使用的文件规则提示词发生裁剪。缺失字段表示该信息未记录。 [76 执行过程](76-agent-review-large-diff-production-validation-plan.md#9-push-2570-成功后的生产验收优化)
+- 统一 Agent 的组规划可在每组返回 `initialContextTokens`（拆组或分页后的首轮请求估算）、`splitFromFileCount`（因预算拆分前的组文件数）和 `fileRuleSummary`（`promptBytes` 及规则键到适用文件数的 `rules` 映射）。实际使用默认规则时，可附 `fileRuleSummary.defaultFallback: true`。进度体积不足时可省略组级诊断，数量见 `groupProgress.diagnosticsOmittedCount`。 [76 完整文件规则](76-agent-review-large-diff-production-validation-plan.md#10-统一-agent-按首轮上下文预算使用完整文件规则)
+- 固定提交的 Agent 重试可返回结果状态 `PARTIAL` 和任务审查状态 `REVIEW_PARTIAL`。任务详情和结果接口的 `agentRunSummary.coverage` 含 `requiredFileCount`、`reviewedFileCount`、`missingFileCount`、`missingFiles`（通过访问及长度校验的 `filePath` 与 `reason`）和 `missingFilesOmittedCount`。进度终态为 `AGENT_PARTIAL`。该结果的 `findings` 仅含成功首审组的问题，覆盖告警由客户端根据 `coverage` 展示。使用 `openai-unified-mr-diff-v2` 和 `OPENAI_PARTIAL_DIFF_REVIEW` 领取能力，已有固定提交 Job 继续沿用 v1。 [76 部分完成结果](76-agent-review-large-diff-production-validation-plan.md#8-固定提交重试的部分完成结果)
 - 分组 Agent Worker 完成请求的 `runSummary.factCheckResults` 为可选数组。每条以 `findingIndex`（最终卡片零基序号）、`groupId`、`passNo` 关联裁决。结果接口在对应 Finding 的可选 `factCheck` 中返回组、遍次、`status`（`COMPLETED`、`SKIPPED`、`FAILED`），以及适用的 `verdict`（`KEEP`、`CONTRADICTED`、`NEEDS_CONTEXT`）、`reason`、`reasonCode` 和 `evidence`。`evidence` 仅含 `filePath`、`side`（`OLD` 或 `NEW`）、`startLine`、`endLine`。无效或重复关联不影响正式结果落库，历史结果与旧 Worker 可省略相应字段。 [事实复核契约](74-agent-review-fact-check-rollout-plan.md#2-复核输入与裁决契约)
-- `openai-unified-v2` 的心跳与终态请求可在 `runSummary.groupPassProgress` 传送有变更的组内遍次快照。进度接口以 `AGENT_GROUP_PASS_PROGRESS` 返回，`detail` 为 JSON，按 `runId`、`claimAttempt`、`groupId`、`passNo` 关联，`revision` 较大的快照覆盖同一条记录。快照含主审状态、`turns`（轮次状态、请求耗时、Provider 输入和输出 Token、请求前上下文估算、压缩前后估算及收尾标志）、`factCheck`（状态、耗时和可选第 1 轮指标）、`findings`（当遍候选序号、脱敏标题、相对路径、位置及复核状态）。每遍最多 101 条模型轮次和 50 条候选。候选来自当遍已校验、去重的 `submit_review`，正式结果仍由结果接口返回。 [73 组内进度](73-agent-review-grouped-execution-rollout-plan.md#8-组内审查实时进度)
+- 统一 Runner（`openai-unified-v2`、`openai-unified-mr-diff-v1`、`openai-unified-mr-diff-v2`）的心跳与终态请求可在 `runSummary.groupPassProgress` 传送有变更的组内遍次快照。进度接口以 `AGENT_GROUP_PASS_PROGRESS` 返回，`detail` 为 JSON，按 `runId`、`claimAttempt`、`groupId`、`passNo` 关联，`revision` 较大的快照覆盖同一条记录。快照含主审状态、`turns`（轮次状态、请求耗时、Provider 输入和输出 Token、请求前上下文估算、压缩前后估算及收尾标志）、`factCheck`（状态、耗时和可选第 1 轮指标）、`findings`（当遍候选序号、脱敏标题、相对路径、位置及复核状态）。每遍最多 101 条模型轮次和 50 条候选。候选来自当遍已校验、去重的 `submit_review`，正式结果仍由结果接口返回。 [73 组内进度](73-agent-review-grouped-execution-rollout-plan.md#8-组内审查实时进度)
 - 新版统一 Agent 可在完成请求的 `runSummary.anchorResults` 回传本遍已通过正式提交的定位结果。每条按最终卡片的零基 `findingIndex`、组和遍次关联。结果接口在对应 Finding 的可选 `anchor` 返回 `status`（`MATCHED`、`AMBIGUOUS`、`UNMATCHED`、`UNAVAILABLE`），以及命中的 `location`（`filePath`、`side`、`startLine`、`endLine`）或原因码。定位附件沿用兼容读写，正式 Finding 的位置和标识仍使用原字段。
+- 固定提交全文回查命中时，`anchor.location.source` 为 `FIXED_COMMIT`。原 Diff 命中和历史数据可省略此字段。 [76 原文定位](76-agent-review-large-diff-production-validation-plan.md#9-push-2570-成功后的生产验收优化)
 - 组内遍次快照可包含 `anchorProgress`（收敛状态及耗时）、正式提交后的 Finding 的 `anchor`，以及有界的 `candidates` 摘要。候选 ID 仅在同一领取代次、组及遍次内有效，候选状态为 `PENDING_LOCATION`、`LOCATED`、`UNLOCATED`、`FINISHED` 或 `DISCARDED`。这两个读端均沿用现有权威快照的代次和版本，短引文仅在 Worker 与审查模型交互中使用。 [75 原文定位方案](75-agent-review-finding-anchor-rollout-plan.md#3-阶段二--a1-与-c2a-接入统一执行)
-- `GET/PUT /api/code-quality-reviews/agent-settings` 的 `groupedReview` 包含 `concurrency`、`maxPasses`、`maxTurns`、`contextSoftLimit` 和 `timeoutMinutesPerPass`，默认分别为 8、2、100、-1 和 15。后两项支持 `-1`，分别表示关闭自定义上下文软上限和整组期限。正数范围分别为 1～199,999 Token 和 1～1,440 分钟，整组期限为 `timeoutMinutesPerPass × maxPasses`。新建 Chat Completions 和 Responses 任务自动拆分并冻结本次设置，领取版本为 `openai-unified-v2`，Worker 能力为 `OPENAI_CONTEXT_REVIEW`。PUT 可提交部分字段，或用 `resetGroupedReview: true` 恢复部署默认值，两者互斥。旧版整任务 `maxTokens` 数值不会转为上下文软上限，旧版已入队任务沿用原冻结输入和领取版本。 [73 统一预算](73-agent-review-grouped-execution-rollout-plan.md#7-统一审查预算与上下文收敛)
+- `GET/PUT /api/code-quality-reviews/agent-settings` 的 `groupedReview` 包含 `concurrency`、`maxPasses`、`maxTurns`、`contextSoftLimit` 和 `timeoutMinutesPerPass`，默认分别为 8、2、100、-1 和 15。后两项支持 `-1`，分别表示关闭自定义上下文软上限和整组期限。正数范围分别为 1～199,999 Token 和 1～1,440 分钟，整组期限为 `timeoutMinutesPerPass × maxPasses`。新建 Chat Completions 和 Responses 任务自动拆分并冻结本次设置，常规领取版本为 `openai-unified-v2`，Worker 能力为 `OPENAI_CONTEXT_REVIEW`。新发起的历史 GitLab MR 重试和提交范围有效的 Push 重试使用 `openai-unified-mr-diff-v2` 和能力 `OPENAI_PARTIAL_DIFF_REVIEW`。已入队的 `openai-unified-mr-diff-v1` 任务沿用 `OPENAI_MR_DIFF_REVIEW`。PUT 可提交部分字段，或用 `resetGroupedReview: true` 恢复部署默认值，两者互斥。旧版整任务 `maxTokens` 数值不会转为上下文软上限，旧版已入队任务沿用原冻结输入和领取版本。 [73 统一预算](73-agent-review-grouped-execution-rollout-plan.md#7-统一审查预算与上下文收敛)
 - `FILE_RULES_RESOLVED` 的 `detail` 是 JSON 字符串。`catalogVersion` 是本次使用的规则目录 SHA-256，`matchedCount`、`fallbackCount`、`errorCount` 和 `contentUnavailableCount` 记录匹配状态。`promptBytes` 和 `promptTruncated` 记录规则段大小和预算裁剪。`files` 提供有限条目的相对路径、规则键、Pattern、来源、回退状态及可选原因码，`filesTruncated` 表示有条目省略。历史任务可省略此事件。
+- 统一 Agent 入队的 `FILE_RULES_RESOLVED` 可附 `promptScope: GROUP_DEFAULT_FALLBACK`，其 `ruleKey` 和 `promptBytes` 描述入队准备的完整默认规则，组内使用情况以组级诊断为准。历史 `GROUP_FALLBACK` 事件记录原任务级规则的字节数和裁剪状态。 [76 默认规则回退](76-agent-review-large-diff-production-validation-plan.md#11-统一-agent-回退使用默认文件规则)
 - `REVIEW_PLATFORM_PROMPT` 记录首轮使用的平台固定系统指令，沿用任务详情的读取范围。其 `detail` 是 JSON 字符串，包含 `schemaVersion`、`templateId`、`source`、`protocol` 和 `platformInstructions`。`source` 区分 `STANDARD_HTTP`、`AGENT_HTTP` 和 `CLAUDE_CLI_APPEND`。Claude CLI 对应平台传给进程的附加指令。Agent 事件还记录 `submitByTurn`、`runId` 和 `claimAttempt`。Standard 事件还记录 `effectiveEngine`（`STANDARD` 或 `STANDARD_FALLBACK`）。从 Agent Run 降级时附来源 `runId`，从入队前预检直接降级时该字段省略。历史任务可能没有此事件。
 - `platformInstructions` 由后端按已记录的模板版本和参数生成，包含平台固定指令。项目自定义指令、手动指令、diff、源码和其它任务上下文不在此字段中。
 - `AGENT_CONVERSATION_INPUT` 及 Standard 的 `REVIEW_PLATFORM_PROMPT` 可附 `profile` 摘要。`code` 是当次解析的 Profile 编号，`sha256` 和 `bytes` 仅在能确认当次审查重点片段时记录。`sourceSummaries` 可附各输入来源的计数和 UTF-8 字节数。`BASELINE_CONTEXT` 是总量，其中可能已包含单列的 `MEMORY` 和 `PREFLIGHT`。Standard 的 `REVIEW_PLATFORM_PROMPT` 可附传给 HTTP 客户端的序列化请求大小 `requestBytes`。Claude CLI 的输入事件使用 `ANTHROPIC_COMPATIBLE`，表示已向进程交付输入，省略 HTTP 请求大小。历史记录和旧 Worker 可以省略新增字段。

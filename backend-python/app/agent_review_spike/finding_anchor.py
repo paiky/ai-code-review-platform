@@ -3,7 +3,9 @@ from __future__ import annotations
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
+from pathlib import Path
 import re
+import subprocess
 from threading import BoundedSemaphore, Event, Lock
 from time import monotonic
 from typing import Any, Literal
@@ -11,12 +13,16 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from app.agent_review_spike.diff import DiffSection, owned_diff_sections
+from app.agent_review_spike.mr_diff import fixed_repo_git
+from app.agent_review_spike.workspace import ReviewToolError, validate_review_path
 
 
 MAX_CANDIDATES = 50
 ANCHOR_WAIT_SECONDS = 0.5
 _ANCHOR_WORKERS = 2
 _ANCHOR_CAPACITY = 64
+_MAX_ANCHOR_BLOB_BYTES = 512 * 1024
+_OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 Side = Literal["OLD", "NEW"]
 
@@ -39,6 +45,7 @@ class AnchorLocation(BaseModel):
 
     filePath: str = Field(min_length=1, max_length=1024)
     side: Side
+    source: Literal["FIXED_COMMIT"] | None = None
     startLine: int = Field(ge=1, lt=2**31)
     endLine: int = Field(ge=1, lt=2**31)
 
@@ -86,10 +93,16 @@ class _SideHunk:
 class FindingAnchorIndex:
     """Index each owned patch once on its first lookup, including across passes."""
 
-    def __init__(self, sections: dict[str, DiffSection]) -> None:
+    def __init__(
+        self, sections: dict[str, DiffSection], *, worktree: Path | None = None,
+        snapshot: dict[str, Any] | None = None, workspace_root: Path | None = None,
+    ) -> None:
         self._sections = sections
         self._locks = {path: Lock() for path in sections}
         self._hunks: dict[str, tuple[_SideHunk, ...]] = {}
+        self._snapshot = snapshot or {}
+        self._git = fixed_repo_git(worktree, snapshot, workspace_root) if worktree and snapshot else None
+        self._blobs: dict[tuple[str, Side], _SideHunk | None] = {}
 
     def _for_file(self, file_path: str) -> tuple[_SideHunk, ...]:
         lock = self._locks.get(file_path)
@@ -102,8 +115,6 @@ class FindingAnchorIndex:
 
     def locate(self, file_path: str, quote: AnchorQuote) -> AnchorResult:
         hunks = self._for_file(file_path)
-        if not hunks:
-            return AnchorResult(status="UNAVAILABLE", reasonCode="MISSING_DIFF")
         needle = quote.text.replace("\r\n", "\n").strip("\n")
         line_count = needle.count("\n") + 1
         needle = f"\n{needle}\n"
@@ -120,18 +131,76 @@ class FindingAnchorIndex:
                     return AnchorResult(status="AMBIGUOUS")
                 offset = hunk.text.find(needle, offset + 1)
         if not matches:
-            return AnchorResult(status="UNMATCHED")
+            if quote.side and (blob := self._fixed_file(file_path, quote.side)):
+                offset = blob.text.find(needle)
+                if offset >= 0:
+                    if blob.text.find(needle, offset + 1) >= 0:
+                        return AnchorResult(status="AMBIGUOUS")
+                    start = blob.text.count("\n", 0, offset) + 1
+                    return AnchorResult(status="MATCHED", location=AnchorLocation(
+                        filePath=blob.path, side=blob.side, startLine=start, endLine=start + line_count - 1,
+                        source="FIXED_COMMIT",
+                    ))
+                return AnchorResult(status="UNMATCHED")
+            return (AnchorResult(status="UNMATCHED") if hunks
+                    else AnchorResult(status="UNAVAILABLE", reasonCode="MISSING_DIFF"))
         (path, start, end), side = next(iter(matches.items()))
         return AnchorResult(status="MATCHED", location=AnchorLocation(
             filePath=path, side=side, startLine=start, endLine=end,
         ))
 
     def contains(self, file_path: str, location: AnchorLocation) -> bool:
+        if location.source == "FIXED_COMMIT":
+            blob = self._fixed_file(file_path, location.side)
+            return bool(blob and blob.path == location.filePath
+                        and location.endLine <= blob.line_count)
         return any(
             hunk.path == location.filePath and hunk.side == location.side
             and hunk.start <= location.startLine <= location.endLine < hunk.start + hunk.line_count
             for hunk in self._for_file(file_path)
         )
+
+    def _fixed_file(self, file_path: str, side: Side) -> _SideHunk | None:
+        if self._git is None or (lock := self._locks.get(file_path)) is None:
+            return None
+        key = (file_path, side)
+        with lock:
+            if key not in self._blobs:
+                self._blobs[key] = self._read_fixed_file(self._sections[file_path], side)
+            return self._blobs[key]
+
+    def _read_fixed_file(self, section: DiffSection, side: Side) -> _SideHunk | None:
+        git, env = self._git
+        commit = str(self._snapshot.get("baseSha" if side == "OLD" else "headSha") or "").lower()
+        path = section.old_path if side == "OLD" else section.new_path
+        if not path or not _OBJECT_ID.fullmatch(commit) or not commit.strip("0"):
+            return None
+        deadline = monotonic() + 0.4
+        try:
+            validate_review_path(path)
+            entry = subprocess.run(
+                [*git, "ls-tree", "-lz", f"{commit}^{{commit}}", "--", path],
+                capture_output=True, env=env, check=True, timeout=0.4,
+            ).stdout.decode("utf-8")
+            metadata, separator, name = entry.partition("\t")
+            fields = metadata.split()
+            if (not separator or name != path + "\0" or len(fields) != 4
+                    or fields[0] not in {"100644", "100755"} or fields[1] != "blob"
+                    or not _OBJECT_ID.fullmatch(fields[2]) or not 0 < int(fields[3]) <= _MAX_ANCHOR_BLOB_BYTES):
+                return None
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                return None
+            data = subprocess.run(
+                [*git, "cat-file", "blob", fields[2]], capture_output=True,
+                env=env, check=True, timeout=remaining,
+            ).stdout
+            if len(data) != int(fields[3]) or b"\0" in data:
+                return None
+            contents = data.decode("utf-8").replace("\r\n", "\n").removesuffix("\n")
+        except (OSError, ValueError, ReviewToolError, subprocess.SubprocessError):
+            return None
+        return _SideHunk(path, side, 1, contents.count("\n") + 1, f"\n{contents}\n")
 
 
 def _index_patch(section: DiffSection, file_path: str) -> tuple[_SideHunk, ...]:
@@ -167,12 +236,16 @@ def _index_patch(section: DiffSection, file_path: str) -> tuple[_SideHunk, ...]:
 
 def attach_finding_anchors(
     findings: list[dict[str, Any]], value: Any, coverage: list[dict[str, Any]], diff: str,
+    *, worktree: Path | None = None, snapshot: dict[str, Any] | None = None, workspace_root: Path | None = None,
 ) -> list[dict[str, Any]]:
     if not isinstance(value, list) or not value or len(value) > 50:
         return findings
     group_paths = {group["groupId"]: set(group["paths"]) for group in coverage}
     paths = {path for group in group_paths.values() for path in group}
-    index = FindingAnchorIndex(owned_diff_sections(diff, list(paths), unified=True))
+    index = FindingAnchorIndex(
+        owned_diff_sections(diff, list(paths), unified=True),
+        worktree=worktree, snapshot=snapshot, workspace_root=workspace_root,
+    )
     indices = Counter(
         item["findingIndex"] for item in value
         if isinstance(item, dict) and type(item.get("findingIndex")) is int

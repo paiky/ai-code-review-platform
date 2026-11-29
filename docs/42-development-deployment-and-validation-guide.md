@@ -341,7 +341,7 @@ GitLab webhook 地址：
 http://你的域名或服务器IP:${PUBLIC_HTTP_PORT}/api/webhooks/gitlab/merge-request
 ```
 
-HTTPS 应在宿主机 Nginx、Caddy 或负载均衡终止 TLS，再转发到 `PUBLIC_HTTP_PORT`。
+HTTPS 应在宿主机 Nginx、Caddy 或负载均衡终止 TLS，再转发到 `PUBLIC_HTTP_PORT`。前端容器对 `/api/` 的 JSON 响应启用 gzip。外层反代需转发客户端的 `Accept-Encoding`，或在外层提供等效压缩。部署后可用 `curl --compressed -D - -o /dev/null` 请求大任务的进度接口，核对 `Content-Encoding: gzip`。
 
 ### 3. 本地仓库上下文
 

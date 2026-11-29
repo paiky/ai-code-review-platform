@@ -105,10 +105,11 @@ export const REVIEW_JOURNEY_STAGE_DEFINITIONS = Object.freeze([
   }),
   Object.freeze({
     id: 'terminal',
-    title: '成功、失败、取消或 fallback 终态',
+    title: '审查终态',
     detailKind: 'TERMINAL',
     phases: Object.freeze([
       'AGENT_FINISHED',
+      'AGENT_PARTIAL',
       'AGENT_FALLBACK',
       'AGENT_FALLBACK_QUEUED',
       'AGENT_CANCELLED',
@@ -126,6 +127,13 @@ export const TASK_SHARED_PREFLIGHT_PHASES = Object.freeze([
 ]);
 
 const taskSharedPreflightPhases = new Set(TASK_SHARED_PREFLIGHT_PHASES);
+const agentGroupedStages = [
+  { id: 'context', title: '审查准备', detailKind: 'CONTEXT' },
+  { id: 'scheduling', title: '排队与领取', detailKind: 'SCHEDULING' },
+  { id: 'group-plan', title: 'Diff 补取与分组', detailKind: 'GROUP_PLAN' },
+  { id: 'model-review', title: '分组审查', detailKind: 'MODEL_REVIEW' },
+  { id: 'terminal', title: '汇总与保存', detailKind: 'TERMINAL' }
+];
 const stageByFixedPhase = new Map(
   REVIEW_JOURNEY_STAGE_DEFINITIONS.flatMap(stage => (
     stage.phases.map(phase => [phase, stage.id])
@@ -176,6 +184,7 @@ const reviewStatusLabels = Object.freeze({
   QUEUED: '排队中',
   RUNNING: '运行中',
   SUCCESS: '已完成',
+  PARTIAL: '部分完成',
   FAILED: '失败',
   CANCELLED: '已取消',
   SKIPPED: '已跳过',
@@ -208,6 +217,9 @@ const stageSuggestedActions = Object.freeze({
 const safePhaseLabels = Object.freeze({
   QUEUED: '已进入 Review 队列',
   AGENT_QUEUED: 'Agent Review 已进入队列',
+  AGENT_JOB_CLAIMED: 'Agent Worker 已领取任务',
+  AGENT_GROUP_PLAN_READY: 'Diff 补取与分组已完成',
+  AGENT_GROUP_PASS_PROGRESS: '组内审查遍次进度',
   STARTED: 'Review 已启动',
   REQUEST_BUILT: 'Review 请求已准备',
   PROVIDER_SELECTED: 'Provider 已选择',
@@ -251,6 +263,7 @@ const safePhaseLabels = Object.freeze({
   RESULT_SAVED: 'Review 结果已保存',
   SAVE_FAILED: 'Review 结果保存失败',
   AGENT_FINISHED: 'Agent Review 已完成',
+  AGENT_PARTIAL: 'Agent Review 部分完成',
   AGENT_FALLBACK: 'Agent 已转交 Standard fallback',
   AGENT_FALLBACK_QUEUED: 'Standard fallback 已排队',
   AGENT_CANCELLED: 'Agent Review 已取消',
@@ -342,14 +355,46 @@ export function buildReviewJourney(review, events, options = {}) {
     ? selectAgentConversation(sourceReview, scopedEvents)
     : null;
   const standardInstructions = selectStandardInstructions(sourceReview, scopedEvents, identity);
-  const attemptScopedEvents = selectLatestAgentAttempt(scopedEvents, agentConversation?.scope, sourceReview.taskId);
+  const latestClaim = scopedEvents.findLast(event => event.phase === 'AGENT_JOB_CLAIMED');
+  const claim = parseDetailObject(latestClaim?.detail);
+  const traceScope = agentConversation?.scope || getLatestAgentTraceScope(scopedEvents);
+  const claimScope = claim && claim.runId === (sourceReview.agentRunId ?? sourceReview.agentRunSummary?.runId)
+    && claim.claimAttempt > (traceScope?.claimAttempt || 0) ? claim : traceScope;
+  const attemptScopedEvents = selectLatestAgentAttempt(scopedEvents, claimScope, sourceReview.taskId);
   const status = deriveReviewStatus(sourceReview, attemptScopedEvents);
   const agentSummary = ['AGENT', 'FALLBACK'].includes(identity.engineKind)
     ? safeAgentSummary(summarizeAgentTrace(attemptScopedEvents, nowMs), nowMs)
     : null;
-  const mappedEvents = attemptScopedEvents
+  const groupProgress = ['AGENT', 'FALLBACK'].includes(identity.engineKind)
+    ? agentGroupProgress(attemptScopedEvents, sourceReview, nowMs, scopedEvents, claimScope)
+    : null;
+  const groupedAgent = identity.engineKind === 'AGENT' && (Boolean(groupProgress)
+    || /^openai-unified(?:-mr-diff)?-v\d+$/.test(sourceReview.agentRunSummary?.runnerVersion || ''));
+  const timelineEvents = [...attemptScopedEvents];
+  if (groupedAgent && groupProgress) {
+    timelineEvents.push({
+      phase: 'AGENT_GROUP_PLAN_READY',
+      createdAt: Number.isSafeInteger(groupProgress.plannedAtMs) && groupProgress.plannedAtMs > 0
+        && groupProgress.plannedAtMs <= nowMs
+        ? toIsoString(groupProgress.plannedAtMs)
+        : null,
+      level: groupProgress.missingFileCount > 0 ? 'WARN' : 'INFO'
+    });
+  }
+  const mappedEvents = timelineEvents
     .map(event => {
-      const stageId = stageIdForPhase(event?.phase);
+      const originalId = stageIdForPhase(event?.phase);
+      let stageId = originalId;
+      if (groupedAgent) {
+        if (event.phase === 'AGENT_JOB_CLAIMED' || event.phase === 'AGENT_RECLAIMED'
+          || event.phase?.startsWith('AGENT_JOB_CREATE_')) stageId = 'scheduling';
+        if (originalId === 'preflight') stageId = 'context';
+        if (event.phase === 'AGENT_GROUP_PLAN_READY') stageId = 'group-plan';
+        if (originalId === 'parse-save') stageId = 'terminal';
+        if (event.phase === 'AGENT_HEARTBEAT' && !parseDetailObject(event.detail)?.groupProgress) return null;
+        if (event.phase === 'AGENT_GROUP_PASS_PROGRESS'
+          && parseDetailObject(event.detail)?.claimAttempt === claimScope?.claimAttempt) stageId = 'model-review';
+      }
       return stageId ? {
         event,
         stageId,
@@ -358,8 +403,11 @@ export function buildReviewJourney(review, events, options = {}) {
     })
     .filter(Boolean);
   const otherEvents = buildOtherReviewJourneyEvents(attemptScopedEvents, nowMs);
-  const currentStageId = deriveCurrentStageId(status, mappedEvents, identity.historical);
-  const stages = REVIEW_JOURNEY_STAGE_DEFINITIONS.map(definition => {
+  let currentStageId = deriveCurrentStageId(status, mappedEvents, identity.historical);
+  if (groupedAgent && status === 'RUNNING' && latestClaim && !groupProgress) currentStageId = 'group-plan';
+  if (groupedAgent && status === 'RUNNING' && groupProgress?.groups.length
+    && groupProgress.groups.every(row => !['QUEUED', 'RUNNING'].includes(row.status))) currentStageId = 'terminal';
+  const stages = (groupedAgent ? agentGroupedStages : REVIEW_JOURNEY_STAGE_DEFINITIONS).map(definition => {
     const stageEvents = mappedEvents.filter(item => item.stageId === definition.id);
     const statusCandidates = stageEvents.map(item => stageStatusForEvent(item.event));
     if (
@@ -389,13 +437,16 @@ export function buildReviewJourney(review, events, options = {}) {
       definition,
       stageEvents,
       stageStatus,
-      stageEvents.length > 0 || statusDerivedVisible,
+      stageEvents.length > 0 || statusDerivedVisible || (groupedAgent && definition.id === currentStageId),
       {
         agentSummary,
         identity,
         review: sourceReview,
         reviewStatus: status,
         allEvents: attemptScopedEvents,
+        groupedAgent,
+        groupProgress,
+        groupClaimAt: parseJourneyTimestamp(latestClaim?.createdAt, nowMs),
         deterministicChecks: options.deterministicChecks,
         nowMs
       }
@@ -430,9 +481,8 @@ export function buildReviewJourney(review, events, options = {}) {
     finishedAt: reviewTimes.finishedAt,
     durationMs: reviewTimes.durationMs,
     agentSummary,
-    groupProgress: ['AGENT', 'FALLBACK'].includes(identity.engineKind)
-      ? agentGroupProgress(attemptScopedEvents, sourceReview, nowMs, scopedEvents)
-      : null,
+    groupProgress,
+    groupedAgent,
     agentInput: agentInputSummary(events, sourceReview, agentConversation?.scope),
     agentScope: agentConversation?.scope ?? null,
     agentInstructions: agentConversation?.instructions || null,
@@ -451,12 +501,49 @@ export function buildReviewJourney(review, events, options = {}) {
 }
 
 export function selectReviewJourneyEvents(review, events, options = {}) {
-  const source = Array.isArray(events) ? events : [];
+  const taskEvents = (Array.isArray(events) ? events : []).filter(event =>
+    event && typeof event === 'object'
+    && (review?.taskId == null || event.taskId == null || event.taskId === review.taskId)
+  );
   const reviewKey = normalizeReviewKey(review?.reviewKey);
   const allowUnscopedCompatibility = options.allowUnscopedCompatibility !== false;
+  let source = taskEvents;
+  const runId = conversationInteger(review?.agentRunId ?? review?.agentRunSummary?.runId, undefined, 1);
+  if (runId !== null && reviewKey) {
+    const entries = taskEvents.map(event => ({ event, detail: parseDetailObject(event.detail) }));
+    const isReviewQueue = ({ event }) => event.phase === 'AGENT_QUEUED'
+      && normalizeReviewKey(event.reviewKey) === reviewKey;
+    const queuedAt = entries.findIndex(entry => isReviewQueue(entry) && entry.detail?.runId === runId);
+    if (queuedAt >= 0) {
+      const dispatchId = entries[queuedAt].detail.dispatchAttemptId;
+      const dispatchStart = dispatchId
+        ? entries.findIndex(entry => entry.detail?.dispatchAttemptId === dispatchId)
+        : queuedAt;
+      let start = dispatchStart;
+      while (dispatchId && start > 0 && taskSharedPreflightPhases.has(entries[start - 1].event.phase)
+        && !entries[start - 1].event.reviewKey) {
+        start -= 1;
+      }
+      source = entries.filter(({ event, detail }, index) => {
+        if (taskSharedPreflightPhases.has(event.phase)) return index >= start && index < dispatchStart;
+        if (Number.isSafeInteger(detail?.runId)) return detail.runId === runId;
+        if (detail?.dispatchAttemptId) return detail.dispatchAttemptId === dispatchId;
+        return index >= dispatchStart;
+      }).map(({ event }) => event);
+    } else if (entries.some(isReviewQueue)) {
+      source = entries.filter(({ event, detail }) =>
+        !taskSharedPreflightPhases.has(event.phase) && detail?.runId === runId
+      ).map(({ event }) => event);
+    }
+  } else if (reviewKey) {
+    const retryQueue = taskEvents.findLastIndex(event => event.phase === 'QUEUED'
+      && normalizeReviewKey(event.reviewKey) === reviewKey
+      && parseDetailObject(event.detail)?.retry === true);
+    if (retryQueue >= 0) source = taskEvents.slice(retryQueue);
+  }
   return source.flatMap(event => {
-    if (!event || typeof event !== 'object') return [];
-    const eventReviewKey = normalizeReviewKey(event.reviewKey);
+    const detail = runId !== null && !event.reviewKey ? parseDetailObject(event.detail) : null;
+    const eventReviewKey = normalizeReviewKey(event.reviewKey || (detail?.dispatchAttemptId && detail.reviewKey) || null);
     const phase = normalizeEnum(event.phase);
     if (reviewKey) {
       if (eventReviewKey === reviewKey) {
@@ -543,6 +630,7 @@ function deriveReviewStatus(review, events) {
   const phases = new Set(events.map(event => normalizeEnum(event?.phase)));
   const rawStatus = normalizeEnum(review?.status);
   if (rawStatus === 'SUCCESS' || rawStatus === 'COMPLETED') return 'SUCCESS';
+  if (rawStatus === 'PARTIAL') return 'PARTIAL';
   if (rawStatus === 'FAILED') return 'FAILED';
   if (
     phases.has('AGENT_CANCELLED')
@@ -553,6 +641,11 @@ function deriveReviewStatus(review, events) {
   }
   if (rawStatus === 'QUEUED') return 'QUEUED';
   if (rawStatus === 'RUNNING' || rawStatus === 'PENDING') {
+    if (phases.has('AGENT_JOB_CLAIMED')) return 'RUNNING';
+    if ((phases.has('AGENT_QUEUED') || review?.agentRunSummary?.status === 'PENDING') && !events.some(event =>
+      isAgentTraceProgressEvent(event) || isAgentHeartbeatProgressEvent(event)
+      || ['AGENT_GROUP_PASS_PROGRESS', 'AGENT_CONVERSATION_TURN'].includes(event.phase)
+    )) return 'QUEUED';
     const runtimeEvents = events.filter(event => {
       const phase = normalizeEnum(event?.phase);
       return stageIdForPhase(phase) && !taskSharedPreflightPhases.has(phase);
@@ -566,6 +659,7 @@ function deriveReviewStatus(review, events) {
     return 'RUNNING';
   }
   if (rawStatus === 'SKIPPED') return 'SKIPPED';
+  if (phases.has('AGENT_PARTIAL')) return 'PARTIAL';
   if ([...phases].some(phase => cancellationPhases.has(phase))) return 'CANCELLED';
   if ([...phases].some(phase => terminalSuccessPhases.has(phase))) return 'SUCCESS';
   if (phases.has('FAILED')) return 'FAILED';
@@ -585,6 +679,10 @@ function selectLatestAgentAttempt(events, conversationScope, taskId) {
           && (detail.claimAttempt == null || detail.claimAttempt === scope.claimAttempt);
       }
     }
+    if (event.phase === 'AGENT_JOB_CLAIMED') {
+      const detail = parseDetailObject(event.detail);
+      return detail?.runId === scope.runId && detail.claimAttempt === scope.claimAttempt;
+    }
     if (!isAgentTraceProgressEvent(event) && !isAgentHeartbeatProgressEvent(event)) return true;
     return belongsToTask(event) && isEventInAgentTraceScope(event, scope);
   });
@@ -596,9 +694,9 @@ const conversationProtocols = new Set([
 const conversationPhases = new Set(['AGENT_CONVERSATION_INPUT', 'AGENT_CONVERSATION_TURN']);
 const platformPromptPhase = 'REVIEW_PLATFORM_PROMPT';
 const instructionSources = new Map([
-  ['STANDARD_HTTP', { templateId: 'STANDARD_SYSTEM_V1', label: '已交给 HTTP 传输层的平台系统指令片段' }],
-  ['AGENT_HTTP', { templateId: 'AGENT_SYSTEM_V1', label: '已交给 HTTP 传输层的平台系统指令片段' }],
-  ['CLAUDE_CLI_APPEND', { templateId: 'AGENT_SYSTEM_V1', label: '已交给 Claude CLI 的平台附加系统指令' }]
+  ['STANDARD_HTTP', { template: 'STANDARD_SYSTEM', label: '已交给 HTTP 传输层的平台系统指令片段' }],
+  ['AGENT_HTTP', { template: 'AGENT_SYSTEM', label: '已交给 HTTP 传输层的平台系统指令片段' }],
+  ['CLAUDE_CLI_APPEND', { template: 'AGENT_SYSTEM', label: '已交给 Claude CLI 的平台附加系统指令' }]
 ]);
 const maxPlatformInstructionBytes = 16 * 1024;
 const conversationSources = new Set([
@@ -643,7 +741,7 @@ function selectAgentConversation(review, events) {
     const claimAttempt = conversationInteger(detail?.claimAttempt, undefined, 1);
     if (runId === null || claimAttempt === null || (confirmedRunId !== null && runId !== confirmedRunId)) continue;
     const record = isTrace ? null : isPrompt
-      ? projectPlatformInstructions(detail, 'AGENT_SYSTEM_V1', `${taskId}:${reviewKey}:${runId}:${claimAttempt}`)
+      ? projectPlatformInstructions(detail, 'AGENT_SYSTEM', `${taskId}:${reviewKey}:${runId}:${claimAttempt}`)
       : projectAgentConversationRecord(event.phase, detail);
     if (!isTrace && !record) continue;
     if (record) conversation.push({ runId, claimAttempt, record });
@@ -696,18 +794,18 @@ function selectStandardInstructions(review, events, identity) {
     const detail = parseDetailObject(event.detail);
     if (detail?.effectiveEngine !== effectiveEngine || (detail.runId ?? undefined) !== agentRunId) continue;
     if (detail.claimAttempt != null || detail.submitByTurn != null) continue;
-    const instructions = projectPlatformInstructions(detail, 'STANDARD_SYSTEM_V1', `${taskId}:${reviewKey}:${effectiveEngine}:${agentRunId ?? ''}`);
+    const instructions = projectPlatformInstructions(detail, 'STANDARD_SYSTEM', `${taskId}:${reviewKey}:${effectiveEngine}:${agentRunId ?? ''}`);
     if (instructions) return instructions;
   }
   return null;
 }
 
-function projectPlatformInstructions(detail, templateId, key) {
-  if (detail?.schemaVersion !== 1 || detail.templateId !== templateId) return null;
+function projectPlatformInstructions(detail, template, key) {
+  if (detail?.schemaVersion !== 1 || ![`${template}_V1`, `${template}_V2`].includes(detail.templateId)) return null;
   const source = instructionSources.get(detail.source);
-  if (source?.templateId !== templateId || !conversationProtocols.has(detail.protocol)) return null;
+  if (source?.template !== template || !conversationProtocols.has(detail.protocol)) return null;
   if ((detail.source === 'CLAUDE_CLI_APPEND') !== (detail.protocol === 'ANTHROPIC_COMPATIBLE')) return null;
-  if (templateId === 'AGENT_SYSTEM_V1' && (
+  if (template === 'AGENT_SYSTEM' && (
     detail.effectiveEngine != null || conversationInteger(detail.submitByTurn, 97, 3) === null
   )) return null;
   const text = detail.platformInstructions;
@@ -716,7 +814,7 @@ function projectPlatformInstructions(detail, templateId, key) {
     return null;
   }
   return {
-    key, sourceLabel: source.label, text, templateId, protocol: detail.protocol,
+    key, sourceLabel: source.label, text, templateId: detail.templateId, protocol: detail.protocol,
     profile: projectReviewProfile(detail.profile),
     sourceSummaries: projectInputSources(detail.sourceSummaries),
     requestBytes: conversationInteger(detail.requestBytes, maxConversationBytes)
@@ -887,6 +985,7 @@ function terminalStageStatus(status, effectiveEngine) {
   if (status === 'CANCELLED') return 'CANCELLED';
   if (status === 'FAILED') return 'FAILED';
   if (status === 'SKIPPED') return 'SKIPPED';
+  if (status === 'PARTIAL') return 'WARNING';
   if (effectiveEngine === 'STANDARD_FALLBACK') return 'WARNING';
   return 'SUCCESS';
 }
@@ -896,9 +995,10 @@ function buildStage(definition, mappedEvents, status, visible, context) {
     .map(item => item.timestamp)
     .filter(Number.isFinite)
     .sort((left, right) => left - right);
-  const startedTimestamp = timestamps[0] ?? null;
-  const canFinish = status !== 'ACTIVE' && timestamps.length >= 2;
-  const finishedTimestamp = canFinish ? timestamps[timestamps.length - 1] : null;
+  const groupPlan = definition.id === 'group-plan';
+  const startedTimestamp = groupPlan ? context.groupClaimAt : timestamps[0] ?? null;
+  const canFinish = status !== 'ACTIVE' && timestamps.length >= (groupPlan ? 1 : 2);
+  const finishedTimestamp = canFinish ? timestamps.at(-1) : null;
   const durationMs = (
     Number.isFinite(startedTimestamp)
     && Number.isFinite(finishedTimestamp)
@@ -907,6 +1007,19 @@ function buildStage(definition, mappedEvents, status, visible, context) {
   const orderedEvents = [...mappedEvents].sort(compareMappedEventRecency);
   const safeEvents = orderedEvents
     .map(item => safeJourneyEvent(item.event, item.timestamp));
+  const details = buildStageDetails(definition.id, orderedEvents.map(item => item.event), context);
+  const fileRules = details?.context?.fileRules;
+  const warning = definition.id === 'group-plan'
+    ? `有 ${context.groupProgress?.missingFileCount ?? 0} 个必审文件的历史 Diff 未取得。`
+    : fileRules?.promptTruncated
+      ? fileRules.groupFallback
+        ? '入队备用文件规则已裁剪。实际组内规则以分组审查记录为准。'
+        : '任务级文件审查规则提示词达到字节上限，部分规则文字或文件关联已裁剪。'
+      : fileRules?.defaultFallback && fileRules.errorCount > 0
+        ? '默认文件规则不可用。回退时会使用平台审查指令。'
+        : definition.id === 'terminal' && context.reviewStatus === 'PARTIAL'
+          ? '已保存部分完成的审查结果，可在审查结果中查看未覆盖文件。'
+          : stageWarningSummaries[definition.id] || '该阶段存在警告。';
   return {
     id: definition.id,
     title: definition.title,
@@ -917,7 +1030,7 @@ function buildStage(definition, mappedEvents, status, visible, context) {
     durationMs,
     summary: stageSummary(definition.title, status),
     warningSummary: status === 'WARNING'
-      ? stageWarningSummaries[definition.id] || '该阶段存在警告。'
+      ? warning
       : status === 'FAILED'
         ? stageFailureSummaries[definition.id] || '该阶段没有成功完成。'
         : null,
@@ -927,12 +1040,8 @@ function buildStage(definition, mappedEvents, status, visible, context) {
     safeMetrics: buildStageSafeMetrics(definition.id, safeEvents, context),
     events: safeEvents,
     detailKind: definition.detailKind,
-    details: buildStageDetails(
-      definition.id,
-      orderedEvents.map(item => item.event),
-      context
-    ),
-    subStages: definition.id === 'model-review'
+    details,
+    subStages: definition.id === 'model-review' && !context.groupedAgent
       ? buildAgentSubStages(context?.allEvents, context?.agentSummary, context?.reviewStatus)
       : []
   };
@@ -956,7 +1065,9 @@ function safeJourneyEvent(event, timestamp) {
   const hasDetail = event?.detail !== null
     && event?.detail !== undefined
     && String(event.detail).trim() !== '';
-  const detailAvailable = !hasDetail || parseDetailObject(event.detail) !== null;
+  const detail = hasDetail ? parseDetailObject(event.detail) : null;
+  const defaultRuleRecord = phase === 'FILE_RULES_RESOLVED' && detail?.promptScope === 'GROUP_DEFAULT_FALLBACK';
+  const defaultRuleLabel = detail?.errorCount > 0 ? '默认文件规则不可用' : '默认文件规则已准备';
   return {
     id: event?.id == null ? null : nonNegativeNumber(event.id),
     reviewKey: normalizeReviewKey(event?.reviewKey),
@@ -965,13 +1076,23 @@ function safeJourneyEvent(event, timestamp) {
     createdAt: toIsoString(timestamp),
     shared: Boolean(event?.journeyShared),
     auxiliary: isAgentHeartbeatProgressEvent(event),
-    safeLabel: safePhaseLabel(phase),
-    safeSummary: safeEventSummary(phase, Boolean(event?.journeyShared)),
-    detailAvailable
+    safeLabel: defaultRuleRecord ? defaultRuleLabel : safePhaseLabel(phase),
+    safeSummary: defaultRuleRecord
+      ? `${defaultRuleLabel}。`
+      : safeEventSummary(phase, Boolean(event?.journeyShared)),
+    detailAvailable: !hasDetail || detail !== null
   };
 }
 
 function buildStageSafeMetrics(stageId, events, context = {}) {
+  if (stageId === 'group-plan' && context.groupProgress) {
+    const plan = context.groupProgress;
+    return [
+      safeMetric('分组数', plan.groups.length + (plan.omittedCount || 0)),
+      safeMetric('补取 Diff 文件', plan.restoredFileCount),
+      safeMetric('缺少 Diff 文件', plan.missingFileCount)
+    ].filter(Boolean);
+  }
   if (stageId === 'scheduling') {
     return [
       safeMetric('Review 引擎', context.identity?.engineLabel),
@@ -1048,7 +1169,13 @@ function buildStageDetails(stageId, stageEvents, context = {}) {
         context.allEvents,
         context.review,
         context.nowMs
-      )
+      ),
+      ...(context.groupedAgent ? { preflight: buildReviewJourneyPreflightDetails(
+        stageEvents.filter(event => stageIdForPhase(event.phase) === 'preflight'),
+        context.allEvents,
+        context.deterministicChecks,
+        context.nowMs
+      ) } : {})
     };
   }
   if (stageId === 'preflight') {
@@ -1136,7 +1263,10 @@ export function buildReviewJourneyContextDetails(events, review, now = Date.now(
       errorCount: packCount(fileRulesPayload.errorCount),
       contentUnavailableCount: packCount(fileRulesPayload.contentUnavailableCount),
       promptBytes: packCount(fileRulesPayload.promptBytes),
-      promptTruncated: booleanValue(fileRulesPayload.promptTruncated)
+      promptTruncated: booleanValue(fileRulesPayload.promptTruncated),
+      groupFallback: fileRulesPayload.promptScope === 'GROUP_FALLBACK',
+      defaultFallback: fileRulesPayload.promptScope === 'GROUP_DEFAULT_FALLBACK',
+      defaultRuleKey: /^[a-z0-9_-]{1,64}$/.test(fileRulesPayload.ruleKey || '') ? fileRulesPayload.ruleKey : null
     } : null,
     contextPack: {
       built: Boolean(contextEvent),
@@ -1321,13 +1451,13 @@ function latestJourneyEvent(events, phases, nowMs) {
     .at(-1)?.event || null;
 }
 
-function agentGroupProgress(events, review, nowMs, scopedEvents) {
+function agentGroupProgress(events, review, nowMs, scopedEvents, claimScope) {
   const final = review?.agentRunSummary?.groupProgress;
-  const latest = latestJourneyEvent(events, ['AGENT_HEARTBEAT', 'AGENT_FINISHED', 'AGENT_FALLBACK', 'AGENT_CANCELLED', 'FAILED'], nowMs);
+  const latest = latestJourneyEvent(events, ['AGENT_HEARTBEAT', 'AGENT_FINISHED', 'AGENT_PARTIAL', 'AGENT_FALLBACK', 'AGENT_CANCELLED', 'FAILED'], nowMs);
   const detail = parseDetailObject(latest?.detail);
   const current = detail?.groupProgress ?? (isTerminalReviewStatus(review?.status) ? final : null);
   if (!Array.isArray(current?.groups)) return null;
-  const latestScope = getLatestAgentTraceScope(scopedEvents);
+  const latestScope = claimScope || getLatestAgentTraceScope(scopedEvents);
   const runId = Number(review?.agentRunSummary?.runId ?? review?.agentRunId ?? latestScope?.runId);
   const passes = scopedEvents.filter(event => event.phase === 'AGENT_GROUP_PASS_PROGRESS' && event.taskId === review.taskId)
     .map(event => parseDetailObject(event.detail))
@@ -1344,7 +1474,7 @@ function agentGroupProgress(events, review, nowMs, scopedEvents) {
       groupPasses.set(pass.passNo, pass);
     }
   }
-  return { ...current, passesByGroup: Object.fromEntries([...byGroup].map(([id, groupPasses]) => [
+  return { ...current, runId, claimAttempt: attempt, passesByGroup: Object.fromEntries([...byGroup].map(([id, groupPasses]) => [
     id, [...groupPasses.values()].sort((left, right) => left.passNo - right.passNo)
   ])) };
 }
@@ -1742,7 +1872,7 @@ function deriveReviewTimes(review, mappedEvents, status, nowMs) {
 }
 
 function isTerminalReviewStatus(status) {
-  return ['SUCCESS', 'FAILED', 'CANCELLED', 'SKIPPED'].includes(status);
+  return ['SUCCESS', 'PARTIAL', 'FAILED', 'CANCELLED', 'SKIPPED'].includes(status);
 }
 
 function providerLabel(review) {

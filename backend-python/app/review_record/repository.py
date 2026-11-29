@@ -29,6 +29,7 @@ AI_REVIEW_STATUS_VALUES = {
     "CRITICAL",
     "SKIPPED",
     "REVIEW_FAILED",
+    "REVIEW_PARTIAL",
     "TASK_FAILED",
 }
 _LOGGER = logging.getLogger(__name__)
@@ -512,7 +513,7 @@ def find_reusable_mr_review_task_id(
             ReviewTask.before_sha == base_sha,
             ReviewTask.after_sha == head_sha,
             ReviewTask.status.in_(("RUNNING", "SUCCESS")),
-            ReviewTask.review_status.not_in(("REVIEW_FAILED", "TASK_FAILED")),
+            ReviewTask.review_status.not_in(("REVIEW_FAILED", "REVIEW_PARTIAL", "TASK_FAILED")),
         )
         .order_by(ReviewTask.id.desc())
         .limit(1)
@@ -630,6 +631,8 @@ def _derive_review_status(task: ReviewTask, results: list[CodeQualityReviewResul
     if successful:
         highest = max((_result_risk_weight(result) for result in successful), default=0)
         return {1: "MINOR", 2: "MAJOR", 3: "CRITICAL"}.get(highest, "NO_RISK")
+    if any(result.status == "PARTIAL" for result in results):
+        return "REVIEW_PARTIAL"
     if any(result.status == "FAILED" for result in results):
         return "REVIEW_FAILED"
     if any(result.status == "SKIPPED" for result in results):

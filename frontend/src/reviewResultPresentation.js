@@ -7,7 +7,7 @@ const SEVERITY_WEIGHTS = Object.freeze({
   LOW: 1
 });
 
-const TERMINAL_STATUSES = new Set(['SUCCESS', 'FAILED', 'CANCELLED', 'SKIPPED']);
+const TERMINAL_STATUSES = new Set(['SUCCESS', 'PARTIAL', 'FAILED', 'CANCELLED', 'SKIPPED']);
 
 function normalizedSeverity(value) {
   return String(value || '').trim().toUpperCase();
@@ -107,12 +107,15 @@ export function isTerminalReviewStatus(status) {
 }
 
 export function resolveReviewPresentationKey(review, journey) {
-  return String(
+  const reviewKey = String(
     review?.reviewKey
     || journey?.selectorKey
     || review?.id
     || 'historical-review'
   );
+  const pending = ['PENDING', 'QUEUED', 'RUNNING'].includes(review?.status);
+  const execution = review?.agentRunId ?? review?.agentRunSummary?.runId ?? review?.startedAt ?? (pending ? 'pending' : null);
+  return execution == null ? reviewKey : `${reviewKey}:${execution}`;
 }
 
 export function resolveFindingDeepLink(hash, findingCount) {
@@ -172,6 +175,7 @@ export function buildTerminalReviewResultPresentation(review, journey) {
   const successfulFallback = fallback && status === 'SUCCESS';
   const titles = {
     SUCCESS: successfulFallback ? 'Review 完成 · 已降级' : 'Review 完成',
+    PARTIAL: 'Review 部分完成',
     FAILED: 'Review 失败',
     CANCELLED: 'Review 已取消',
     SKIPPED: 'Review 已跳过'

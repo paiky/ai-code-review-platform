@@ -7,8 +7,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from app.agent_review_spike.budgets import AGENT_BUDGET_LIMITS
-from app.agent_review_spike.prompting import agent_platform_instructions_v1
-from app.code_quality.prompt import STANDARD_PLATFORM_INSTRUCTIONS_V1
+from app.agent_review_spike.prompting import agent_platform_instructions_v1, agent_platform_instructions_v2
+from app.code_quality.prompt import STANDARD_PLATFORM_INSTRUCTIONS_V1, STANDARD_PLATFORM_INSTRUCTIONS_V2
 
 
 REVIEW_PLATFORM_PROMPT = "REVIEW_PLATFORM_PROMPT"
@@ -54,7 +54,7 @@ class PlatformPromptMarker(BaseModel):
 
     phase: Literal["REVIEW_PLATFORM_PROMPT"] = REVIEW_PLATFORM_PROMPT
     schemaVersion: Literal[1] = 1
-    templateId: Literal["STANDARD_SYSTEM_V1", "AGENT_SYSTEM_V1"]
+    templateId: Literal["STANDARD_SYSTEM_V1", "STANDARD_SYSTEM_V2", "AGENT_SYSTEM_V1", "AGENT_SYSTEM_V2"]
     source: Literal["STANDARD_HTTP", "AGENT_HTTP", "CLAUDE_CLI_APPEND"]
     protocol: Literal[
         "OPENAI_RESPONSES", "OPENAI_CHAT_COMPLETIONS", "ANTHROPIC_MESSAGES",
@@ -76,7 +76,7 @@ class PlatformPromptMarker(BaseModel):
     def validate_source(self) -> PlatformPromptMarker:
         if self.source == "STANDARD_HTTP":
             if (
-                self.templateId != "STANDARD_SYSTEM_V1"
+                not self.templateId.startswith("STANDARD_SYSTEM_")
                 or self.effectiveEngine is None
                 or self.submitByTurn is not None
                 or self.claimAttempt is not None
@@ -85,7 +85,7 @@ class PlatformPromptMarker(BaseModel):
             ):
                 raise ValueError("Invalid Standard prompt marker")
         elif (
-            self.templateId != "AGENT_SYSTEM_V1"
+            not self.templateId.startswith("AGENT_SYSTEM_")
             or self.submitByTurn is None
             or self.effectiveEngine is not None
             or (self.source == "CLAUDE_CLI_APPEND") != (self.protocol == "ANTHROPIC_COMPATIBLE")
@@ -106,12 +106,14 @@ def public_platform_prompt_detail(raw_detail: str | None) -> str | None:
         marker = PlatformPromptMarker.model_validate(value)
     except (ValidationError, ValueError, RecursionError):
         return None
-    if marker.templateId == "STANDARD_SYSTEM_V1":
-        instructions = STANDARD_PLATFORM_INSTRUCTIONS_V1
+    if marker.source == "STANDARD_HTTP":
+        instructions = (STANDARD_PLATFORM_INSTRUCTIONS_V2 if marker.templateId == "STANDARD_SYSTEM_V2"
+                        else STANDARD_PLATFORM_INSTRUCTIONS_V1)
     else:
         if marker.runId is None or marker.submitByTurn is None:
             return None
-        instructions = agent_platform_instructions_v1(marker.submitByTurn)
+        render = agent_platform_instructions_v2 if marker.templateId == "AGENT_SYSTEM_V2" else agent_platform_instructions_v1
+        instructions = render(marker.submitByTurn)
     return json.dumps(
         {**marker.detail(), "platformInstructions": instructions},
         ensure_ascii=False,

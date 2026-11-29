@@ -26,6 +26,7 @@ _PROMPT_HEADER = (
 
 def build_file_rule_input(
     paths: list[str], diff: str, *, file_details: list[Any] | None = None,
+    complete: bool = False,
 ) -> dict[str, Any] | None:
     allowed = _safe_paths(paths, file_details or [])
     if not allowed:
@@ -51,7 +52,8 @@ def build_file_rule_input(
             groups[digest] = (rule.name, body, [])
         groups[digest][2].append(rule.path)
 
-    text, truncated = _render_groups(list(groups.values()))
+    rule_groups = list(groups.values())
+    text, truncated = _render_groups(rule_groups, complete=complete)
     summary = {
         "catalogVersion": catalog.version,
         "matchedCount": sum(not rule.fallback for rule in matches),
@@ -63,7 +65,25 @@ def build_file_rule_input(
         "files": _summarize_matches(matches),
     }
     summary["filesTruncated"] = len(summary["files"]) != len(matches)
+    if complete:
+        summary["promptRules"] = {name.removesuffix(".md"): len(paths) for name, _, paths in rule_groups}
     return {"text": text, "summary": summary}
+
+
+def build_default_file_rule_input() -> dict[str, Any]:
+    catalog = built_in_catalog()
+    text = catalog.documents.get(catalog.default, "")
+    return {
+        "text": text,
+        "summary": {
+            "catalogVersion": catalog.version,
+            "promptScope": "GROUP_DEFAULT_FALLBACK",
+            "ruleKey": catalog.default.removesuffix(".md") if text else None,
+            "promptBytes": len(text.encode("utf-8")),
+            "promptTruncated": False,
+            "errorCount": 0 if text else 1,
+        },
+    }
 
 
 def _safe_paths(paths: list[str], file_details: list[Any]) -> list[str]:
@@ -122,7 +142,7 @@ def _content_prefix(patch: str | None) -> str | None:
     return None
 
 
-def _render_groups(groups: list[tuple[str, str, list[str]]]) -> tuple[str, bool]:
+def _render_groups(groups: list[tuple[str, str, list[str]]], *, complete: bool = False) -> tuple[str, bool]:
     if not groups:
         return "", False
     sections = [_PROMPT_HEADER]
@@ -130,12 +150,18 @@ def _render_groups(groups: list[tuple[str, str, list[str]]]) -> tuple[str, bool]
     # Give each checklist an allocation before using more space for any one rule.
     truncated = False
     for i, (name, body, paths) in enumerate(groups):
-        allocation = remaining // (len(groups) - i)
         header = f"\n\nRule {name}\nFiles: "
+        encoded_paths = [
+            json.dumps(path, ensure_ascii=True).replace("<", r"\u003c").replace(">", r"\u003e")
+            for path in paths
+        ]
+        if complete:
+            sections.extend((header, "[" + ",".join(encoded_paths) + "]\n", body))
+            continue
+        allocation = remaining // (len(groups) - i)
         rendered_paths = []
         path_bytes = len(header) + len("[]\n")
-        for path in paths:
-            rendered = json.dumps(path, ensure_ascii=True).replace("<", r"\u003c").replace(">", r"\u003e")
+        for rendered in encoded_paths:
             cost = len(rendered) + bool(rendered_paths)
             if path_bytes + cost > allocation // 2:
                 truncated = True

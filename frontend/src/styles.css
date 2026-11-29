@@ -873,6 +873,16 @@ body {
   --result-accent-soft: #fff4f4;
 }
 
+.review-result-summary-partial {
+  --result-accent: #9a5a08;
+  --result-accent-soft: #fff7e8;
+}
+
+.review-result-summary-partial {
+  --result-accent: #9a5a08;
+  --result-accent-soft: #fff7e8;
+}
+
 .review-result-summary-cancelled,
 .review-result-summary-skipped,
 .review-result-summary-unknown {
