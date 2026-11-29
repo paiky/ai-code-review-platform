@@ -407,7 +407,17 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-remote.
 `.local/docker-deploy/logs/`，失败时窗口暂停并给出日志路径。Docker Hub 鉴权、基础镜像元数据、DNS、
 TLS 或连接重置失败不会自动重试，请根据日志确认是临时网络问题后手动重新执行。
 
-Backend 镜像把 `pyproject.toml` 声明的构建依赖和运行依赖安装在独立层。该层已缓存时，只改 Backend 源码或迁移 SQL 会复用依赖，只重新安装项目本身。首次构建、依赖文件变化或构建缓存清理后会重新安装依赖。
+Backend 镜像使用 Python 基础镜像自带的 pip，在独立层安装 `pyproject.toml` 声明的构建依赖和运行依赖。
+该层已缓存时，只改 Backend 源码或迁移 SQL 会复用依赖，只重新安装项目本身。首次构建、依赖文件变化或构建缓存清理后，仍需从 Python 包索引下载依赖。
+
+如果默认 PyPI 下载较慢，可在运行打包脚本的 PowerShell 设置以下变量。使用双击入口时，把同一行放进本机的
+`scripts\deploy-remote.local.ps1`，位于调用 `deploy-remote.ps1` 之前。
+
+```powershell
+$env:PIP_INDEX_URL = 'https://pypi.tuna.tsinghua.edu.cn/simple'
+```
+
+该设置只用于 Backend 镜像构建。移除本机配置或清除当前终端的 `PIP_INDEX_URL` 后，恢复默认 PyPI。
 
 若本次只修改 Agent Worker，可复用一个已经完整打包成功、且仍存在于本机 Docker 中的旧版本镜像，
 只重新构建 Worker：

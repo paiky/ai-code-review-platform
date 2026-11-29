@@ -171,7 +171,7 @@ try {
       -TargetImage $AgentEgressImage
   } else {
     Write-Host "Building backend image: $BackendImage"
-    Invoke-Docker build -f (Join-Path $DeployDir "backend.Dockerfile") -t $BackendImage $RepoRoot
+    Invoke-Docker build --build-arg PIP_INDEX_URL -f (Join-Path $DeployDir "backend.Dockerfile") -t $BackendImage $RepoRoot
 
     Write-Host "Building frontend image: $FrontendImage"
     Invoke-Docker build -f (Join-Path $DeployDir "frontend.Dockerfile") -t $FrontendImage $RepoRoot

@@ -260,6 +260,11 @@ docker version
   `ECONNRESET` 属于 Docker Hub / 构建依赖网络错误，不是 Dockerfile 语法错误。为保留 BuildKit 动态进度，
   打包脚本不捕获构建输出，也不自动重试；失败详情从完整日志确认后手动重跑。PowerShell 或
   `.local/gitlab.env` 中的 Agent/Provider 代理不能代理 BuildKit 拉取 `FROM`，应在 Docker Desktop 中配置代理。
+- Backend 构建在 `RUN` 步骤长时间显示 pip 的 `Downloading ...whl` 时，可在仓库根目录执行
+  `docker build --progress=plain -f deploy/backend.Dockerfile .`，查看逐行输出和已完成下载的速率。
+  如果下载超时，检查 Docker 构建环境到包索引和文件下载端点的连接。PyPI 默认使用 `pypi.org` 和
+  `files.pythonhosted.org`，与拉取基础镜像使用的 Docker Hub 属于不同服务。默认 PyPI 下载较慢时，可按
+  [开发、部署与验收指南](42-development-deployment-and-validation-guide.md#仅打包或手动部署)为本机打包设置 `PIP_INDEX_URL`。
 - 只修改 Agent Worker 时可使用
   `scripts/package-docker-deploy.ps1 -AgentWorkerOnly -ReuseVersion <上一个完整版本>`。增量模式仍输出四个
   应用镜像的完整离线包，但 Backend、Frontend 和出站代理复用指定旧版本；不得用它掩盖这些组件本身的改动。

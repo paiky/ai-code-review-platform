@@ -13,8 +13,8 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY backend-python/pyproject.toml /app/pyproject.toml
-RUN python -m pip install --upgrade pip \
-    && python -c '\
+ARG PIP_INDEX_URL
+RUN python -c '\
 import subprocess, sys, tomllib; \
 config = tomllib.loads(open("pyproject.toml", encoding="utf-8").read()); \
 subprocess.check_call([sys.executable, "-m", "pip", "install", *config["build-system"]["requires"], *config["project"]["dependencies"]])'
