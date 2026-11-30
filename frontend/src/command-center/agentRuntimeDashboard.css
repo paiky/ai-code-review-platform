@@ -53,9 +53,13 @@
 .agent-runtime-mid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
 .agent-runtime-lower { grid-template-columns: minmax(0, 2.65fr) minmax(205px, 1fr); align-items: start; }
 .agent-runtime-pool {
-  background: radial-gradient(ellipse at 25% 66%, #373841, #191b21 75%);
-  border-color: #23252a;
-  color: #f8f8fa;
+  --agent-runtime-rose: #ff819a;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px;
+  background: radial-gradient(ellipse at 28% 63%, #31333c, #191b20 68%);
+  border: 0;
+  color: #f4f4f6;
 }
 .agent-runtime-pool h2::before, .agent-runtime-state::before, .agent-runtime-alerts li::before {
   display: inline-block;
@@ -66,34 +70,37 @@
   background: var(--agent-runtime-rose);
   content: "";
 }
-.agent-runtime-pool :is(small, dt) { color: #c4c6d0; }
-.agent-runtime-capacity { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: center; margin-top: 14px; }
+.agent-runtime-pool small { color: #c6c8d1; }
+.agent-runtime-pool h2 { font-weight: 650; }
+.agent-runtime-capacity { display: grid; flex: 1; grid-template-columns: minmax(0, .9fr) minmax(0, 1.15fr); gap: clamp(8px, 1.5vw, 22px); align-items: center; margin: 13px 0; }
 .agent-runtime-dial {
   position: relative;
   display: grid;
   place-content: center;
   justify-self: center;
-  width: min(100%, 166px);
+  width: min(100%, 174px);
   aspect-ratio: 1;
   text-align: center;
 }
 .agent-runtime-dial::before, .agent-runtime-dial::after { position: absolute; inset: 0; content: ""; border-radius: 50%; }
 .agent-runtime-dial::before {
-  background: conic-gradient(from 225deg, var(--agent-runtime-rose) 0 var(--sweep), #53555f var(--sweep) 270deg, transparent 270deg);
+  background: conic-gradient(from 225deg, var(--agent-runtime-rose) 0 var(--sweep), #464950 var(--sweep) 270deg, transparent 270deg);
   mask: radial-gradient(closest-side, transparent calc(100% - 7px), black calc(100% - 6px));
 }
 .agent-runtime-dial::after {
-  inset: 11px;
-  background: repeating-conic-gradient(from 225deg, #92959e 0 1deg, transparent 1deg 7.5deg);
+  inset: 12px;
+  background: repeating-conic-gradient(from 225deg, #8e909a 0 1deg, transparent 1deg 7.5deg);
   mask: radial-gradient(closest-side, transparent calc(100% - 5px), black calc(100% - 4px)), conic-gradient(from 225deg, black 0 270deg, transparent 270deg);
   mask-composite: intersect;
 }
-.agent-runtime-dial strong { font: 500 clamp(24px, 2.7vw, 40px)/1.4 var(--agent-runtime-mono); letter-spacing: -.08em; }
-.agent-runtime-resources { display: grid; gap: 14px; }
-.agent-runtime-resources div { padding-bottom: 7px; border-bottom: 1px solid #50515c; }
-.agent-runtime-resources dd { margin-top: 2px; font-weight: 550; }
-.agent-runtime-resources small { display: block; font-weight: 400; }
-.agent-runtime-pool > small { display: block; border-top: 1px solid #50515c; padding-top: 7px; }
+.agent-runtime-dial strong { font: 500 clamp(28px, 3vw, 42px)/1.35 var(--agent-runtime-mono); letter-spacing: -.08em; }
+.agent-runtime-resources { display: grid; gap: 13px; }
+.agent-runtime-meter header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
+.agent-runtime-meter strong { font: 600 17px var(--agent-runtime-mono); }
+.agent-runtime-meter-track { height: 4px; background: #41444d; border-radius: 5px; overflow: hidden; margin: 4px 0; }
+.agent-runtime-meter-track i { display: block; height: 100%; background: #aeb9c8; }
+.agent-runtime-meter.is-memory i { background: var(--agent-runtime-rose); }
+.agent-runtime-pool footer { display: flex; justify-content: space-between; gap: 2px 10px; flex-wrap: wrap; border-top: 1px solid #3b3e48; padding-top: 9px; }
 .agent-runtime-series-grid { display: grid; gap: 16px; margin: 14px 0; }
 .agent-runtime-series { --series-color: #476784; }
 .agent-runtime-series.is-memory { --series-color: #b64f70; }

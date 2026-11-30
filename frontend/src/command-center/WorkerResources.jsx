@@ -7,8 +7,7 @@ function amount(value) {
   return value > 0 && value < 0.01 ? value.toPrecision(2) : value.toFixed(2);
 }
 
-export function ResourceValue({ samples, memory = false }) {
-  if (!samples.length) return '暂无采样';
+function resourceUsage(samples, memory) {
   const used = memory ? 'memoryBytes' : 'cpuCores';
   const quota = memory ? 'memoryLimitBytes' : 'cpuQuotaCores';
   const scale = memory ? GiB : 1;
@@ -16,10 +15,32 @@ export function ResourceValue({ samples, memory = false }) {
   const total = samples.reduce((sum, sample) => sum + sample[used], 0) / scale;
   const limited = samples.every(sample => Number.isFinite(sample[quota]) && sample[quota] > 0);
   const capacity = limited ? samples.reduce((sum, sample) => sum + sample[quota], 0) / scale : null;
+  return { total: amount(total), unit, capacity: limited ? Number(amount(capacity)) : null,
+    percent: limited ? 100 * total / capacity : null };
+}
+
+export function ResourceValue({ samples, memory = false }) {
+  if (!samples.length) return '暂无采样';
+  const { total, unit, capacity, percent } = resourceUsage(samples, memory);
   return <>
-    <strong>{limited ? `${(100 * total / capacity).toFixed(1)}%` : `${amount(total)} ${unit}`}</strong>
-    <small>{limited ? `${amount(total)} / ${Number(amount(capacity))} ${unit}` : '配额未知'}</small>
+    <strong>{percent === null ? `${total} ${unit}` : `${percent.toFixed(1)}%`}</strong>
+    <small>{capacity === null ? '配额未知' : `${total} / ${capacity} ${unit}`}</small>
   </>;
+}
+
+export function PoolResourceMeter({ samples, memory = false }) {
+  const usage = samples.length ? resourceUsage(samples, memory) : null;
+  const percent = usage?.percent;
+  return <div className={'agent-runtime-meter' + (memory ? ' is-memory' : '')}>
+    <header><small>Worker {memory ? '内存' : 'CPU'}</small>
+      <strong>{percent != null ? `${percent.toFixed(1)}%` : usage ? `${usage.total} ${usage.unit}` : '—'}</strong>
+    </header>
+    <div className="agent-runtime-meter-track" aria-hidden="true">
+      {percent != null && <i style={{ width: Math.min(100, percent) + '%' }} />}
+    </div>
+    <small>{!usage ? '暂无采样' : percent === null ? '配额未知'
+      : `${usage.total} ${usage.unit} / ${usage.capacity} ${usage.unit}${memory ? ' 限额' : '配额'}`}</small>
+  </div>;
 }
 
 export function sampleTime(value) {

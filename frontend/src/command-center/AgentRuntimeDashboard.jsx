@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { reviewTaskTarget, stageLabel } from './commandCenterPresentation.js';
 import { presentSnapshotResource } from './commandCenterResourceState.js';
 import { useCommandCenterSnapshots } from './useCommandCenterSnapshots.js';
-import { ResourceTrend, ResourceValue, sampleTime } from './WorkerResources.jsx';
+import { PoolResourceMeter, ResourceTrend, ResourceValue, sampleTime } from './WorkerResources.jsx';
 import './agentRuntimeDashboard.css';
 
 const workerStates = { IDLE: '空闲', BUSY: '忙碌', DRAINING: '正在退出' };
@@ -36,19 +36,20 @@ function WorkerPool({ pool }) {
   const samples = (pool?.workers ?? []).filter(worker => worker.online && worker.resourceSample).map(worker => worker.resourceSample);
   return (
     <section className="agent-runtime-panel agent-runtime-pool">
-      <h2>Worker 运行池</h2>
+      <header><h2>Worker 运行池</h2><small>当前部署</small></header>
       <div className="agent-runtime-capacity">
         <div className="agent-runtime-dial" style={{ '--sweep': `${sweep}deg` }}>
           <strong>{pool?.busyCount ?? '—'} / {pool?.onlineCount ?? '—'}</strong>
           <small>忙碌 / 在线</small>
         </div>
-        <dl className="agent-runtime-resources">
-          <div><dt>Worker 合计 CPU</dt><dd><ResourceValue samples={samples} /></dd></div>
-          <div><dt>Worker 合计内存</dt><dd><ResourceValue samples={samples} memory /></dd></div>
-        </dl>
+        <div className="agent-runtime-resources">
+          <PoolResourceMeter samples={samples} />
+          <PoolResourceMeter samples={samples} memory />
+        </div>
       </div>
-      {pool && <small>采样覆盖 {samples.length} / {pool.onlineCount} 个可见在线 Worker
-        {samples.length > 0 && ` · 最近 ${sampleTime(Math.max(...samples.map(sample => Date.parse(sample.sampledAt))))}`}</small>}
+      <footer><small>{pool ? `资源样本覆盖 ${samples.length} / ${pool.onlineCount} 个在线 Worker` : '等待 Worker 快照'}</small>
+        {samples.length > 0 && <small>最近采样 {sampleTime(Math.max(...samples.map(sample => Date.parse(sample.sampledAt))))}</small>}
+      </footer>
     </section>
   );
 }
