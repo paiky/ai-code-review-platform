@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>评级规则 · 设计参考</title>
+<style>
+:root {
+  color-scheme: light;
+  font: 14px/1.6 Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #272b39;
+  background: #f6f7fa;
+  --ink: #272b39;
+  --muted: #606779;
+  --accent: #525599;
+  --line: #dfe2ea;
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+main { width: min(100%, 1020px); margin: clamp(18px, 5vw, 64px) auto; padding: 0 clamp(12px, 3vw, 32px) }
+nav { display: flex; gap: clamp(18px, 3vw, 34px); border-bottom: 1px solid var(--line); margin-bottom: 20px }
+nav a, nav span { padding: 0 2px 13px; color: var(--muted); font-weight: 550; text-decoration: none }
+nav a:hover { color: var(--accent) }
+nav [aria-current] { margin-bottom: -1px; color: var(--accent); border-bottom: 3px solid var(--accent); font-weight: 700 }
+form { background: white; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 3px 12px #272e4607; overflow: hidden }
+.rules { display: grid; gap: 25px; padding: clamp(16px, 3vw, 30px) }
+.rule { --tone: #a0453b; --tint: #fcf0ed; --mark: #c7695b }
+.minor { --tone: #825813; --tint: #faf3e4; --mark: #bb8b32 }
+.low { --tone: #41667b; --tint: #edf3f7; --mark: #6e94a9 }
+.heading, label, footer, .actions { display: flex; align-items: center }
+.heading, footer { justify-content: space-between; gap: 14px }
+.heading { margin-bottom: 9px }
+label { gap: 8px; font-size: 17px; font-weight: 650 }
+label::before { content: ""; background: var(--mark); width: 4px; height: 18px; border-radius: 2px }
+code { background: var(--tint); color: var(--tone); border-radius: 4px; padding: 2px 6px; font: 600 11px/1.4 "IBM Plex Mono", Consolas, monospace; letter-spacing: .04em }
+button, textarea { font: inherit }
+button { cursor: pointer; border: 1px solid #d3d7e3; border-radius: 7px; background: white; padding: 6px 14px; color: var(--ink) }
+button:hover:enabled { background: #f4f4fa; border-color: #9fa2c0 }
+button:disabled { cursor: default; color: #757b88; background: #f6f7f9 }
+.reset { padding: 3px 9px; font-size: 12px; color: var(--muted) }
+.reset:disabled { background: transparent; border-color: #e4e6eb }
+textarea {
+  display: block; width: 100%; min-height: 85px; padding: 12px 14px;
+  resize: vertical; border: 1px solid #d6dbe5; border-radius: 8px;
+  background: #fcfcfe; color: var(--ink); line-height: 1.8;
+}
+textarea:focus { background: white; border-color: var(--accent) }
+:focus-visible { outline: 2px solid #8589c4; outline-offset: 2px }
+footer { flex-wrap: wrap; padding: 15px clamp(16px, 3vw, 30px); background: #fafbfc; border-top: 1px solid var(--line) }
+#notice { margin: 0; font-size: 13px; color: var(--muted) }
+.actions { gap: 8px }
+.primary { color: white; background: var(--accent); border-color: var(--accent); font-weight: 600 }
+.primary:hover:enabled { background: #454780; border-color: #454780 }
+.primary:disabled { color: #fdfdff; background: #777c9e; border-color: #777c9e }
+@media(max-width: 600px) {
+  nav { margin-bottom: 12px }
+  .rules { gap: 20px }
+  textarea { field-sizing: content; min-height: 84px }
+  footer { align-items: start; gap: 10px }
+  .actions { margin-inline-start: auto }
+}
+</style>
+</head>
+<body>
+<main>
+  <nav aria-label="AI Review 配置">
+    <a href="http://localhost:5173/settings/ai-review/models" target="_blank" rel="noopener">模型与运行</a>
+    <a href="http://localhost:5173/settings/ai-review/policies" target="_blank" rel="noopener">策略与 Prompt</a>
+    <span aria-current="page">评级规则</span>
+  </nav>
+  <form aria-label="评级规则">
+    <div class="rules">
+      <div class="rule major">
+        <div class="heading">
+          <label for="major">高风险 <code>MAJOR</code></label>
+          <button type="button" class="reset" aria-label="恢复默认（高风险）" data-field="major">恢复默认</button>
+        </div>
+        <textarea id="major" name="major" maxlength="2000" rows="3" required>实际可达的路径可能造成安全边界失守、有效数据或已提交状态丢失、系统不可用、关键业务动作失败。指出受影响的资产、数据或动作，说明触发条件和后果。单个客户、单次请求或低频并发也可以达到高档。</textarea>
+      </div>
+      <div class="rule minor">
+        <div class="heading">
+          <label for="minor">中风险 <code>MINOR</code></label>
+          <button type="button" class="reset" aria-label="恢复默认（中风险）" data-field="minor">恢复默认</button>
+        </div>
+        <textarea id="minor" name="minor" maxlength="2000" rows="3" required>已确认功能、兼容性、性能或维护问题，已知后果限于部分输入、局部状态、性能退化或验证能力下降。有更严重后果的疑点时，写明尚缺的证据。</textarea>
+      </div>
+      <div class="rule low">
+        <div class="heading">
+          <label for="low">低风险 <code>LOW</code></label>
+          <button type="button" class="reset" aria-label="恢复默认（低风险）" data-field="low">恢复默认</button>
+        </div>
+        <textarea id="low" name="low" maxlength="2000" rows="3" required>变更违反明确的工程约束，或存在有具体修复价值的轻微缺陷，目前只能确认有限的工程影响。</textarea>
+      </div>
+    </div>
+    <footer>
+      <p id="notice" role="status">规则用于约束大模型输出的问题定级</p>
+      <div class="actions">
+        <button type="button" id="undo" disabled>撤销编辑</button>
+        <button type="submit" class="primary" disabled>保存评级规则</button>
+      </div>
+    </footer>
+  </form>
+</main>
+<script>
+const form = document.querySelector('form');
+const fields = Array.from(form.querySelectorAll('textarea'));
+const resets = Array.from(form.querySelectorAll('.reset'));
+const save = form.querySelector('[type=submit]');
+const undo = document.getElementById('undo');
+const notice = document.getElementById('notice');
+const help = notice.textContent;
+const key = 'review-severity-rules-reference-v1';
+const readFields = () => Object.fromEntries(fields.map(field => [field.id, field.value]));
+let saved = readFields();
+try {
+  const previous = JSON.parse(localStorage.getItem(key));
+  if (fields.every(({id}) => typeof previous?.[id] === 'string' && previous[id].trim() && previous[id].length <= 2000)) {
+    saved = previous;
+  }
+} catch { /* Local file storage may be unavailable. */ }
+function showSaved() {
+  for (const field of fields) field.value = saved[field.id];
+}
+function update(message) {
+  const changed = fields.some(field => field.value !== saved[field.id]);
+  const complete = fields.every(field => field.value.trim());
+  undo.disabled = !changed;
+  save.disabled = !changed || !complete;
+  for (const reset of resets) {
+    const field = form.elements.namedItem(reset.dataset.field);
+    reset.disabled = field.value === field.defaultValue;
+  }
+  notice.textContent = message || (complete ? help : '请填写全部三个等级的评级规则。');
+}
+form.addEventListener('input', () => update());
+for (const reset of resets) {
+  reset.addEventListener('click', () => {
+    const field = form.elements.namedItem(reset.dataset.field);
+    field.value = field.defaultValue;
+    field.focus();
+    update();
+  });
+}
+undo.addEventListener('click', () => { showSaved(); update('已撤销本次编辑'); });
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  if (save.disabled) return;
+  saved = readFields();
+  try {
+    localStorage.setItem(key, JSON.stringify(saved));
+    update('评级规则已保存到本地参考稿');
+  } catch {
+    update('已保存至当前页面，关闭后恢复默认');
+  }
+});
+showSaved();
+update();
+</script>
+</body>
+</html>

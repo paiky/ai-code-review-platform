@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>排队与领取 · 抽屉设计参考</title>
+<style>
+:root { color-scheme:light; --ink:#252c39; --muted:#606b7c; --line:#dfe3eb; color:var(--ink); font:14px/1.5 Inter,"Segoe UI","Microsoft YaHei",sans-serif; font-variant-numeric:tabular-nums }
+* { box-sizing:border-box }
+body { margin:0; background:#eff1f5 }
+h1,h2,p,ol { margin:0 }
+button,summary { font:inherit; cursor:pointer }
+button { color:inherit; background:white; border:1px solid #d4d9e4; border-radius:7px }
+button:hover { background:#f4f4fb; border-color:#a4a9ca }
+:focus-visible { outline:3px solid #858aca; outline-offset:3px }
+#launch { margin:32px; padding:7px 14px }
+dialog { position:fixed; inset:0 0 0 auto; width:min(100%,1100px); height:100%; max-height:none; max-width:none; padding:0; margin:0; color:var(--ink); border:0; background:#f6f7fa; box-shadow:-10px 0 55px #2a37581f }
+dialog::backdrop { background:rgba(34,45,66,.23) }
+dialog[open] { display:flex; flex-direction:column }
+header { display:flex; align-items:center; gap:15px; padding:16px 24px; background:white; border-bottom:1px solid var(--line) }
+h1 { font-size:19px }
+.close { width:30px; height:30px; padding:0; font:22px/1 Arial; color:var(--muted) }
+main { overflow:auto; padding:22px clamp(12px,2.4vw,30px) 32px }
+.card { padding:19px 22px; background:white; border:1px solid var(--line); border-radius:14px; box-shadow:0 2px 5px #232c4205 }
+.head,.state,.handoff { display:flex; align-items:center; flex-wrap:wrap; gap:7px 12px }
+.head { justify-content:space-between; margin-bottom:16px }
+h2 { border-inline-start:3px solid #6269b4; padding-inline-start:10px; font-size:17px; line-height:1.4 }
+.state { color:var(--muted); font-size:12px }
+.state b { color:var(--ink) }
+.badge { padding:2px 8px; border-radius:5px; font-size:12px }
+.done { font-weight:600; color:#176b4c; background:#e8f5ee }
+.attempt { color:#505a72; background:#f0f2f7 }
+.time,.model { font:12px/1.5 "IBM Plex Mono",Consolas,monospace }
+.handoff time { margin-inline-start:4px }
+.separator { color:#9da6b6 }
+.model { margin-top:7px; color:var(--muted) }
+details { margin-top:16px; padding-top:13px; border-top:1px solid var(--line) }
+summary { width:fit-content; padding:3px 0; font-weight:600 }
+summary::marker { color:#707899 }
+.log { list-style:none; padding:6px 0 0 7px }
+.log li { display:flex; align-items:baseline; justify-content:space-between; gap:12px; position:relative; padding:7px 0 7px 19px; font-size:13px }
+.log li:not(:last-child)::before { content:""; position:absolute; left:0; top:17px; bottom:-17px; border-left:1px solid #cfd5e8 }
+.log li::after { content:""; position:absolute; top:14px; left:-3px; width:7px; height:7px; border-radius:50%; background:#717ab3; outline:3px solid white }
+.log time { flex:none; color:var(--muted) }
+@media(max-width:600px) { header{padding:12px 14px} main{padding:10px} .card{padding:14px 12px} .handoff{gap:5px 8px} .log li{padding-left:14px} }
+@media(max-width:420px) { .separator{display:none} }
+</style>
+</head>
+<body>
+<button id="launch" type="button">打开排队与领取</button>
+<dialog aria-labelledby="drawer-title">
+<header><button class="close" type="button" aria-label="关闭抽屉">×</button><h1 id="drawer-title">排队与领取</h1></header>
+<main><section class="card" aria-labelledby="schedule-title">
+<div class="head"><h2 id="schedule-title">调度记录</h2><div class="state"><span class="badge done">已完成</span><span>阶段耗时 <b>&lt;1 秒</b></span></div></div>
+<div class="handoff"><span>已入队 <time class="time" datetime="18:24:00">18:24:00</time></span><span class="separator" aria-hidden="true">·</span><span>Worker 已领取 <time class="time" datetime="18:24:00">18:24:00</time></span><span class="badge attempt">第 1 次领取</span></div>
+<p class="model">CUSTOM_AGENT / gpt-6.1-sol</p>
+<details open><summary>执行记录（4）</summary>
+<ol class="log">
+<li><span>Agent 调度任务正在创建</span><time class="time" datetime="18:24:00">18:24:00</time></li>
+<li><span>Agent 调度任务已持久化</span><time class="time" datetime="18:24:00">18:24:00</time></li>
+<li><span>Agent Review 已进入队列</span><time class="time" datetime="18:24:00">18:24:00</time></li>
+<li><span>Agent Worker 已领取任务</span><time class="time" datetime="18:24:00">18:24:00</time></li>
+</ol></details></section></main>
+</dialog>
+<script>
+const drawer = document.querySelector('dialog');
+const launch = document.getElementById('launch');
+launch.onclick = () => drawer.showModal();
+document.querySelector('.close').onclick = () => drawer.close();
+drawer.onclose = () => launch.focus();
+drawer.showModal();
+</script>
+</body></html>

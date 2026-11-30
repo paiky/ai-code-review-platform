@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>项目配置 · 布局参考</title>
+<style>
+:root { color-scheme: light; font:14px/1.55 Inter,"Segoe UI","Microsoft YaHei",sans-serif; color:#282d3b; background:#f6f7fa; --line:#dfe3eb; --muted:#636c7d; --accent:#525699 }
+* { box-sizing:border-box }
+body { margin:0 }
+main { width:min(100%,1420px); margin:clamp(18px,3.6vw,52px) auto; padding:0 clamp(12px,3vw,38px) }
+h1 { font-size:clamp(21px,2vw,28px); line-height:1.35; margin:0 0 15px }
+h2 { font-size:18px; margin:0 0 14px }
+nav { display:flex; gap:clamp(12px,2.6vw,34px); align-items:flex-end; margin-bottom:18px; border-bottom:1px solid var(--line) }
+nav a { color:var(--muted); text-decoration:none; font-weight:550; padding:0 1px 11px }
+nav a[aria-current] { color:var(--accent); font-weight:700; border-bottom:3px solid; margin-bottom:-1px }
+.panel { background:white; border:1px solid var(--line); border-radius:12px; overflow:hidden; box-shadow:0 2px 8px #232b4006 }
+.filters { display:grid; grid-template-columns:minmax(100px,.9fr) minmax(200px,2fr) repeat(2,minmax(110px,1fr)) auto auto; align-items:center; gap:10px; padding:16px 18px; border-bottom:1px solid var(--line) }
+button,select,input { font:inherit; color:inherit }
+select,button { cursor:pointer }
+.filters input,.filters select,.dialog-field select { width:100%; min-width:0; height:35px; background:white; border:1px solid #cfd5e0; border-radius:6px; padding:0 9px }
+.search { position:relative; min-width:0 }
+svg { display:inline-block; width:15px; height:15px; fill:currentColor; vertical-align:-2px }
+.search svg { position:absolute; left:10px; top:10px; color:var(--muted); pointer-events:none }
+.search input { padding-left:32px }
+button { min-height:32px; padding:4px 13px; border:1px solid #cfd5e0; border-radius:6px; background:white; white-space:nowrap }
+button:hover { background:#f4f4fa; border-color:#9ea3c3 }
+.primary { color:white; background:var(--accent); border-color:var(--accent) }
+.primary:hover { background:#424681 }
+:focus-visible { outline:2px solid #7f84bf; outline-offset:2px }
+.filters button { height:35px }
+.batch { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:9px 16px; background:#f5f5fc; border-bottom:1px solid var(--line) }
+.batch span { margin-right:auto }
+[hidden] { display:none!important }
+.scroll { overflow-x:auto }
+table { width:100%; min-width:895px; table-layout:fixed; border-collapse:collapse; text-align:left; font-size:13px }
+th,td { padding:10px 12px; vertical-align:middle }
+th { height:40px; background:#f8f9fc; color:#576172; font-size:12px; white-space:nowrap; font-weight:600 }
+td { border-top:1px solid #e8eaf0; overflow-wrap:anywhere; height:54px }
+tbody tr:hover { background:#fafaff }
+tr.chosen { background:#f6f6ff }
+.check { width:44px; text-align:center; padding-inline:6px }
+input[type=checkbox] { width:15px; height:15px; accent-color:var(--accent); cursor:pointer; vertical-align:middle }
+.project-name { font-weight:650 }
+.profile { font:13px/1.5 Consolas,"Microsoft YaHei",monospace }
+.model,.unbound { color:var(--muted) }
+.model { font-size:12px; margin-top:2px }
+.trigger { color:#505969; font-size:12px; white-space:nowrap }
+.badge { display:inline-block; font-size:12px; border-radius:5px; padding:1px 7px; white-space:nowrap }
+.missing { color:#795e30; background:#fbf4e4 }
+.ready { color:#28684d; background:#eaf5ed }
+.configure { color:var(--accent); background:transparent; border:0; display:inline-flex; align-items:center; gap:5px; padding:2px 4px }
+.configure:hover { background:#f0eff9 }
+.empty { text-align:center; padding:28px; color:var(--muted) }
+.aux { padding:18px }
+dialog { width:min(410px,calc(100% - 28px)); padding:20px; color:inherit; border:1px solid var(--line); border-radius:12px; box-shadow:0 18px 60px #20243b30 }
+dialog::backdrop { background:#282d4455 }
+.dialog-field { display:grid; gap:4px; margin:12px 0; font-weight:550 }
+fieldset { padding:0; border:0; margin:12px 0 }
+fieldset label { margin-right:14px }
+.dialog-actions { margin-top:16px; display:flex; gap:8px; justify-content:flex-end }
+#identity { color:var(--muted); font-size:13px }
+@media(max-width:850px) {
+  .filters { grid-template-columns:repeat(2,minmax(0,1fr)); padding:12px; gap:8px }
+}
+@media(max-width:540px) {
+  nav { font-size:13px }
+  .search { grid-column:1 / -1; grid-row:1 }
+  .filters select:first-child { grid-column:1 / -1 }
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>项目通知与 Review 配置</h1>
+  <nav aria-label="项目配置导航"><a href="#projects" aria-current="page">项目配置</a><a href="#webhooks">钉钉机器人库</a><a href="#rules">端类型自动识别规则</a></nav>
+  <section id="projects" class="panel" aria-label="项目配置">
+    <form id="filters" class="filters">
+      <select id="target" aria-label="端类型"><option value="">全部端类型</option></select>
+      <label class="search"><svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M909.6 854.5L649.9 594.8C690.2 542.7 712 479 712 412c0-80.2-31.3-155.4-87.9-212.1-56.6-56.7-132-87.9-212.1-87.9s-155.5 31.3-212.1 87.9C143.2 256.5 112 331.8 112 412c0 80.1 31.3 155.5 87.9 212.1C256.5 680.8 331.8 712 412 712c67 0 130.6-21.8 182.7-62l259.7 259.6a8.2 8.2 0 0011.6 0l43.6-43.5a8.2 8.2 0 000-11.6zM570.4 570.4C528 612.7 471.8 636 412 636s-116-23.3-158.4-65.6C211.3 528 188 471.8 188 412s23.3-116.1 65.6-158.4C296 211.3 352.2 188 412 188s116.1 23.2 158.4 65.6S636 352.2 636 412s-23.3 116.1-65.6 158.4z"/></svg><input id="keyword" type="search" placeholder="项目名 / GitLab 路径 / ID" aria-label="项目名 / GitLab 路径 / ID"></label>
+      <select id="notification" aria-label="通知状态"><option value="">通知状态</option><option>已配置</option><option>未配置</option><option>配置异常</option><option>健康告警</option></select>
+      <select id="review" aria-label="Review 状态"><option value="">Review 状态</option><option>已配置</option><option>未配置</option></select>
+      <button class="primary">查询</button><button type="reset">重置</button>
+    </form>
+    <div id="batch" class="batch" hidden><span id="count"></span><button id="batch-edit">批量配置机器人</button><button id="clear">取消选择</button></div>
+    <div class="scroll" tabindex="0" role="region" aria-label="项目配置表格">
+      <table aria-label="项目通知与 Review 配置">
+        <colgroup><col class="check"><col style="width:20%"><col style="width:9%"><col style="width:23%"><col style="width:12%"><col style="width:12%"><col style="width:11%"><col style="width:9%"></colgroup>
+        <thead><tr><th class="check"><input id="all" type="checkbox" aria-label="选择当前结果中的全部项目"></th><th>项目</th><th>端类型</th><th>Review 配置</th><th>触发方式</th><th>钉钉机器人</th><th>通知状态</th><th>操作</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+  <section id="webhooks" class="panel aux" aria-label="钉钉机器人库" hidden><h2>钉钉机器人库</h2><span>示例机器人</span></section>
+  <section id="rules" class="panel aux" aria-label="端类型自动识别规则" hidden><h2>端类型自动识别规则</h2><dl><dt>PC Web</dt><dd><code>frontend/**</code></dd><dt>后端</dt><dd><code>src/main/java/**</code></dd><dt>Android</dt><dd><code>build.gradle</code></dd></dl></section>
+</main>
+<dialog id="editor" aria-labelledby="editor-title"><form id="edit-form">
+  <h2 id="editor-title">项目配置</h2><div id="identity"></div>
+  <div id="individual"><label class="dialog-field">端类型<select id="edit-target"></select></label>
+    <label class="dialog-field">Review Profile<select id="edit-profile"><option value="">未配置</option></select></label>
+    <fieldset><legend>触发方式</legend><label><input type="checkbox" id="mr"> MR</label><label><input type="checkbox" id="push"> PUSH</label></fieldset></div>
+  <label class="dialog-field">钉钉机器人<select id="robot"><option value="">未关联</option><option>示例机器人</option></select></label>
+  <div class="dialog-actions"><button type="button" id="cancel">取消</button><button class="primary">应用到参考稿</button></div>
+</form></dialog>
+<template id="gear"><svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M924.8 625.7l-65.5-56c3.1-19 4.7-38.4 4.7-57.8s-1.6-38.8-4.7-57.8l65.5-56a32.03 32.03 0 009.3-35.2l-.9-2.6a443.74 443.74 0 00-79.7-137.9l-1.8-2.1a32.12 32.12 0 00-35.1-9.5l-81.3 28.9c-30-24.6-63.5-44-99.7-57.6l-15.7-85a32.05 32.05 0 00-25.8-25.7l-2.7-.5c-52.1-9.4-106.9-9.4-159 0l-2.7.5a32.05 32.05 0 00-25.8 25.7l-15.8 85.4a351.86 351.86 0 00-99 57.4l-81.9-29.1a32 32 0 00-35.1 9.5l-1.8 2.1a446.02 446.02 0 00-79.7 137.9l-.9 2.6c-4.5 12.5-.8 26.5 9.3 35.2l66.3 56.6c-3.1 18.8-4.6 38-4.6 57.1 0 19.2 1.5 38.4 4.6 57.1L99 625.5a32.03 32.03 0 00-9.3 35.2l.9 2.6c18.1 50.4 44.9 96.9 79.7 137.9l1.8 2.1a32.12 32.12 0 0035.1 9.5l81.9-29.1c29.8 24.5 63.1 43.9 99 57.4l15.8 85.4a32.05 32.05 0 0025.8 25.7l2.7.5a449.4 449.4 0 00159 0l2.7-.5a32.05 32.05 0 0025.8-25.7l15.7-85a350 350 0 0099.7-57.6l81.3 28.9a32 32 0 0035.1-9.5l1.8-2.1c34.8-41.1 61.6-87.5 79.7-137.9l.9-2.6c4.5-12.3.8-26.3-9.3-35zM788.3 465.9c2.5 15.1 3.8 30.6 3.8 46.1s-1.3 31-3.8 46.1l-6.6 40.1 74.7 63.9a370.03 370.03 0 01-42.6 73.6L721 702.8l-31.4 25.8c-23.9 19.6-50.5 35-79.3 45.8l-38.1 14.3-17.9 97a377.5 377.5 0 01-85 0l-17.9-97.2-37.8-14.5c-28.5-10.8-55-26.2-78.7-45.7l-31.4-25.9-93.4 33.2c-17-22.9-31.2-47.6-42.6-73.6l75.5-64.5-6.5-40c-2.4-14.9-3.7-30.3-3.7-45.5 0-15.3 1.2-30.6 3.7-45.5l6.5-40-75.5-64.5c11.3-26.1 25.6-50.7 42.6-73.6l93.4 33.2 31.4-25.9c23.7-19.5 50.2-34.9 78.7-45.7l37.9-14.3 17.9-97.2c28.1-3.2 56.8-3.2 85 0l17.9 97 38.1 14.3c28.7 10.8 55.4 26.2 79.3 45.8l31.4 25.8 92.8-32.9c17 22.9 31.2 47.6 42.6 73.6L781.8 426l6.5 39.9zM512 326c-97.2 0-176 78.8-176 176s78.8 176 176 176 176-78.8 176-176-78.8-176-176-176zm79.2 255.2A111.6 111.6 0 01512 614c-29.9 0-58-11.7-79.2-32.8A111.6 111.6 0 01400 502c0-29.9 11.7-58 32.8-79.2C454 401.6 482.1 390 512 390c29.9 0 58 11.6 79.2 32.8A111.6 111.6 0 01624 502c0 29.9-11.7 58-32.8 79.2z"/></svg></template>
+<script>
+const $ = id => document.getElementById(id);
+const targets = ['PC Web','后端','Android','iOS','跨端','通用'];
+const profiles = ['web-pc-default-ai-review','backend-default-ai-review','app-android-default-ai-review'];
+const projects = [
+  [29,'front-end/saas-v3-front-web','PC Web',profiles[0]],
+  [24,'ljdw-old/lg-web-cloud','通用',''],
+  [23,'ljdw-old/lg-ljdw-client-abroad','后端',profiles[1]],
+  [22,'front-end/here-h5-front-web','PC Web',profiles[0]],
+  [21,'centers/pay-center','通用',''],
+  [20,'capp/capp-android','Android',profiles[2]]
+].map(([id,path,target,profile])=>({id,path,name:path.split('/').pop(),target,profile,model:'deepseek-v4-pro',mr:true,push:true,robot:''}));
+for(const t of targets){ $('target').add(new Option(t)); $('edit-target').add(new Option(t)); }
+for(const p of profiles) $('edit-profile').add(new Option(p));
+let applied={},visible=[],editing=[];
+const selected=new Set();
+function applyFilters() {
+  applied=Object.fromEntries(['target','keyword','notification','review'].map(id=>[id,$(id).value.trim().toLowerCase()]));
+  selected.clear(); render();
+}
+function node(tag,text,cls) {
+  const el=document.createElement(tag); el.textContent=text;
+  if(cls) el.className=cls;
+  return el;
+}
+function updateSelection(){
+  $('count').textContent='已选择 '+selected.size+' 个项目';
+  $('batch').hidden=!selected.size;
+  $('all').disabled=!visible.length;
+  $('all').checked=!!visible.length && visible.every(p=>selected.has(p.id));
+  $('all').indeterminate=selected.size>0 && !$('all').checked;
+}
+function render(){
+  visible=projects.filter(p=>(!applied.target || p.target.toLowerCase()===applied.target)
+    && (!applied.keyword || p.path.toLowerCase().includes(applied.keyword) || String(p.id)===applied.keyword.replace(/^#/,''))
+    && (!applied.notification || (p.robot?'已配置':'未配置')===applied.notification)
+    && (!applied.review || (p.profile?'已配置':'未配置')===applied.review));
+  for(const id of selected) if(!visible.some(p=>p.id===id)) selected.delete(id);
+  $('rows').replaceChildren();
+  for(const p of visible){
+    const row=$('rows').insertRow();
+    const check=document.createElement('input'); check.type='checkbox'; check.checked=selected.has(p.id);
+    check.setAttribute('aria-label','选择 '+p.name); row.classList.toggle('chosen',check.checked);
+    check.onchange=()=>{ if(check.checked) selected.add(p.id); else selected.delete(p.id); row.classList.toggle('chosen',check.checked); updateSelection(); };
+    const first=row.insertCell(); first.className='check'; first.append(check);
+    const name=node('strong',p.name,'project-name'); name.title=p.path+' #'+p.id; row.insertCell().append(name);
+    row.insertCell().textContent=p.target;
+    const review=row.insertCell();
+    if(p.profile) review.append(node('div',p.profile,'profile'),node('div',p.model,'model')); else review.append(node('span','未配置','badge missing'));
+    row.insertCell().append(node('span',[p.mr&&'MR',p.push&&'PUSH'].filter(Boolean).join(' · ') || '未启用','trigger'));
+    row.insertCell().append(node('span',p.robot || '未关联',p.robot?'':'unbound'));
+    row.insertCell().append(node('span',p.robot?'已配置':'未配置','badge '+(p.robot?'ready':'missing')));
+    const button=node('button','配置','configure'); button.setAttribute('aria-label','配置 '+p.name);
+    button.prepend($('gear').content.cloneNode(true)); button.onclick=()=>openEditor([p],false); row.insertCell().append(button);
+  }
+  if(!visible.length){ const cell=$('rows').insertRow().insertCell(); cell.colSpan=8; cell.className='empty'; cell.textContent='没有符合条件的项目'; }
+  updateSelection();
+}
+$('filters').onsubmit=e=>{e.preventDefault();applyFilters();};
+$('filters').onreset=()=>{applied={};selected.clear();render();};
+$('all').onchange=()=>{for(const p of visible){if($('all').checked) selected.add(p.id);else selected.delete(p.id);}render();};
+$('clear').onclick=()=>{selected.clear();render();};
+function openEditor(items,batch){
+  editing=items;
+  const p=items[0];
+  $('individual').hidden=batch;
+  $('editor-title').textContent=batch?'批量配置机器人':'项目配置';
+  $('identity').textContent=batch?'已选择 '+items.length+' 个项目':p.path+' #'+p.id;
+  $('edit-target').value=p.target; $('edit-profile').value=p.profile; $('mr').checked=p.mr; $('push').checked=p.push;
+  $('robot').value=p.robot;
+  $('editor').showModal();
+}
+$('batch-edit').onclick=()=>openEditor(visible.filter(p=>selected.has(p.id)),true);
+$('cancel').onclick=()=>$('editor').close();
+$('edit-form').onsubmit=e=>{
+  e.preventDefault();
+  for(const p of editing){
+    p.robot=$('robot').value;
+    if(!$('individual').hidden){p.target=$('edit-target').value;p.profile=$('edit-profile').value;p.mr=$('mr').checked;p.push=$('push').checked;}
+  }
+  $('editor').close();render();
+};
+function setTab(){
+  const ids=['projects','webhooks','rules'];
+  const active=ids.includes(location.hash.slice(1))?location.hash.slice(1):'projects';
+  for(const id of ids){
+    $(id).hidden=id!==active;
+    const link=document.querySelector('nav a[href="#'+id+'"]');
+    if(id===active) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
+  }
+}
+window.addEventListener('hashchange',setTab);
+setTab();render();
+</script>
+</body>
+</html>

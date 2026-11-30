@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>资料详情 · 抽屉设计参考</title>
+<style>
+:root{color-scheme:light;color:#253045;background:#edf0f5;font:14px/1.55 Inter,"Segoe UI","Microsoft YaHei",sans-serif;--accent:#1669c6;--line:#dce2eb;--muted:#626c7c}
+*{box-sizing:border-box}
+body,h1,h2,h3,h4,h5,p{margin:0}
+button,input,textarea{font:inherit;color:inherit}
+button,.open-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px 11px;min-height:32px;border:1px solid #cfd6e1;background:white;border-radius:6px;cursor:pointer;text-decoration:none;color:inherit}
+button:hover:enabled,.open-link:hover{background:#f4f7fb;border-color:#a8b8cb}
+button.primary{background:var(--accent);color:white;border-color:var(--accent)}
+button:disabled{color:#788393;background:#f1f3f6;border-color:#dde2e9;cursor:default}
+:focus-visible{outline:2px solid #4188d9;outline-offset:2px}
+[hidden]{display:none!important}
+#launch{margin:24px}
+dialog{color:inherit}
+dialog::backdrop{background:#24364a36}
+#drawer{position:fixed;inset:0 0 0 auto;width:min(1160px,100vw);max-width:none;height:100%;height:100dvh;max-height:none;margin:0;padding:0;border:0;background:#f7f8fb;box-shadow:-8px 0 40px #29384a21}
+#drawer[open]{display:flex;flex-direction:column}
+.top,.steps,.foot{flex:none;display:flex;align-items:center;padding:12px clamp(14px,2.5vw,28px);background:white}
+.top{gap:12px;border-bottom:1px solid var(--line)}
+.top h1{font-size:19px}
+.cross{font-size:21px;line-height:1;width:30px;min-height:30px;padding:0;color:var(--muted)}
+.steps{list-style:none;margin:0;gap:12px;border-bottom:1px solid var(--line);font-size:13px}
+.steps li{display:flex;align-items:center;gap:8px}
+.steps li:first-child{flex:1;color:var(--muted)}
+.steps li:first-child::after{content:"";height:1px;background:var(--line);flex:1;margin-left:4px}
+.step-dot{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;font-weight:650;background:#e8f4ed;color:#2e7656}
+[aria-current=step] .step-dot{color:white;background:var(--accent)}
+main{padding:18px clamp(12px,2.4vw,26px) 24px;overflow-y:auto;min-height:0;flex:1}
+.summary,.workspace{background:white;border:1px solid var(--line);border-radius:12px}
+.summary{padding:16px 18px}
+.title-row,.title,.actions,.projects,.chapter-head,.foot,.modal-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.title-row{justify-content:space-between;gap:10px 16px}
+.title{min-width:0;max-width:100%}
+.title h2{font-size:18px;line-height:1.4;overflow-wrap:anywhere}
+.actions{gap:6px}
+.actions button{min-height:29px;padding:3px 9px;font-size:13px}
+.delete{color:#a94545}
+.badge{display:inline-block;border-radius:5px;padding:1px 7px;font-size:12px;font-weight:550;white-space:nowrap;color:#23684b;background:#e8f4ec}
+.badge.other{background:#f6f0e2;color:#74561d}
+.meta,.scope,.confirmation,.chapter-head span,.chapter-meta,.properties{color:var(--muted);font-size:13px}
+.meta{margin-top:8px}
+.scope{margin-top:3px}
+.projects{margin:12px 0 7px}
+.projects button{font-size:13px;min-height:28px;padding:2px 9px}
+.confirmation time{font-variant-numeric:tabular-nums}
+.workspace{margin-top:16px;display:grid;grid-template-columns:minmax(230px,.78fr) minmax(0,1.85fr);overflow:hidden}
+aside{padding:15px 12px;background:#fafbfc;border-right:1px solid var(--line)}
+.chapter-head{justify-content:space-between;margin:0 4px 12px}
+.chapter-head h2,.preview>h2{font-size:16px}
+.chapters{list-style:none;padding:0;margin:0;display:grid;gap:5px}
+.chapter{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;align-items:start;padding:9px 8px;border:1px solid transparent;border-left:3px solid transparent;border-radius:6px}
+.chapter.active{background:#eaf3ff;border-color:#d4e5fc;border-left-color:#1677ff}
+.chapter input{margin:4px 0 0;width:15px;height:15px;accent-color:var(--accent)}
+.chapter button{min-width:0;text-align:left;display:grid;justify-content:stretch;gap:4px;background:transparent;border:0;padding:0}
+.chapter button:hover:enabled{background:transparent}
+.chapter strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chapter.active strong{color:#155aa7}
+.chapter small{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+#add{margin:14px 0 0 3px;color:var(--accent)}
+.preview{padding:18px clamp(16px,2vw,26px);min-width:0}
+.preview>h2{overflow-wrap:anywhere}
+.chapter-meta{margin:3px 0 9px}
+.properties{display:flex;flex-wrap:wrap;gap:4px 20px;padding:8px 0 11px;border-bottom:1px solid var(--line)}
+article{padding-top:16px;max-width:78ch;line-height:1.58;overflow-wrap:anywhere}
+article h3{font-size:18px;line-height:1.45;margin:0 0 8px}
+article h4{font-size:15px;line-height:1.5;margin:16px 0 6px}
+article p{margin:7px 0}
+article code{border-radius:4px;padding:1px 4px;color:#50548a;background:#f1f1f8;font: .91em/1.5 Consolas,monospace}
+.foot{justify-content:flex-end;border-top:1px solid var(--line);gap:12px}
+.foot span{font-size:13px;color:var(--muted)}
+#action{width:min(440px,calc(100vw - 24px));max-height:85vh;border:1px solid var(--line);border-radius:12px;padding:18px;box-shadow:0 14px 60px #26364b30}
+#action h2{font-size:17px;margin-bottom:12px}
+#action label{display:grid;gap:4px;margin:8px 0}
+#action input:not([type=checkbox]),#action textarea{width:100%;padding:7px;border:1px solid #cbd3df;border-radius:5px}
+#action textarea{min-height:90px;resize:vertical}
+#action label.option{display:flex;gap:8px}
+.modal-actions{margin-top:16px;justify-content:flex-end}
+@media(max-width:720px){.workspace{grid-template-columns:minmax(0,1fr)}aside{border-right:0;border-bottom:1px solid var(--line)}.summary{padding:14px}.top,.steps,.foot{padding:9px 12px}.chapter{padding:5px 8px}.preview{padding:14px}.foot{gap:8px}}
+</style>
+</head>
+<body>
+<button id="launch">打开资料详情</button>
+<dialog id="drawer" aria-labelledby="drawer-title">
+<header class="top"><button class="cross" id="close-top" aria-label="关闭资料详情">×</button><h1 id="drawer-title">资料详情</h1></header>
+<ol class="steps" aria-label="资料发布步骤"><li><span class="step-dot" aria-label="已完成">✓</span>选择资料 / 录入</li><li aria-current="step"><span class="step-dot">2</span>预览并确认发布</li></ol>
+<main>
+<section class="summary" aria-labelledby="source-title">
+  <div class="title-row"><div class="title"><h2 id="source-title">java-mybatis-standard.md</h2><span id="source-state" class="badge">已发布</span></div>
+  <div class="actions"><button id="download">↓ 下载</button><button data-action="编辑">✎ 编辑</button><button data-action="替换">⇄ 替换</button><button id="disable" data-action="停用">停用</button><button class="delete" data-action="删除">删除</button></div></div>
+  <p class="meta">代码规范 · 共享资料 · 来源：<span id="version">v9</span> · 文件上传 · text-markdown-v1</p>
+  <p class="scope"><span id="description">未填写简介</span> · 公共资料，使用项目请在“管理使用项目”查看。</p>
+  <div class="projects"><button data-action="管理使用项目">管理使用项目</button><button data-action="查看影响项目">查看影响项目</button></div>
+  <p class="confirmation">发布确认：未提供身份（未经验证） · <time id="confirmed" datetime="2026-11-16T05:42:58+08:00">2026-11-16 05:42:58 (UTC+8)</time></p>
+</section>
+<div class="workspace"><aside aria-label="章节"><div class="chapter-head"><h2>章节</h2><span id="published"></span></div><ul class="chapters" id="chapters"></ul><button id="add" data-action="新增 / 拆分章节">＋ 新增 / 拆分章节</button></aside>
+<section class="preview" aria-label="章节内容预览"><h2 id="heading"></h2><p class="chapter-meta" id="chapter-meta"></p><div class="properties" aria-label="属性"><span>路径：整个项目</span><span>关键词：无</span></div><article id="markdown" aria-labelledby="heading"></article></section></div>
+</main>
+<footer class="foot"><button id="close">关闭</button><span id="count" role="status">已选 0 章</span><button id="publish" class="primary" data-action="发布所选章节" disabled>发布所选章节</button></footer></dialog>
+<dialog id="action" aria-labelledby="action-title"><form id="form"><h2 id="action-title"></h2><div id="fields"></div><div class="modal-actions"><button type="button" id="cancel">取消</button><button class="primary" id="apply">确认</button></div></form></dialog>
+<script type="application/json" id="data">[{"heading":"DATABASE：动态 SQL 参数与租户隔离","content":"# Java / MyBatis 项目代码规范（记忆库验收样例）\n\n适用范围：Java 服务、MyBatis Mapper 及关联的缓存事件处理。仅作验收用项目约定，需显式关联到测试项目。规则是审查背景，结论仍需本次代码证据；缺少证据时说明待核实，不直接判错。\n\n## DATABASE：动态 SQL 参数与租户隔离\n\n规则编号：MEMORY_DEMO_SQL_001。\n\n外部值必须通过 `#{value}` 绑定，不能直接拼入 SQL。`${sort}` 等标识符替换仅允许接收服务端白名单映射后的固定列名或排序方向；仅检查非空不算白名单。\n\n本样例项目约定：订单属于租户，读取、更新、删除订单均须限定可信上下文中的 tenantId。若统一拦截器负责隔离，应先核对其实际生效配置、适用语句及绕过条件，不能只因 Mapper XML 未写 tenant_id 就断言越权。\n\n应查证据：Controller 参数来源、Service 白名单映射、Mapper 方法签名、同 namespace 下的 XML statement，以及租户拦截器配置。确认外部值直达 `${}` 或确认租户约束可被绕过后，再报告具体风险。\n\n"},{"heading":"CACHE：提交后事件与缓存失效","content":"# Java / MyBatis 项目代码规范（记忆库验收样例）\n\n适用范围：Java 服务、MyBatis Mapper 及关联的缓存事件处理。仅作验收用项目约定，需显式关联到测试项目。规则是审查背景，结论仍需本次代码证据；缺少证据时说明待核实，不直接判错。\n\n## CACHE：提交后事件与缓存失效\n\n规则编号：MEMORY_DEMO_CACHE_002。\n\n本样例项目允许通过 `OrderChanged` 事件和 `@TransactionalEventListener(phase = AFTER_COMMIT)` 统一清理订单缓存，不要求每个 Service 方法都直接调用 cache.evict。\n\n审查订单更新时，应核对事务边界、事件发布条件、监听器注册、提交阶段和缓存 key 是否一致。只有实际执行路径成立，才可把监听器作为缓存失效证据。\n\n未找到监听器只能说明证据不足；若确认没有生效的处理路径，或监听器清理了错误 key，应报告对应缺陷。该约定不能用于豁免 SQL 注入、越权或数据库更新失败。\n\n"},{"heading":"TRANSACTION：多步订单写入与异常传播","content":"# Java / MyBatis 项目代码规范（记忆库验收样例）\n\n适用范围：Java 服务、MyBatis Mapper 及关联的缓存事件处理。仅作验收用项目约定，需显式关联到测试项目。规则是审查背景，结论仍需本次代码证据；缺少证据时说明待核实，不直接判错。\n\n## TRANSACTION：多步订单写入与异常传播\n\n规则编号：MEMORY_DEMO_TX_003。\n\n本样例项目要求订单主表更新和订单明细更新在同一有效事务内完成。核对方法的真实调用入口、代理是否生效、数据源与事务管理器，以及异常是否被捕获后吞掉。\n\n不要仅看到 `@Transactional` 就认定事务有效，也不要仅看到方法内部没有注解就认定没有事务；上层公开入口可能已经建立事务。\n\n若更新语义依赖乐观锁，应核对版本条件及影响行数为零时的处理。结论中引用实际调用入口、相关 SQL 和异常处理分支，明确失败后的业务影响。\n"}]</script>
+<script type="application/json" id="original">"IyBKYXZhIC8gTXlCYXRpcyDpobnnm67ku6PnoIHop4TojIPvvIjorrDlv4blupPpqozmlLbmoLfkvovvvIkKCumAgueUqOiMg+WbtO+8mkphdmEg5pyN5Yqh44CBTXlCYXRpcyBNYXBwZXIg5Y+K5YWz6IGU55qE57yT5a2Y5LqL5Lu25aSE55CG44CC5LuF5L2c6aqM5pS255So6aG555uu57qm5a6a77yM6ZyA5pi+5byP5YWz6IGU5Yiw5rWL6K+V6aG555uu44CC6KeE5YiZ5piv5a6h5p+l6IOM5pmv77yM57uT6K665LuN6ZyA5pys5qyh5Luj56CB6K+B5o2u77yb57y65bCR6K+B5o2u5pe26K+05piO5b6F5qC45a6e77yM5LiN55u05o6l5Yik6ZSZ44CCCgojIyBEQVRBQkFTRe+8muWKqOaAgSBTUUwg5Y+C5pWw5LiO56ef5oi36ZqU56a7Cgrop4TliJnnvJblj7fvvJpNRU1PUllfREVNT19TUUxfMDAx44CCCgrlpJbpg6jlgLzlv4XpobvpgJrov4cgYCN7dmFsdWV9YCDnu5HlrprvvIzkuI3og73nm7TmjqXmi7zlhaUgU1FM44CCYCR7c29ydH1gIOetieagh+ivhuespuabv+aNouS7heWFgeiuuOaOpeaUtuacjeWKoeerr+eZveWQjeWNleaYoOWwhOWQjueahOWbuuWumuWIl+WQjeaIluaOkuW6j+aWueWQke+8m+S7heajgOafpemdnuepuuS4jeeul+eZveWQjeWNleOAggoK5pys5qC35L6L6aG555uu57qm5a6a77ya6K6i5Y2V5bGe5LqO56ef5oi377yM6K+75Y+W44CB5pu05paw44CB5Yig6Zmk6K6i5Y2V5Z2H6aG76ZmQ5a6a5Y+v5L+h5LiK5LiL5paH5Lit55qEIHRlbmFudElk44CC6Iul57uf5LiA5oum5oiq5Zmo6LSf6LSj6ZqU56a777yM5bqU5YWI5qC45a+55YW25a6e6ZmF55Sf5pWI6YWN572u44CB6YCC55So6K+t5Y+l5Y+K57uV6L+H5p2h5Lu277yM5LiN6IO95Y+q5ZugIE1hcHBlciBYTUwg5pyq5YaZIHRlbmFudF9pZCDlsLHmlq3oqIDotormnYPjgIIKCuW6lOafpeivgeaNru+8mkNvbnRyb2xsZXIg5Y+C5pWw5p2l5rqQ44CBU2VydmljZSDnmb3lkI3ljZXmmKDlsITjgIFNYXBwZXIg5pa55rOV562+5ZCN44CB5ZCMIG5hbWVzcGFjZSDkuIvnmoQgWE1MIHN0YXRlbWVudO+8jOS7peWPiuenn+aIt+aLpuaIquWZqOmFjee9ruOAguehruiupOWklumDqOWAvOebtOi+viBgJHt9YCDmiJbnoa7orqTnp5/miLfnuqbmnZ/lj6/ooqvnu5Xov4flkI7vvIzlho3miqXlkYrlhbfkvZPpo47pmanjgIIKCiMjIENBQ0hF77ya5o+Q5Lqk5ZCO5LqL5Lu25LiO57yT5a2Y5aSx5pWICgrop4TliJnnvJblj7fvvJpNRU1PUllfREVNT19DQUNIRV8wMDLjgIIKCuacrOagt+S+i+mhueebruWFgeiuuOmAmui/hyBgT3JkZXJDaGFuZ2VkYCDkuovku7blkowgYEBUcmFuc2FjdGlvbmFsRXZlbnRMaXN0ZW5lcihwaGFzZSA9IEFGVEVSX0NPTU1JVClgIOe7n+S4gOa4heeQhuiuouWNlee8k+WtmO+8jOS4jeimgeaxguavj+S4qiBTZXJ2aWNlIOaWueazlemDveebtOaOpeiwg+eUqCBjYWNoZS5ldmljdOOAggoK5a6h5p+l6K6i5Y2V5pu05paw5pe277yM5bqU5qC45a+55LqL5Yqh6L6555WM44CB5LqL5Lu25Y+R5biD5p2h5Lu244CB55uR5ZCs5Zmo5rOo5YaM44CB5o+Q5Lqk6Zi25q615ZKM57yT5a2YIGtleSDmmK/lkKbkuIDoh7TjgILlj6rmnInlrp7pmYXmiafooYzot6/lvoTmiJDnq4vvvIzmiY3lj6/miornm5HlkKzlmajkvZzkuLrnvJPlrZjlpLHmlYjor4Hmja7jgIIKCuacquaJvuWIsOebkeWQrOWZqOWPquiDveivtOaYjuivgeaNruS4jei2s++8m+iLpeehruiupOayoeacieeUn+aViOeahOWkhOeQhui3r+W+hO+8jOaIluebkeWQrOWZqOa4heeQhuS6humUmeivryBrZXnvvIzlupTmiqXlkYrlr7nlupTnvLrpmbfjgILor6XnuqblrprkuI3og73nlKjkuo7osYHlhY0gU1FMIOazqOWFpeOAgei2iuadg+aIluaVsOaNruW6k+abtOaWsOWksei0peOAggoKIyMgVFJBTlNBQ1RJT07vvJrlpJrmraXorqLljZXlhpnlhaXkuI7lvILluLjkvKDmkq0KCuinhOWImee8luWPt++8mk1FTU9SWV9ERU1PX1RYXzAwM+OAggoK5pys5qC35L6L6aG555uu6KaB5rGC6K6i5Y2V5Li76KGo5pu05paw5ZKM6K6i5Y2V5piO57uG5pu05paw5Zyo5ZCM5LiA5pyJ5pWI5LqL5Yqh5YaF5a6M5oiQ44CC5qC45a+55pa55rOV55qE55yf5a6e6LCD55So5YWl5Y+j44CB5Luj55CG5piv5ZCm55Sf5pWI44CB5pWw5o2u5rqQ5LiO5LqL5Yqh566h55CG5Zmo77yM5Lul5Y+K5byC5bi45piv5ZCm6KKr5o2V6I635ZCO5ZCe5o6J44CCCgrkuI3opoHku4XnnIvliLAgYEBUcmFuc2FjdGlvbmFsYCDlsLHorqTlrprkuovliqHmnInmlYjvvIzkuZ/kuI3opoHku4XnnIvliLDmlrnms5XlhoXpg6jmsqHmnInms6jop6PlsLHorqTlrprmsqHmnInkuovliqHvvJvkuIrlsYLlhazlvIDlhaXlj6Plj6/og73lt7Lnu4/lu7rnq4vkuovliqHjgIIKCuiLpeabtOaWsOivreS5ieS+nei1luS5kOingumUge+8jOW6lOaguOWvueeJiOacrOadoeS7tuWPiuW9seWTjeihjOaVsOS4uumbtuaXtueahOWkhOeQhuOAgue7k+iuuuS4reW8leeUqOWunumZheiwg+eUqOWFpeWPo+OAgeebuOWFsyBTUUwg5ZKM5byC5bi45aSE55CG5YiG5pSv77yM5piO56Gu5aSx6LSl5ZCO55qE5Lia5Yqh5b2x5ZON44CCCg=="</script>
+<script>
+const $=id=>document.getElementById(id);
+let chapters=JSON.parse($('data').textContent).map(c=>({...c,version:2,published:true}));
+let file=Uint8Array.from(atob(JSON.parse($('original').textContent)), char=>char.charCodeAt(0));
+let active=0, revision=9, mode='', projects=['lotweb/paycenter #18'], disabled=false;
+const picked=new Set();
+function el(tag,text,cls){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;}
+function inline(n,text){
+  text.split(/(`[^`]+`)/g).forEach(s=>{if(s.startsWith('`')&&s.endsWith('`')&&s.length>1)n.append(el('code',s.slice(1,-1)));else n.append(s);});
+}
+function markdown(text){
+  const body=$('markdown');body.replaceChildren();
+  for(const block of text.trim().split(/\r?\n\s*\r?\n/)){
+    for(const line of block.split(/\r?\n/)){
+      const match=line.match(/^(#{1,6})\s+(.+)$/);
+      const n=el(match?(match[1].length===1?'h3':'h4'):'p');inline(n,match?match[2]:line);body.append(n);
+    }
+  }
+}
+function counts(){
+  $('count').textContent='已选 '+picked.size+' 章';
+  $('publish').disabled=!picked.size || disabled;
+}
+function preview(i){
+  active=i;const c=chapters[i];$('heading').textContent=c.heading;
+  $('chapter-meta').textContent='后端 · 不限问题 · 按需背景 · 章节 v'+c.version;
+  markdown(c.content);
+  [...$('chapters').children].forEach((li,j)=>{li.classList.toggle('active',i===j);li.querySelector('button').setAttribute('aria-pressed',String(i===j));});
+}
+function render(){
+  $('chapters').replaceChildren();
+  chapters.forEach((c,i)=>{
+    const li=el('li',null,'chapter'),check=el('input'),button=el('button');
+    check.type='checkbox';check.checked=picked.has(i);check.disabled=disabled;check.setAttribute('aria-label','勾选 '+c.heading);
+    check.onchange=()=>{if(check.checked)picked.add(i);else picked.delete(i);counts();};
+    button.title=c.heading;button.onclick=()=>preview(i);
+    button.append(el('strong',c.heading));
+    const small=el('small');small.append(el('span',c.published?'已发布':'草稿','badge'+(c.published?'':' other')),'　'+new TextEncoder().encode(c.content).length+' 字节');button.append(small);
+    li.append(check,button);$('chapters').append(li);
+  });
+  const published=chapters.filter(c=>c.published).length;
+  $('published').textContent=published+' / '+chapters.length+' 已发布';
+  $('version').textContent='v'+revision;
+  $('source-state').textContent=disabled?'已停用':published?'已发布':'草稿';$('source-state').classList.toggle('other',disabled||!published);
+  $('disable').textContent=disabled?'启用':'停用';$('disable').dataset.action=$('disable').textContent;
+  counts();preview(active);
+}
+function field(label,id,value,multiline=false){
+  const l=el('label',label),input=el(multiline?'textarea':'input');input.id=id;input.value=value||'';l.append(input);$('fields').append(l);return input;
+}
+function openAction(name){
+  mode=name;$('action-title').textContent=name;$('fields').replaceChildren();$('apply').hidden=false;$('apply').textContent='确认';$('cancel').textContent='取消';
+  if(name==='编辑'){field('资料名称','new-title',$('source-title').textContent).required=true;field('简介','summary-text',$('description').textContent==='未填写简介'?'':$('description').textContent,true);}
+  if(name==='新增 / 拆分章节'){
+    const label=el('label','章节操作'),select=el('select');select.id='addition';select.add(new Option('新增章节','new'));select.add(new Option('从当前章节拆出末段','split'));label.append(select);$('fields').append(label);
+    field('章节标题','new-heading','').required=true;const content=field('正文','new-content','',true);content.required=true;
+    select.onchange=()=>{content.readOnly=select.value==='split';content.value=content.readOnly?chapters[active].content.trim().split(/\r?\n\s*\r?\n/).at(-1):'';};
+    if(chapters[active].content.trim().split(/\r?\n\s*\r?\n/).length<2)select.options[1].disabled=true;
+  }
+  if(name==='替换'){
+    const l=el('label','选择替换用 Markdown 文件'),f=el('input');f.type='file';f.accept='.md,.markdown,text/markdown';f.id='replacement';f.required=true;l.append(f);$('fields').append(l,el('p','替换内容将作为本参考稿的一章草稿。'));
+  }
+  if(name==='管理使用项目'){
+    const l=el('label',null,'option'),c=el('input');c.type='checkbox';c.id='bound';c.checked=projects.length>0;l.append(c,'lotweb/paycenter #18');$('fields').append(l);
+  }
+  if(name==='查看影响项目'){$('fields').append(el('p',projects.join('、')||'暂无关联项目'));$('apply').hidden=true;$('cancel').textContent='关闭';}
+  if(name==='停用'||name==='启用'||name==='删除')$('fields').append(el('p','确认在本参考稿中'+name+'「'+$('source-title').textContent+'」？'));
+  if(name==='发布所选章节'){
+    const list=el('ul');for(const i of picked)list.append(el('li',chapters[i].heading));$('fields').append(list);$('apply').textContent='确认发布';
+  }
+  $('action').showModal();
+}
+document.querySelectorAll('[data-action]').forEach(button=>{button.onclick=()=>openAction(button.dataset.action);});
+$('cancel').onclick=()=>$('action').close();
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  if(mode==='编辑'){$('source-title').textContent=$('new-title').value.trim()||$('source-title').textContent;$('description').textContent=$('summary-text').value.trim()||'未填写简介';revision++;}
+  if(mode==='新增 / 拆分章节'){
+    const content=$('new-content').value.trim(),heading=$('new-heading').value.trim();if(!content||!heading)return;
+    if($('addition').value==='split'){const c=chapters[active];c.content=c.content.trimEnd().slice(0,-content.length).trimEnd();c.version++;c.published=false;}
+    chapters.push({heading,content,version:1,published:false});active=chapters.length-1;revision++;
+  }
+  if(mode==='替换'){
+    const f=$('replacement').files[0],content=await f.text();if(!content.trim()){$('replacement').setCustomValidity('请选择含正文的文件');$('replacement').reportValidity();$('replacement').onchange=e=>e.target.setCustomValidity('');return;}
+    file=content;$('source-title').textContent=f.name;chapters=[{heading:f.name,content,version:1,published:false}];picked.clear();active=0;revision++;
+  }
+  if(mode==='发布所选章节'){for(const i of picked)chapters[i].published=true;picked.clear();revision++;
+    const now=new Date();$('confirmed').dateTime=now.toISOString();$('confirmed').textContent=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(now)+' (UTC+8)';}
+  if(mode==='管理使用项目')projects=$('bound').checked?['lotweb/paycenter #18']:[];
+  if(mode==='停用'||mode==='启用'){disabled=mode==='停用';picked.clear();}
+  $('action').close();
+  if(mode==='删除'){$('drawer').close();$('launch').textContent='重新打开示例资料';$('launch').onclick=()=>location.reload();return;}
+  render();
+};
+$('download').onclick=()=>{const url=URL.createObjectURL(new Blob([file],{type:'text/markdown;charset=utf-8'}));const a=el('a');a.href=url;a.download=$('source-title').textContent;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+$('launch').onclick=()=>$('drawer').showModal();
+$('close').onclick=$('close-top').onclick=()=>$('drawer').close();
+render();$('drawer').showModal();
+</script>
+</body>
+</html>

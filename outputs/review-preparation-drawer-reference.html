@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>审查准备 · 抽屉设计参考</title>
+<style>
+:root { color-scheme:light; --ink:#252c39; --muted:#606b7c; --line:#dfe3eb; --accent:#5056a5; --green:#176b4c; font:14px/1.5 Inter,"Segoe UI","Microsoft YaHei",sans-serif; font-variant-numeric:tabular-nums; color:var(--ink) }
+* {box-sizing:border-box}
+body {margin:0;background:#eff1f5}
+h1,h2,h3,p,dl,dd,ol {margin:0}
+button,summary {font:inherit;cursor:pointer}
+button {padding:6px 12px;border:1px solid #d4d9e4;border-radius:7px;background:white;color:var(--ink);font-size:13px}
+button:hover {background:#f4f4fb;border-color:#a4a9ca}
+:focus-visible {outline:3px solid #858aca;outline-offset:3px}
+.launch {margin:32px}
+dialog {position:fixed;inset:0 0 0 auto;width:min(100%,1100px);height:100%;max-height:none;max-width:none;margin:0;padding:0;color:var(--ink);border:0;background:#f6f7fa;box-shadow:-10px 0 55px #2a37581f}
+dialog::backdrop {background:rgba(34,45,66,.23)}
+dialog[open] {display:flex;flex-direction:column}
+header {display:flex;align-items:center;gap:15px;padding:16px 24px;background:white;border-bottom:1px solid var(--line)}
+h1 {font-size:19px}
+.close {width:30px;height:30px;padding:0;color:var(--muted);font:22px/1 Arial}
+main {overflow:auto;display:grid;align-content:start;gap:16px;padding:22px clamp(12px,2.4vw,30px) 32px}
+.card {min-width:0;padding:19px 22px;background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 5px #232c4205;scroll-margin:16px}
+.head,.title,.overview,.rules,.meta {display:flex;align-items:center;flex-wrap:wrap;gap:7px 12px}
+.head {justify-content:space-between;margin-bottom:14px}
+h2 {border-inline-start:3px solid #6269b4;padding-inline-start:10px;font-size:17px;line-height:1.4}
+h3 {font-size:14px}
+.badge {background:#e8f5ee;color:var(--green);border-radius:5px;padding:1px 8px;font-size:12px;font-weight:600}
+.busy {color:#494f94;background:#ececfa}
+.rerun {display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-weight:550}
+.rerun:disabled {cursor:wait;opacity:.7}
+.metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:9px;background:#f8f9fc;overflow:hidden;margin-bottom:13px}
+.metrics div {padding:10px 15px}
+.metrics div+div {border-inline-start:1px solid var(--line)}
+.metrics dt,.muted,.meta,.rules,.note,time {color:var(--muted);font-size:12px}
+.metrics dd {font-size:24px;line-height:1.35;font-weight:600}
+.metrics div:nth-child(3) dd {color:var(--green)}
+.meta {gap:6px 18px}
+code,.log time {font:12px/1.5 "IBM Plex Mono",Consolas,monospace;color:#48536a}
+code {background:#f3f4f8;padding:2px 5px;border-radius:4px;overflow-wrap:anywhere}
+.record {display:grid;gap:5px;margin-top:8px;font-size:13px}
+.record dt,.record dd {display:inline}
+.record dt {color:var(--muted);margin-right:9px}
+.finished {text-decoration:underline dotted #9ba4b3;text-underline-offset:3px;cursor:help}
+.note {margin-top:8px}
+.block {padding-top:13px;margin-top:13px;border-top:1px solid var(--line)}
+.overview .shared {font-size:12px;color:#505a72;background:#f0f2f7;padding:2px 7px;border-radius:4px}
+.jump {margin-top:9px}
+.rules {margin-top:7px;gap:5px 16px}
+summary {width:fit-content;font-weight:600;padding:3px 0}
+summary::marker {color:#707899}
+.log {list-style:none;padding:5px 0 0 7px}
+.log li {position:relative;padding:5px 2px 5px 19px;display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:13px}
+.log li:not(:last-child)::before {content:"";position:absolute;left:0;top:15px;bottom:-15px;border-left:1px solid #cfd5e8}
+.log li::after {content:"";position:absolute;top:12px;left:-3px;width:7px;height:7px;border-radius:50%;background:#717ab3;outline:3px solid white}
+.log time {flex:none}
+@media(max-width:600px){header{padding:12px 14px}main{padding:10px;gap:10px}.card{padding:14px 12px}.head{align-items:start;gap:10px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics div:nth-child(3){border-inline-start:0}.metrics div:nth-child(n+3){border-top:1px solid var(--line)}.metrics dd{font-size:21px}.meta{align-items:start;gap:7px}.log li{padding-left:14px}}
+</style>
+</head>
+<body>
+<button type="button" class="launch" id="launch">打开审查准备</button>
+<dialog aria-labelledby="drawer-title">
+<header><button type="button" class="close" aria-label="关闭抽屉">×</button><h1 id="drawer-title">审查准备</h1></header>
+<main>
+<section class="card" id="task-check" tabindex="-1" aria-labelledby="check-title">
+<div class="head"><div class="title"><h2 id="check-title">任务级最新确定性检查</h2><span class="badge" id="status" role="status">已完成</span></div>
+<button type="button" class="rerun" id="rerun" title="在参考稿内模拟重新运行"><span aria-hidden="true">⟳</span>重新运行敏感信息扫描</button></div>
+<dl class="metrics"><div><dt>扫描文件</dt><dd>3</dd></div><div><dt>新增行</dt><dd>3</dd></div><div><dt>命中</dt><dd>0</dd></div><div><dt>耗时</dt><dd>&lt;1 秒</dd></div></dl>
+<div class="meta"><span>检查类型 <code>SECRET_SCAN</code></span><span>记录来源 <code id="source">AUTO_PREFLIGHT</code></span><span>输入新鲜度 <code>CURRENT_TASK_INPUT</code></span><span>扫描范围 <code>DIFF_ADDED_LINES</code></span></div>
+<dl class="record"><div><dt>完成时间</dt><dd><time class="finished" id="finished" tabindex="0" datetime="2026-11-30T18:23:59+08:00" title="2026-11-30 18:23:59 UTC+8" aria-label="2026-11-30 18:23:59 UTC+8">18:23:59</time></dd></div>
+<div><dt>规则命中摘要</dt><dd>无命中或历史任务未记录</dd></div></dl><p class="note">手动运行仅更新任务级记录。</p>
+</section>
+<section class="card" aria-labelledby="overview-title">
+<div class="head"><h2 id="overview-title">准备概览</h2><div class="title"><span class="badge">已完成</span><span class="muted">阶段耗时 <b>1.2 秒</b></span></div></div>
+<div class="overview"><h3>本次 Review 自动预检</h3><span class="badge">已完成</span><span class="shared">本次调度共享</span><span>0 命中</span></div>
+<button type="button" class="jump" id="view-task">查看任务级检查</button>
+<div class="block"><h3>回退默认文件规则</h3><div class="rules"><span>规则版本 <code>c7d8feb8b6f8</code></span><span>默认规则 <code>default</code></span><span>备用规则字节 <b>734</b></span></div></div>
+<details open class="block"><summary>执行记录（9）</summary><ol class="log" id="events"></ol></details>
+</section>
+</main></dialog>
+<script>
+const dialog = document.querySelector('dialog');
+const launch = document.getElementById('launch');
+launch.onclick = () => dialog.showModal();
+document.querySelector('.close').onclick = () => dialog.close();
+dialog.onclose = () => launch.focus();
+const task = document.getElementById('task-check');
+document.getElementById('view-task').onclick = () => {
+  task.focus({preventScroll:true});
+  task.scrollIntoView({block:'start'});
+};
+const labels = ['确定性预检已启动','确定性预检已完成','本地仓库正在准备','本地上下文已准备','项目 Review 策略上下文正在构建','项目 Review 策略上下文已构建','Agent 安全输入正在组装','Agent 安全输入已组装','默认文件规则已准备'];
+labels.forEach((label, i) => {
+  const row = document.createElement('li');
+  const time = document.createElement('time');
+  time.textContent = i < 3 ? '18:23:59' : '18:24:00';
+  time.dateTime = '2026-11-30T' + time.textContent + '+08:00';
+  time.title = '2026-11-30 ' + time.textContent + ' UTC+8';
+  row.append(label,time);
+  document.getElementById('events').append(row);
+});
+const rerun = document.getElementById('rerun');
+rerun.onclick = () => {
+  const status = document.getElementById('status');
+  rerun.disabled = true;
+  status.classList.add('busy');
+  status.textContent = '模拟扫描中';
+  setTimeout(() => {
+    const date = new Date(Date.now() + 8 * 3600000).toISOString();
+    const finished = document.getElementById('finished');
+    finished.textContent = date.slice(11,19);
+    finished.dateTime = date.slice(0,19) + '+08:00';
+    finished.title = date.slice(0,10) + ' ' + finished.textContent + ' UTC+8';
+    finished.setAttribute('aria-label', finished.title);
+    document.getElementById('source').textContent = 'MANUAL';
+    status.classList.remove('busy');
+    status.textContent = '已完成';
+    rerun.disabled = false;
+  }, 650);
+};
+dialog.showModal();
+</script></body></html>

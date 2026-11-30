@@ -1159,6 +1159,11 @@ function buildStageSafeMetrics(stageId, events, context = {}) {
 }
 
 function buildStageDetails(stageId, stageEvents, context = {}) {
+  if (stageId === 'scheduling' && context.groupedAgent) {
+    const claim = stageEvents.findLast(event => event.phase === 'AGENT_JOB_CLAIMED');
+    const attempt = parseDetailObject(claim?.detail)?.claimAttempt;
+    return { claimAttempt: Number.isSafeInteger(attempt) && attempt > 0 ? attempt : null };
+  }
   if (stageId === 'model-review' && ['AGENT', 'FALLBACK'].includes(context.identity?.engineKind)) {
     return {
       safeTrace: buildSafeTraceViewModel({
@@ -1394,9 +1399,9 @@ export function buildReviewJourneyPreflightDetails(
     trigger: normalizeCheckTrigger(merged.trigger),
     freshness: normalizeFreshness(merged.freshness),
     runId: nonNegativeNumber(merged.runId),
-    findingCount: nonNegativeNumber(merged.findingCount),
-    scannedFileCount: nonNegativeNumber(merged.scannedFileCount),
-    addedLineCount: nonNegativeNumber(merged.addedLineCount),
+    findingCount: merged.findingCount == null ? null : nonNegativeNumber(merged.findingCount),
+    scannedFileCount: merged.scannedFileCount == null ? null : nonNegativeNumber(merged.scannedFileCount),
+    addedLineCount: merged.addedLineCount == null ? null : nonNegativeNumber(merged.addedLineCount),
     durationMs: nonNegativeNumber(merged.durationMs),
     truncated: booleanValue(merged.truncated),
     shared: source.some(event => Boolean(event?.journeyShared)),
@@ -1423,10 +1428,10 @@ export function buildTaskDeterministicCheckSummary(checks, now = Date.now()) {
     trigger: normalizeCheckTrigger(config.trigger),
     freshness: normalizeFreshness(config.freshness),
     scope: safeEnumToken(config.scope),
-    scannedFileCount: nonNegativeNumber(result.scannedFileCount),
-    addedLineCount: nonNegativeNumber(result.addedLineCount),
-    findingCount: nonNegativeNumber(result.findingCount),
-    durationMs: nonNegativeNumber(latest.durationMs),
+    scannedFileCount: result.scannedFileCount == null ? null : nonNegativeNumber(result.scannedFileCount),
+    addedLineCount: result.addedLineCount == null ? null : nonNegativeNumber(result.addedLineCount),
+    findingCount: result.findingCount == null ? null : nonNegativeNumber(result.findingCount),
+    durationMs: latest.durationMs == null ? null : nonNegativeNumber(latest.durationMs),
     truncated: booleanValue(result.truncated),
     ruleTypeCounts: safeCountMap(result.ruleTypeCounts),
     startedAt: toIsoString(parseJourneyTimestamp(latest.startedAt, nowMs)),

@@ -327,15 +327,15 @@ export default function ReviewMemoryPage() {
       dataIndex: 'title',
       width: 250,
       render: (value, record) => (
-        <div><Button
+        <div className="memory-source-name">{!isCases && <span className="memory-document-icon" aria-hidden="true" />}<Button
           type="link"
           className="memory-title-link"
           onClick={() => openDrawer({ mode: 'view', sourceId: record.id, library: record.projectId == null, projectId: isLibrary ? record.projectId == null ? null : String(record.projectId) : projectId })}
         >
           {value}
         </Button>
-          <div><Text type="secondary">{record.projectId == null ? '公共资料' : `归属：${projectLabel(record.projectId)}`}</Text></div>
-          <div><Text type="secondary">{record.visibility === 'SHARED' ? '共享' : '项目私有'} · {ORIGIN_LABELS[record.origin] || record.origin}</Text></div>
+          <div className="memory-source-meta"><Text type="secondary">{record.projectId == null ? '公共资料' : `归属：${projectLabel(record.projectId)}`}</Text>
+            <Text type="secondary">{record.visibility === 'SHARED' ? '共享' : '项目私有'} · {ORIGIN_LABELS[record.origin] || record.origin}</Text></div>
         </div>
       )
     },
@@ -347,11 +347,11 @@ export default function ReviewMemoryPage() {
     },
     {
       title: '适用端',
-      width: 135,
+      width: isCases ? 135 : 96,
       render: (_, record) => <>
         {!record.hasEntries ? '未设置' : <>
           {record.hasUnrestrictedTarget && <Tag>不限</Tag>}
-          {record.targetTypes?.map((target) => <Tag key={target}>{labelFor(TARGET_TYPE_OPTIONS, target)}</Tag>)}
+          {record.targetTypes?.map((target) => <Tag key={target} color={isCases ? undefined : 'purple'}>{labelFor(TARGET_TYPE_OPTIONS, target)}</Tag>)}
         </>}
       </>
     },
@@ -363,7 +363,7 @@ export default function ReviewMemoryPage() {
     },
     {
       title: '已添加项目',
-      width: 140,
+      width: isCases ? 140 : 165,
       render: (_, record) => (
         <div>
           <Text>{record.activeBindingCount} 个项目</Text>
@@ -375,14 +375,14 @@ export default function ReviewMemoryPage() {
     {
       title: '更新时间',
       dataIndex: 'updatedAt',
-      width: 155,
-      render: (value) => value?.replace('T', ' ').slice(0, 16) || '—'
+      width: isCases ? 155 : 108,
+      render: (value) => value && !isCases ? <time dateTime={value}>{value.slice(0, 10)}<br />{value.slice(11, 16)}</time> : value?.replace('T', ' ').slice(0, 16) || '—'
     },
     {
       title: '操作',
-      width: 220,
+      width: isCases ? 220 : 118,
       render: (_, record) => (
-        <Space wrap>
+        <Space wrap={isCases} className={isCases ? undefined : 'memory-library-row-actions'}>
           <Button onClick={() => openDrawer({ mode: 'view', sourceId: record.id, library: record.projectId == null, projectId: isLibrary ? record.projectId == null ? null : String(record.projectId) : projectId })}>查看</Button>
           <Button onClick={() => openDrawer({ mode: 'projects', source: record })}>管理使用项目</Button>
           {record.origin === 'FEEDBACK' && record.sourceFeedbackId && <Button onClick={() => openDrawer({ mode: 'feedback', projectId: String(record.projectId), feedbackId: record.sourceFeedbackId })}>查看来源反馈</Button>}
@@ -438,14 +438,14 @@ export default function ReviewMemoryPage() {
           placeholder="全部项目" onChange={(next) => updateQuery({ [key]: next })} />
       </label>
     ))}
-    {isCases ? <label><Text strong>问题类型</Text>{issueTypeFilter}</label> : issueTypeFilter}
+    <label><Text strong>问题类型</Text>{issueTypeFilter}</label>
     <Text type="secondary">使用项目按已添加关系筛选，不代表本次审查加载。</Text>
   </>;
   const sourceActions = <Space wrap>
     <Button icon={<ReloadOutlined />} aria-label={isCases ? '刷新案例' : '刷新'} title={isCases ? '刷新案例' : undefined}
       loading={loading} onClick={() => setRefresh((value) => value + 1)}>{!isCases && '刷新'}</Button>
     {!isCases && <Button aria-label="上传资料" icon={<UploadOutlined />} onClick={() => updateQuery({ tab: 'upload' })}>上传资料</Button>}
-    <Button type={isCases ? 'primary' : 'default'} icon={<PlusOutlined />}
+    <Button type="primary" icon={<PlusOutlined />}
       onClick={() => openDrawer({ mode: 'manual', kind: filters.kind || (isCases ? 'PITFALL' : 'STANDARD'), library: !isCases })}>
       {isCases ? '新建案例' : '新建条目'}
     </Button>
@@ -466,16 +466,17 @@ export default function ReviewMemoryPage() {
         {advancedSourceFilters}
       </div>
     </> : <>
-      <div className="memory-simple-filters">
-        <label><Text strong>关键词</Text>{sourceSearch}</label>
-        {sourceFilters}
-      </div>
-      <Collapse className="memory-more-filters" items={[{ key: 'more', label: '更多筛选（项目 / 问题类型）', children:
-        <div className="memory-toolbar">{advancedSourceFilters}</div>
-      }]} />
-      {(ownerProjectId || usingProjectId || filters.issueType) && <Paragraph type="secondary">
-        当前额外筛选：{ownerProjectId && `归属 ${projectLabel(ownerProjectId)}；`}{usingProjectId && `使用 ${projectLabel(usingProjectId)}；`}{filters.issueType && labelFor(ISSUE_OPTIONS, filters.issueType)}
-      </Paragraph>}
+      <section className="memory-library-filters" aria-label="资料筛选">
+        <div className="memory-simple-filters">
+          <label><Text strong>关键词</Text>{sourceSearch}</label>
+          {sourceFilters}
+        </div>
+        <details className="memory-more-filters" open>
+          <summary>更多筛选（项目 / 问题类型）{(ownerProjectId || usingProjectId || filters.issueType) &&
+            ` · 已选 ${[ownerProjectId, usingProjectId, filters.issueType].filter(Boolean).length} 项`}</summary>
+          <div className="memory-advanced-fields">{advancedSourceFilters}</div>
+        </details>
+      </section>
       <div className="memory-toolbar memory-list-actions memory-top-space">
         <Title level={4}>记忆资料列表</Title>
         {sourceActions}
@@ -491,16 +492,20 @@ export default function ReviewMemoryPage() {
           {!error && !caseFilterCount && !filters.keyword && <Button type="link" onClick={() => changeCaseTab('feedbacks')}>去整理误报</Button>}
         </Empty>}
       </div>
-    </Spin> : <Table rowKey="id" dataSource={page.items} columns={columns} loading={loading} scroll={{ x: 1100 }}
+    </Spin> : <Table className={isCases ? undefined : 'memory-library-table'} size={isCases ? undefined : 'middle'}
+      rowKey="id" dataSource={page.items} columns={columns} loading={loading} scroll={{ x: isCases ? 1100 : 927 }}
       locale={{ emptyText: error ? '加载失败，请重试' : '暂无符合条件的资料，可以上传或新建' }}
       pagination={{ current: filters.pageNo, pageSize: filters.pageSize, total: page.total,
         hideOnSinglePage: isCases && page.total <= 20, showSizeChanger: !isCases || page.total > 20,
         pageSizeOptions: [20, 50, 100], showTotal: (total) => isCases ? `共 ${total} 条案例` : `共 ${total} 份资料`,
-        onChange: (pageNo, pageSize) => setFilters((current) => ({ ...current, pageNo, pageSize })) }} />}
+        onChange: (pageNo, pageSize) => setFilters(current => ({
+          ...current, pageNo: !isCases && pageSize !== current.pageSize ? 1 : pageNo, pageSize
+        })) }} />}
   </>;
 
   const isUploadTab = activeTab === 'upload';
-  const TabContent = isUploadTab ? 'div' : Card;
+  const plainContent = isUploadTab || activeTab === 'library';
+  const TabContent = plainContent ? 'div' : Card;
 
   return (
     <section className="settings-route-panel memory-page" aria-label="项目记忆库" data-settings-section="review-memory">
@@ -513,8 +518,8 @@ export default function ReviewMemoryPage() {
         items={[{ key: 'upload', label: '上传资料' }, { key: 'library', label: '记忆资料' }, { key: 'cases', label: '案例与打标' }, { key: 'projects', label: '项目关联' }]}
         onChange={(tab) => updateQuery({ tab })} />
       <TabContent
-        className={isUploadTab ? 'settings-content' : 'settings-inner-card'}
-        variant={isUploadTab ? undefined : 'borderless'}
+        className={plainContent ? 'settings-content' : 'settings-inner-card'}
+        variant={plainContent ? undefined : 'borderless'}
       >
         {(capabilityError || capabilities?.schemaReady === false) && <Alert type="warning" showIcon
           title="公共资料创建尚未就绪"

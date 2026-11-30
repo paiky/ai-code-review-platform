@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>本次审查背景 · 设计参考</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #252938;
+  --muted: #5e6576;
+  --line: #dfe2ea;
+  --accent: #5657a1;
+  --wash: #f6f7fa;
+  font: 14px/1.6 Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--wash) }
+main { max-width: 1100px; margin: clamp(16px, 5vw, 64px) auto; padding: 0 clamp(12px, 2.4vw, 30px) }
+details { background: white; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 2px 6px #262d4808 }
+summary { display: flex; gap: 12px; align-items: center; padding: 18px 24px; cursor: pointer; list-style: none; border-radius: 14px }
+summary::-webkit-details-marker { display: none }
+summary::before { content: ""; width: 7px; height: 7px; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(-45deg) }
+details[open] summary::before { transform: translateY(-2px) rotate(45deg) }
+summary:hover { background: #fafaff }
+h1 { margin: 0; font-size: 18px; line-height: 1.4 }
+:focus-visible { outline: 3px solid #797cc4; outline-offset: 2px }
+.content { margin: 0 clamp(14px, 2.5vw, 24px); border-top: 1px solid var(--line); padding: 18px 0 24px }
+.status, .identity, .kinds { display: flex; flex-wrap: wrap; align-items: baseline }
+.status { gap: 6px }
+.badge { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 6px }
+.loaded { background: #eeedfb; color: var(--accent) }
+.done { background: #e8f5ee; color: #196447 }
+.identity { gap: 4px 24px; margin: 10px 0 16px; color: var(--muted) }
+.identity b { color: var(--ink); font-weight: 600 }
+.metrics { display: grid; grid-template-columns: 1fr 1.45fr .7fr; border: 1px solid var(--line); border-radius: 9px; background: #fafbfc; margin: 0 }
+.metrics > div { min-width: 0; padding: 12px 16px }
+.metrics > div + div { border-inline-start: 1px solid var(--line) }
+dt { font-size: 12px; color: var(--muted) }
+dd { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline }
+dd strong { font-size: 19px; line-height: 1.4 }
+dd small, .secondary { color: var(--muted); font-size: 13px }
+meter { display: block; width: min(190px, 100%); height: 5px; margin-top: 6px; border: 0; border-radius: 3px; background: #e2e3ed }
+meter::-webkit-meter-bar { height: 5px; background: #e2e3ed; border: 0; border-radius: 3px }
+meter::-webkit-meter-optimum-value { background: #797bb8 }
+meter::-moz-meter-bar { background: #797bb8 }
+.kinds { gap: 6px 0; padding: 0; margin: 16px 0 10px; list-style: none; color: var(--muted); font-size: 13px }
+.kinds li { padding-inline: 12px; border-inline-start: 1px solid var(--line); line-height: 1.3 }
+.kinds li:first-child { padding-inline-start: 0; border: 0; color: var(--accent); font-weight: 600 }
+.kinds b { margin-inline-start: 4px }
+.filter { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; font-size: 13px }
+.filter-count { padding: 1px 7px; border-radius: 5px; color: #785219; background: #fbf3e5 }
+p.note { margin: 18px 0 8px; font-size: 13px; color: var(--muted) }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 9px }
+table { width: 100%; min-width: 730px; border-collapse: collapse; text-align: start; font-size: 13px }
+th, td { text-align: start; padding: 12px; vertical-align: top }
+th { font-weight: 600; color: #50586b; background: var(--wash); white-space: nowrap }
+td { border-top: 1px solid var(--line) }
+td > span, td > a { display: block }
+td a { width: fit-content; color: var(--accent); text-underline-offset: 3px; margin-top: 5px }
+code { font: 12px/1.6 "IBM Plex Mono", Consolas, monospace }
+.filename { font-weight: 600; font-size: 13px }
+@media (max-width: 650px) {
+  summary { padding: 14px }
+  .content { padding-top: 14px }
+  .metrics { grid-template-columns: 1fr }
+  .metrics > div { display: grid; grid-template-columns: 102px 1fr; align-items: baseline; padding: 8px 12px }
+  .metrics > div + div { border-inline-start: 0; border-top: 1px solid var(--line) }
+  meter { grid-column: 2 }
+  dd strong { font-size: 16px }
+  .kinds { gap: 8px 12px }
+  .kinds li { border: 0; padding: 0 }
+}
+</style>
+</head>
+<body>
+<main>
+  <details open>
+    <summary><h1>本次审查背景</h1></summary>
+    <div class="content">
+      <div class="status"><span class="badge loaded">已加载背景</span><span class="badge done">Agent 已完成</span></div>
+      <div class="identity"><span>Agent Run <b>#1098</b></span><span>项目 / 端 <b>#17 · iOS</b></span><span>记忆设置版本 <b>v2</b></span></div>
+      <dl class="metrics">
+        <div><dt>加载条数</dt><dd><strong>2</strong><small>必载 0 / 按需 2</small></dd></div>
+        <div><dt>新增背景大小</dt><dd><strong>5,602</strong><small>/ 14,000 字节</small></dd><meter min="0" max="14000" value="5602" aria-label="新增背景字节预算使用量">40%</meter></div>
+        <div><dt>引擎</dt><dd><strong>AGENT</strong></dd></div>
+      </dl>
+      <ul class="kinds" aria-label="按资料类型统计">
+        <li>代码规范 <b>2</b></li><li>架构约定 <b>0</b></li><li>审查 Skill <b>0</b></li><li>踩坑案例 <b>0</b></li><li>事故模式 <b>0</b></li>
+      </ul>
+      <div class="filter"><strong>筛选事件计数</strong><span class="filter-count">按需字节超限 <b>12</b></span><span class="secondary">同条资料可能重复计数，重叠事件不一定表示跳过。</span></div>
+      <p class="note" id="snapshot-note">下表为冻结摘要。链接打开当前资料，其内容和版本可能已变化或失效。背景加载不保证审查结论正确。</p>
+      <div class="table-wrap" role="region" aria-label="冻结资料表" tabindex="0">
+        <table aria-label="当时加载的背景资料" aria-describedby="snapshot-note">
+          <thead><tr><th scope="col">当时的资料</th><th scope="col">类型 / 加载方式</th><th scope="col">冻结版本</th><th scope="col">适用范围（摘要）</th><th scope="col">选择原因</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><code class="filename">IOS_DEVELOPMENT_<wbr>RULES.md</code><a href="http://localhost:5173/settings/review-memory?tab=projects&amp;projectId=17&amp;sourceId=3" target="_blank" rel="noopener">查看当前资料 #3</a></td>
+              <td>代码规范<span class="secondary">按需</span></td>
+              <td>资料 v3 · 章节 v2<span>关联 v1 · 公共资料</span><span class="secondary">章节 #14 · 关联 #3</span></td>
+              <td>关联端 <code>*</code><span>章节端 <code>APP_IOS</code></span><span>问题 <code>*</code></span></td>
+              <td>按需选择</td>
+            </tr>
+            <tr>
+              <td><code class="filename">IOS_DEVELOPMENT_<wbr>RULES.md</code><a href="http://localhost:5173/settings/review-memory?tab=projects&amp;projectId=17&amp;sourceId=3" target="_blank" rel="noopener">查看当前资料 #3</a></td>
+              <td>代码规范<span class="secondary">按需</span></td>
+              <td>资料 v3 · 章节 v2<span>关联 v1 · 公共资料</span><span class="secondary">章节 #12 · 关联 #3</span></td>
+              <td>关联端 <code>*</code><span>章节端 <code>APP_IOS</code></span><span>问题 <code>*</code></span></td>
+              <td>按需选择</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </details>
+</main>
+</body>
+</html>

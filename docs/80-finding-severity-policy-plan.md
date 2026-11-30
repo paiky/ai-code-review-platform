@@ -20,7 +20,7 @@
 
 | 接口 | 请求与返回 |
 |---|---|
-| `GET /api/code-quality-reviews/severity-policy` | 返回 `version`（整数）和 `rules`（固定键 `MAJOR`、`MINOR`、`LOW`，值为判定文本）。首次读取即得到内置默认值。 |
+| `GET /api/code-quality-reviews/severity-policy` | 返回 `version`（整数）、已保存的 `rules` 和内置的 `defaultRules`。两组规则均使用固定键 `MAJOR`、`MINOR`、`LOW`，值为判定文本。设置页可逐档将默认值恢复到草稿，点击保存后生效。PUT 成功响应也携带 `defaultRules`，保存请求仍只提交 `version` 和 `rules`。 |
 | `PUT /api/code-quality-reviews/severity-policy` | 与现有全局 Review 设置采用相同访问权限。提交读取时的 `version` 和完整 `rules`，三项去除首尾空白后长度均为 1 至 2000 个字符；缺项、未知等级或非文本返回校验错误。一次保存三档并返回生效对象。版本过期返回冲突，提示重新读取后合并。 |
 
 V72 在全局 Review 设置记录新增规则文本与修订号两列，原记录默认使用第 1 版。**输出协议版本**区分旧三档与新三档，**规则修订号**标识管理员保存的文本。新执行创建时冻结协议版本、修订号及三档原文。Agent 分组、多遍、Worker 重新领取和同次 Standard fallback 共用该快照；用户重新发起一次 Review 时读取当时生效的规则。历史任务详情和提示词回放读取当次快照，旧记录沿用原模板。预览与实际请求在同一处替换定级段，避免模型同时看到两份冲突定义。[全局设置入口](../backend-python/app/code_quality/api.py) · [提示词回放](../backend-python/app/review_prompt_metadata.py)

@@ -182,7 +182,7 @@ export default function ProjectConfigurationPage({ onDirtyChange }) {
   };
 
   const projectsPanel = (
-    <section className="project-config-tab-panel" aria-label="项目配置">
+    <section className="project-config-tab-panel project-config-list-panel" aria-label="项目配置">
       <div className="project-config-filter-bar">
         <Select
           allowClear

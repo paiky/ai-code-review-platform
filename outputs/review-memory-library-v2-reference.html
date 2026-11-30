@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>记忆资料 · 四列筛选与分页参考</title>
+<style>
+:root {
+  color-scheme: light; color: #282d3b; background: #f6f7fa;
+  font: 14px/1.55 Inter,"Segoe UI","Microsoft YaHei",sans-serif;
+  --line:#dfe2eb; --muted:#606a7a; --accent:#525699;
+}
+* { box-sizing:border-box }
+body { margin:0 }
+main { max-width:1340px; padding:0 clamp(12px,3vw,36px); margin:clamp(18px,3.5vw,48px) auto }
+h1,h2,p { margin:0 }
+h1 { font-size:clamp(22px,2vw,28px); line-height:1.3; margin-bottom:16px }
+h2 { font-size:18px; line-height:1.4 }
+nav,.bar,.actions,.row-actions,.doc,.dialog-actions { display:flex; align-items:center }
+nav { gap:clamp(12px,2.5vw,32px); border-bottom:1px solid var(--line); margin-bottom:17px }
+nav > * { padding:0 1px 10px; color:var(--muted); text-decoration:none; font-weight:550 }
+nav [aria-current] { border-bottom:3px solid var(--accent); margin-bottom:-1px; color:var(--accent); font-weight:700 }
+nav a:hover { color:var(--accent) }
+.filters,.table-wrap { background:white; border:1px solid var(--line); border-radius:12px; box-shadow:0 2px 6px #232b4005 }
+.filters { padding:14px 18px 11px }
+.grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px 16px }
+.grid.more { padding-top:7px }
+.field { display:grid; gap:4px; min-width:0; font-size:13px; font-weight:600 }
+input,select,button,textarea { font:inherit; color:inherit }
+input,select,textarea { width:100%; border:1px solid #ced4e0; border-radius:6px; padding:6px 10px; background:white; font-weight:400 }
+input::placeholder { color:#778091 }
+.search { position:relative }
+.search input { font-size:14px; padding-right:34px }
+.search::before,.search::after { content:""; pointer-events:none; position:absolute; z-index:1 }
+.search::before { width:10px; height:10px; right:14px; top:10px; border:1.5px solid var(--muted); border-radius:50% }
+.search::after { height:1.5px; width:6px; right:10px; top:21px; background:var(--muted); transform:rotate(45deg) }
+select { height:35px; font-size:14px }
+details { border-top:1px solid var(--line); margin-top:11px; padding-top:6px }
+summary { width:fit-content; padding:3px 0; color:#4d5365; font-size:13px; cursor:pointer; font-weight:600 }
+summary::marker { color:var(--accent) }
+.note,.scope { font-size:13px; color:var(--muted) }
+.note { margin-top:7px }
+.bar { flex-wrap:wrap; justify-content:space-between; gap:8px 16px; margin-top:23px }
+.actions,.dialog-actions { gap:8px; flex-wrap:wrap }
+button,.button { display:inline-flex; justify-content:center; align-items:center; gap:6px; min-height:33px; background:white; padding:5px 12px; border:1px solid #d1d6e1; border-radius:7px; text-decoration:none; color:inherit; cursor:pointer; white-space:nowrap; font-weight:550 }
+button:hover,.button:hover { background:#f4f4fa; border-color:#a2a6c5 }
+.primary { background:var(--accent); border-color:var(--accent); color:white }
+.primary:hover { background:#444883 }
+button[hidden] { display:none }
+.icon { font:17px/1 "Segoe UI Symbol",sans-serif }
+:focus-visible { outline:2px solid #7b80bf; outline-offset:2px }
+.scope { margin:5px 0 12px }
+.table-wrap { overflow-x:auto }
+table { width:100%; min-width:880px; border-collapse:collapse; font-size:13px; text-align:left }
+th,td { padding:13px 12px; vertical-align:top }
+th { background:#f8f9fc; color:#596274; white-space:nowrap; font-weight:600; padding-block:10px }
+td { border-top:1px solid var(--line) }
+tbody tr:hover { background:#fcfcff }
+.doc { align-items:flex-start; gap:10px }
+.doc-icon { flex:none; width:22px; height:27px; margin-top:2px; border:1px solid #c4c6de; border-radius:4px; background:linear-gradient(135deg,#f3f2fb 76%,#e2e2f4 76%); position:relative }
+.doc-icon::before { content:""; position:absolute; left:5px; top:8px; width:9px; height:4px; border-block:1px solid #9598bd }
+.doc-name { overflow-wrap:anywhere; font:600 14px/1.55 Consolas,"Microsoft YaHei",monospace }
+.meta,.project,.clock { font-size:12px; color:var(--muted) }
+.meta { margin-top:4px }
+.chip { display:inline-block; padding:1px 7px; border-radius:5px; font-size:12px; font-weight:550; white-space:nowrap }
+.target { color:#545997; background:#f0f0fb }
+.published { color:#216849; background:#e9f5ed }
+.draft { color:#775e29; background:#fcf4e1 }
+.project { display:block; overflow-wrap:anywhere }
+.pager { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:6px; margin-top:12px; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums }
+.pager button,.pager select,.pager [aria-current] { height:30px; min-height:30px; border-radius:6px }
+.pager button { min-width:30px; padding:0 7px }
+.pager button:disabled { cursor:default; color:#9298a5; border-color:var(--line); background:#f8f9fb }
+.pager [aria-current] { display:grid; place-items:center; min-width:30px; border:1px solid #c4c4e3; background:#efeff9; color:var(--accent); font-weight:600 }
+.pager select { width:auto; padding:2px 6px; font-size:13px }
+.pager output { margin-inline-end:5px }
+time { white-space:nowrap; font-variant-numeric:tabular-nums }
+.clock { display:block }
+.row-actions { flex-direction:column; align-items:stretch; gap:5px; width:max-content }
+.row-actions button { height:27px; min-height:27px; padding:0 9px; font-size:12px; color:#51558c; white-space:nowrap }
+.empty { padding:28px; text-align:center; color:var(--muted) }
+dialog { color:inherit; width:min(430px,calc(100% - 28px)); max-height:85vh; border:1px solid var(--line); border-radius:12px; padding:20px; box-shadow:0 14px 56px #1d253d30 }
+dialog::backdrop { background:#222b4155 }
+dialog h2 { margin-bottom:12px }
+dialog .field,dialog p { margin:10px 0 }
+dialog textarea { resize:vertical }
+dialog .choice { display:flex; align-items:center; gap:8px; padding:5px 0 }
+.choice input { width:auto }
+.dialog-actions { justify-content:flex-end; margin-top:16px }
+#status { color:var(--muted); font-size:12px }
+@media(max-width:720px) {
+  .filters { padding:12px }
+  .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 10px }
+  .bar { margin-top:16px }
+  .scope { margin-top:7px }
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>项目记忆库</h1>
+  <nav aria-label="项目记忆库页签">
+    <a href="http://localhost:5173/settings/review-memory?tab=upload" target="_blank" rel="noopener">上传资料</a>
+    <span aria-current="page">记忆资料</span>
+    <a href="http://localhost:5173/settings/review-memory?tab=cases" target="_blank" rel="noopener">案例与打标</a>
+    <a href="http://localhost:5173/settings/review-memory?tab=projects" target="_blank" rel="noopener">项目关联</a>
+  </nav>
+  <section class="filters" aria-label="资料筛选">
+    <div class="grid">
+      <label class="field">关键词<span class="search"><input id="keyword" type="search" placeholder="搜索标题或正文"></span></label>
+      <label class="field">适用端<select id="target"><option value="">全部端</option><option>iOS</option><option>后端</option><option>Android</option><option>PC Web</option></select></label>
+      <label class="field">资料类型<select id="kind"><option value="">全部类型</option><option>代码规范</option><option>审查 Skill</option><option>架构约定</option></select></label>
+      <label class="field">发布状态<select id="state"><option value="">全部状态</option><option>已发布</option><option>草稿</option><option>已停用</option><option>已删除</option></select></label>
+    </div>
+    <details open><summary>更多筛选（项目 / 问题类型）<span id="active-more"></span></summary>
+      <div class="grid more">
+        <label class="field">归属项目筛选<select id="owner"><option value="">全部项目</option></select></label>
+        <label class="field">使用项目筛选<select id="using"><option value="">全部项目</option></select></label>
+        <label class="field">问题类型<select id="issue"><option value="">全部问题</option><option>通用问题</option><option>数据库</option><option>安全</option><option>事务</option></select></label>
+      </div>
+      <p class="note">使用项目按已添加关系筛选，不代表本次审查加载。</p>
+    </details>
+  </section>
+  <section aria-labelledby="list-title">
+    <header class="bar"><h2 id="list-title">记忆资料列表</h2>
+      <div class="actions"><span id="status" role="status"></span><button id="refresh"><span class="icon" aria-hidden="true">⟳</span>刷新</button>
+        <a class="button" href="http://localhost:5173/settings/review-memory?tab=upload" target="_blank" rel="noopener"><span class="icon" aria-hidden="true">↑</span>上传资料</a>
+        <button class="primary" id="create"><span class="icon" aria-hidden="true">＋</span>新建条目</button></div>
+    </header>
+    <p class="scope">适用端汇总所有管理章节（含草稿和停用）；资料发布、项目开启且匹配本次变更后才可能采用。</p>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="记忆资料表格">
+      <table aria-labelledby="list-title">
+        <thead><tr><th scope="col">资料名称</th><th scope="col">类型</th><th scope="col">适用端</th><th scope="col">状态</th><th scope="col">已添加项目</th><th scope="col">更新时间</th><th scope="col">操作</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="pager" role="group" aria-label="记忆资料分页">
+      <output id="total">共 2 份资料</output>
+      <button type="button" id="prev" aria-label="上一页" disabled>‹</button>
+      <span id="page" aria-current="page">1</span>
+      <button type="button" id="next" aria-label="下一页" disabled>›</button>
+      <select id="size" aria-label="每页资料数"><option value="20">20 / page</option><option value="50">50 / page</option><option value="100">100 / page</option></select>
+    </div>
+  </section>
+</main>
+<dialog id="dialog" aria-labelledby="dialog-title"><form id="form"><h2 id="dialog-title"></h2><div id="dialog-content"></div>
+  <div class="dialog-actions"><button type="button" id="close">关闭</button><button class="primary" id="apply">保存</button></div>
+</form></dialog>
+<script>
+const $ = id => document.getElementById(id);
+const projects = ['here/here-ios #7','capp/capp-ios #10','ljdw/ljdw-ios #17','lotweb/paycenter #18'];
+const records = [
+  {title:'java-mybatis-standard.md',kind:'代码规范',target:'后端',state:'已发布',owner:'',projects:['lotweb/paycenter #18'],issue:'数据库',body:'Java 与 MyBatis 的数据访问规范，涵盖参数绑定和事务边界。',date:'2026-11-16 06:04',origin:'文件上传'},
+  {title:'SKILL.md',kind:'审查 Skill',target:'后端',state:'已发布',owner:'',projects:['lotweb/paycenter #18'],issue:'事务',body:'支付服务审查重点：事务一致性、回滚与幂等。',date:'2026-11-16 04:02',origin:'文件上传'}
+];
+for (const name of projects) { $('using').add(new Option(name)); $('owner').add(new Option(name)); }
+const filterIds = ['keyword','target','kind','state','owner','using','issue'];
+function element(tag,text,cls) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+let currentPage = 1;
+function render() {
+  const filter = Object.fromEntries(filterIds.map(id=>[id,$(id).value.trim()]));
+  const shown = records.filter(r=>
+    (r.title+' '+r.body).toLowerCase().includes(filter.keyword.toLowerCase())
+    && ['target','kind','state','owner','issue'].every(key=>!filter[key] || r[key]===filter[key])
+    && (!filter.using || r.projects.includes(filter.using)));
+  const extra = ['owner','using','issue'].filter(k=>filter[k]).length;
+  $('active-more').textContent = extra ? ' · 已选 '+extra+' 项' : '';
+  $('rows').replaceChildren();
+  const size = Number($('size').value);
+  const pages = Math.max(1, Math.ceil(shown.length / size));
+  currentPage = Math.min(currentPage, pages);
+  $('total').textContent = '共 '+shown.length+' 份资料';
+  $('page').textContent = currentPage;
+  $('prev').disabled = currentPage === 1;
+  $('next').disabled = currentPage === pages;
+  const start = (currentPage - 1) * size;
+  for (const r of shown.slice(start, start + size)) {
+    const tr = $('rows').insertRow();
+    const doc = element('div',null,'doc'), text = element('div'), icon = element('span',null,'doc-icon');
+    icon.setAttribute('aria-hidden','true');
+    text.append(element('div',r.title,'doc-name'),element('div','公共资料 · 共享 · '+r.origin,'meta'));
+    doc.append(icon,text); tr.insertCell().append(doc);
+    tr.insertCell().textContent = r.kind;
+    tr.insertCell().append(element('span',r.target,'chip target'));
+    tr.insertCell().append(element('span',r.state,'chip '+(r.state==='已发布'?'published':'draft')));
+    const usage = tr.insertCell(); usage.append(element('strong',r.projects.length+' 个项目'));
+    for (const project of r.projects) usage.append(element('span',project,'project'));
+    const time = element('time',r.date.slice(0,10)); time.dateTime = r.date.replace(' ','T'); time.append(element('span',r.date.slice(11),'clock')); tr.insertCell().append(time);
+    const actions = element('div',null,'row-actions');
+    for (const label of ['查看','管理使用项目']) {
+      const button = element('button',label); button.onclick = ()=>openDialog(label,r); actions.append(button);
+    }
+    tr.insertCell().append(actions);
+  }
+  if (!shown.length) {
+    const td=$('rows').insertRow().insertCell(); td.colSpan=7; td.className='empty'; td.textContent='没有符合筛选条件的资料';
+  }
+  return shown.length;
+}
+function firstPage() {
+  currentPage = 1;
+  render();
+  $('status').textContent = '';
+}
+for (const id of filterIds) $(id).addEventListener(id==='keyword'?'input':'change', firstPage);
+$('size').onchange = firstPage;
+$('prev').onclick = () => { currentPage--; render(); };
+$('next').onclick = () => { currentPage++; render(); };
+$('refresh').onclick = ()=>{ $('status').textContent = '已刷新 · '+render()+' 条资料'; };
+let action, current;
+function field(title,control) {
+  const label=element('label',title,'field'); label.append(control); $('dialog-content').append(label);
+}
+function openDialog(mode,row) {
+  action=mode; current=row;
+  const content=$('dialog-content'); content.replaceChildren();
+  $('dialog-title').textContent=mode==='查看'?row.title:mode;
+  $('apply').hidden=mode==='查看';
+  if(mode==='查看') {
+    content.append(element('p',row.kind+' · '+row.target+' · '+row.state,'meta'),element('p',row.body));
+  } else if(mode==='管理使用项目') {
+    content.append(element('p',row.title,'doc-name'));
+    for (const project of projects) {
+      const label=element('label',null,'choice'), input=element('input'); input.type='checkbox'; input.value=project; input.checked=row.projects.includes(project);
+      label.append(input,project); content.append(label);
+    }
+  } else {
+    const title=element('input'); title.id='new-title'; title.required=true; title.maxLength=128; field('资料名称',title);
+    for (const [id,label] of [['kind','资料类型'],['target','适用端']]) {
+      const select=$(id).cloneNode(true); select.id='new-'+id; select.remove(0); field(label,select);
+    }
+    const body=element('textarea'); body.id='new-body'; body.rows=3; body.required=true; field('正文',body);
+  }
+  $('dialog').showModal();
+}
+$('create').onclick=()=>openDialog('新建条目',null);
+$('close').onclick=()=>$('dialog').close();
+$('form').onsubmit=e=>{
+  e.preventDefault();
+  if(action==='管理使用项目') {
+    current.projects=[...$('dialog-content').querySelectorAll('input:checked')].map(el=>el.value);
+  } else if(action==='新建条目') {
+    for (const id of ['new-title','new-body']) {
+      const input=$(id);
+      input.value=input.value.trim();
+      if (!input.reportValidity()) return;
+    }
+    const now=new Date(), pad=n=>String(n).padStart(2,'0');
+    const date=now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate())+' '+pad(now.getHours())+':'+pad(now.getMinutes());
+    currentPage = 1;
+    records.unshift({title:$('new-title').value.trim(),kind:$('new-kind').value,target:$('new-target').value,state:'草稿',owner:'',projects:[],issue:'通用问题',body:$('new-body').value.trim(),date,origin:'手动创建'});
+  }
+  $('dialog').close(); render(); $('status').textContent='已更新当前参考稿';
+};
+render();
+</script>
+</body>
+</html>

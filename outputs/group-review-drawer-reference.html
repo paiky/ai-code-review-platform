@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分组审查 · 抽屉设计参考</title>
+<style>
+:root { color-scheme: light; --ink:#252c39; --muted:#606b7c; --line:#dfe3eb; --accent:#4e54aa; --green:#176b4c; font:14px/1.5 Inter,"Segoe UI","Microsoft YaHei",sans-serif; color:var(--ink); font-variant-numeric:tabular-nums }
+* { box-sizing:border-box }
+body { margin:0; background:#eff1f5 }
+button,summary { font:inherit; color:inherit; cursor:pointer }
+button:focus-visible,summary:focus-visible { outline:3px solid #747acb; outline-offset:2px }
+h1,h2,h3,p,dl,dd {margin:0}
+.launch {margin:32px; padding:9px 20px; background:white; border:1px solid var(--line); border-radius:8px}
+dialog { position:fixed; inset:0 0 0 auto; width:min(100%,1100px); height:100%; max-height:none; max-width:none; padding:0; margin:0; border:0; box-shadow:-10px 0 55px #2a37581f; color:var(--ink); background:#f6f7fa }
+dialog::backdrop {background:rgba(34,45,66,.23)}
+dialog[open] { display:flex; flex-direction:column }
+header { background:white; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:15px; padding:16px 24px }
+h1 {font-size:19px; letter-spacing:.02em}
+.close {border:1px solid var(--line); background:#fff; width:30px; height:30px; border-radius:8px; font:22px/1 Arial; color:var(--muted)}
+main { overflow:auto; padding:22px clamp(12px,2.4vw,30px) 32px; display:grid; align-content:start; gap:16px }
+.card { min-width:0; padding:20px 22px 16px; background:white; border:1px solid var(--line); border-radius:14px; box-shadow:0 2px 5px #232c4205 }
+.head,.label,.stephead,.metrics,.meta,.risk,.inputstats { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px }
+.head {justify-content:space-between; padding-bottom:12px}
+h2 {font-size:17px; font-weight:680; border-inline-start:3px solid #6269b4; padding-inline-start:10px}
+.response h2 {border-color:#558774}
+h3 {font-size:14px}
+.badge {display:inline-flex; align-items:center; gap:5px; border-radius:5px; padding:1px 7px; font-size:12px; font-weight:500; line-height:1.65}
+.ok {color:var(--green); background:#e8f5ee}
+.skip,.neutral {color:#596575; background:#edf0f5}
+.warn {color:#8c541c; background:#fff0d9}
+.elapsed,.muted,time {color:var(--muted);font-size:12px}
+.elapsed b {color:var(--ink);font-size:13px}
+.meta {gap:4px 0; margin:0 0 12px; color:#515b6c; font-size:13px}
+.meta span + span::before {content:"·"; color:#a2aab8; padding:0 8px}
+.group { border:1px solid var(--line); border-radius:9px; overflow:hidden }
+.scroll {overflow-x:auto}
+table {width:100%; border-collapse:collapse; text-align:left; white-space:nowrap; font-size:12px}
+th {font-weight:550; font-size:11px; color:var(--muted); background:#f3f5f8}
+td,th {padding:7px 9px;border-bottom:1px solid #e6e9ef}
+.grouprow td {background:#f9faff; font-weight:550}
+.expand { background:white; border:1px solid #c8cfdc; border-radius:4px; min-width:24px; height:24px; font:16px/1 sans-serif }
+.groupbody {padding:12px 15px 4px}
+.plan {font-size:12px; color:#58647a; margin-bottom:12px}
+.timeline { list-style:none; margin:0; padding:0 0 0 4px }
+.step {position:relative; padding:0 0 14px 19px; border-left:1px solid #cfd6e8; margin-left:4px}
+.step:last-child {border-left-color:transparent}
+.step::before {content:""; position:absolute; left:-4px; top:8px; width:7px; height:7px; background:#666fb0; border-radius:50%; outline:3px solid white}
+.step.skipped::before {background:white; box-shadow:inset 0 0 0 1px #98a2b2}
+.stephead {min-height:23px; gap:5px 9px}
+.metrics {margin-left:auto; font-size:12px; gap:3px 9px; color:var(--muted)}
+.rounds,.finding {margin-top:7px;border:1px solid var(--line); border-radius:7px; overflow:hidden}
+summary { padding:7px 10px; color:#47516b; font-size:12px; font-weight:550 }
+summary:hover {background:#f7f8fb}
+.rounds table {text-align:right; min-width:370px}
+.rounds td,.rounds th {padding:4px 12px}
+.rounds th:first-child,.rounds td:first-child {text-align:left}
+.rounds tr:last-child td {border:0}
+.finding {background:#fffaf1; border-color:#ecdcbf; padding:9px 11px}
+.finding code {display:block; margin-top:4px; font:12px/1.5 "IBM Plex Mono",Consolas,monospace; color:#665d50; overflow-wrap:anywhere}
+.initial {margin-top:12px; border-top:1px solid var(--line)}
+.initial > summary {font-size:14px; padding:12px 0 5px; color:var(--ink)}
+.inputbody {margin:4px 0 0 14px; font-size:13px}
+.inputbody ul {padding-left:17px; margin:5px 0}
+.inputbody li time {margin-left:14px}
+.inputstats {padding:6px 0; font-size:12px; gap:4px 12px}
+.inputbody details p {margin:3px 10px 10px; color:var(--muted)}
+.risk {gap:0; margin:2px 0 16px}
+.risk span {padding:0 12px; border-left:1px solid var(--line); color:var(--muted);font-size:13px}
+.risk span:first-child {padding-left:0; border:0}
+.risk .active {color:#8c541c; font-weight:650}
+.quota {display:grid;grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px;margin-top:6px}
+.quota div {background:#f7f8fb;border:1px solid #e5e8ee;border-radius:8px;padding:9px 13px}
+.quota dt {font-size:12px;color:var(--muted)} .quota dd {font-size:21px;font-weight:600;letter-spacing:-.025em} .quota small {font-size:12px;color:var(--muted);font-weight:400}
+@media(max-width:650px){header{padding:12px 14px}main{padding:10px;gap:10px}.card{padding:13px 10px}.groupbody{padding:10px 8px 2px}.step{padding-left:12px}.metrics{margin:0;flex-basis:100%}.elapsed{font-size:11px}.quota{gap:4px}.quota div{padding:6px}.quota dd{font-size:16px}.quota small{display:block}.group > .scroll table{min-width:660px}}
+</style>
+</head>
+<body>
+<button class="launch" type="button" id="launch">打开分组审查</button>
+<dialog aria-labelledby="drawer-title">
+<header><button class="close" type="button" aria-label="关闭抽屉">×</button><h1 id="drawer-title">分组审查</h1></header>
+<main>
+<section class="card"><div class="head"><div class="label"><h2>Agent 活动</h2><span class="badge ok">已完成</span></div><span class="elapsed">阶段耗时 <b>—</b></span></div>
+<p class="meta"><span><strong>审查组</strong>　1 组</span><span>小变更合组</span><span>并发槽位 1</span><span>每组最多 2 遍</span><span>每遍最多 100 回合</span></p>
+<div class="group"><div class="scroll"><table aria-label="审查组"><thead><tr><th>展开</th><th>组</th><th>文件数</th><th>状态</th><th>遍次</th><th>累计问题</th><th>本遍新增</th><th>Token</th><th>耗时</th><th>结束原因</th></tr></thead>
+<tbody><tr class="grouprow"><td><button class="expand" type="button" aria-label="第 1 组详情" aria-controls="group-body" aria-expanded="true">−</button></td><td>1</td><td>3</td><td><span class="badge ok">已完成</span></td><td>2</td><td>1</td><td>0</td><td>68,495</td><td>246 秒</td><td>本遍无新增</td></tr></tbody></table></div>
+<div class="groupbody" id="group-body"><p class="plan">首轮估算 <b>3,673</b> Token · 完整规则 <b>1,182</b> 字节 · json 2 个 · default 1 个</p>
+<ol class="timeline">
+<li class="step"><div class="stephead"><h3>首审</h3><span class="badge ok">已完成</span><time>18:24:00</time><div class="metrics"><b>145 秒</b><span>第 7 轮</span><span>估算 25,057</span><span>入 7,915</span><span>出 548</span></div></div>
+<details class="rounds" open><summary>模型轮次记录（7）</summary><div class="scroll" id="first-turns"></div></details></li>
+<li class="step"><div class="stephead"><h3>原文定位</h3><span class="badge ok">已完成</span><div class="metrics">等待 0 ms</div></div></li>
+<li class="step"><div class="stephead"><h3>首次复核</h3><span class="badge ok">已完成</span><time>18:26:25</time><div class="metrics"><b>15 秒</b><span>第 1 轮</span><span>估算 1,290</span><span>入 1,066</span><span>出 234</span></div></div>
+<div class="finding"><div class="label"><span class="badge warn">中风险</span><strong>删除仍在使用的英文授权状态翻译键</strong><span class="badge neutral">未匹配</span><span class="badge warn">需要更多上下文</span></div><code>src/i18n/langs/en.json:6388</code></div></li>
+<li class="step"><div class="stephead"><h3>次审</h3><span class="badge ok">已完成</span><time>18:26:40</time><div class="metrics"><b>86 秒</b><span>第 5 轮</span><span>估算 17,680</span><span>入 6,530</span><span>出 234</span></div></div>
+<details class="rounds"><summary>模型轮次记录（5）</summary><div class="scroll" id="second-turns"></div></details></li>
+<li class="step skipped"><div class="stephead"><h3>二次复核</h3><span class="badge skip">跳过</span><span class="muted">本遍无新增问题</span></div></li>
+</ol></div></div>
+<details class="initial" open><summary>初始输入</summary><div class="inputbody"><ul><li>Agent 安全输入正在组装 <time>18:24:00</time></li><li>Agent 安全输入已组装 <time>18:24:00</time></li></ul>
+<div class="inputstats"><strong>Agent 输入已准备</strong><span>变更文件 3</span><span>纳入文件 3</span><span>Diff 2,356 B</span><span>记忆 0</span><span>策略 0</span></div>
+<details><summary>本次审查背景</summary><p>核对英文授权状态翻译键的删除及其引用。</p></details></div></details>
+</section>
+<section class="card response"><div class="head"><div class="label"><h2>最终响应</h2><span class="badge ok">已完成</span><span>质量问题 <strong>1</strong></span></div><span class="elapsed">Agent 总耗时 <b>246 秒</b></span></div>
+<div class="risk"><span>紧急 0</span><span>高风险 0</span><span class="active">中风险 1</span><span>低风险 0</span></div>
+<h3>运行配额</h3><dl class="quota"><div><dt>工具调用</dt><dd>12</dd></div><div><dt>模型回合</dt><dd>12</dd></div><div><dt>源码返回</dt><dd>13,263 <small>bytes</small></dd></div></dl>
+</section>
+</main></dialog>
+<script>
+const dialog = document.querySelector('dialog');
+document.querySelector('#launch').onclick = () => dialog.showModal();
+document.querySelector('.close').onclick = () => dialog.close();
+dialog.addEventListener('close', () => document.querySelector('#launch').focus());
+const toggle = document.querySelector('.expand');
+toggle.onclick = () => {
+  const expanded = toggle.getAttribute('aria-expanded') === 'true';
+  toggle.setAttribute('aria-expanded', String(!expanded));
+  document.querySelector('#group-body').hidden = expanded;
+  toggle.textContent = expanded ? '+' : '−';
+};
+// Illustrative rounds for the layout preview.
+const samples = {
+  'first-turns': [[3673,2940,141,12],[7962,4350,65,23],[10110,5120,127,17],[13680,6014,224,21],[17890,6823,195,25],[21360,7493,286,22],[25057,7915,548,25]],
+  'second-turns': [[4580,3325,112,12],[7310,4180,102,15],[10920,4970,142,18],[14350,5815,166,19],[17680,6530,234,22]]
+};
+for (const [id,rows] of Object.entries(samples)) {
+  const table = document.createElement('table');
+  table.setAttribute('aria-label', id === 'first-turns' ? '首审模型轮次' : '次审模型轮次');
+  const head = table.createTHead().insertRow();
+  for (const label of ['轮次','状态','上下文估算','输入','输出','耗时']) {
+    const th = document.createElement('th');
+    th.textContent = label;
+    head.append(th);
+  }
+  const body = table.createTBody();
+  rows.forEach(([estimated,input,output,seconds],i) => {
+    const row = body.insertRow();
+    for (const value of ['第 '+(i+1)+' 轮','已完成',estimated.toLocaleString('en-US'),input.toLocaleString('en-US'),output.toLocaleString('en-US'),seconds+' 秒']) row.insertCell().textContent = value;
+  });
+  document.getElementById(id).append(table);
+}
+dialog.showModal();
+</script></body></html>

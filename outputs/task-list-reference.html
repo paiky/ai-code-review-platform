@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务列表 · 设计参考</title>
+<style>
+:root { color-scheme:light; font:14px/1.5 Inter,"Segoe UI","Microsoft YaHei",sans-serif; color:#29303e; background:#f6f7fa; --line:#dfe3ea; --muted:#616b7a; --accent:#525699 }
+* { box-sizing:border-box }
+body { margin:0 }
+button,select,input { font:inherit; color:inherit }
+button,select { cursor:pointer }
+svg { display:block; width:16px; height:16px; fill:currentColor; flex:none }
+a { color:var(--accent); text-decoration:none }
+a:hover { text-decoration:underline; text-underline-offset:3px }
+:focus-visible { outline:2px solid #777ebd; outline-offset:2px }
+header { background:white; border-bottom:1px solid var(--line) }
+.tools,main { width:min(100%,1500px); margin-inline:auto; padding-inline:clamp(12px,2.6vw,40px) }
+.tools { height:52px; display:flex; align-items:center; justify-content:flex-end; gap:7px }
+.tools a,.tools button,.avatar { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 8px; border:0; border-radius:6px; background:transparent; color:#556070; font-size:13px }
+.tools a:hover,.tools button:hover { background:#f2f3f8; text-decoration:none }
+.tools button { position:relative; min-width:36px }
+.badge { position:absolute; top:-2px; right:0; background:#a54443; color:white; border-radius:10px; min-width:15px; line-height:15px; font-size:10px; font-weight:700 }
+.avatar { width:29px; height:29px; margin-inline-start:5px; border-radius:50%; color:#525699; background:#edecf7 }
+#notifications { position:fixed; inset:48px max(12px,calc((100vw - 1420px)/2)) auto auto; margin:0; padding:14px 18px; border:1px solid var(--line); border-radius:9px; color:#353c4a; box-shadow:0 6px 24px #25304a14 }
+main { margin-block:clamp(16px,2vw,30px) }
+.panel { min-width:0; border:1px solid var(--line); border-radius:12px; background:white; box-shadow:0 2px 8px #29324706; overflow:hidden }
+form { display:grid; grid-template-columns:minmax(150px,1.22fr) repeat(3,minmax(100px,.76fr)) minmax(185px,1.85fr) auto; gap:10px; padding:16px 18px; border-bottom:1px solid var(--line) }
+select,input,form button { height:35px; border:1px solid #d1d7e2; border-radius:6px; background:white }
+select,input { min-width:0; width:100%; padding:0 10px; font-size:13px }
+input::placeholder { color:#788191 }
+.search { position:relative; min-width:0 }
+.search svg { position:absolute; left:10px; top:10px; color:#7b8493; width:15px; height:15px; pointer-events:none }
+.search input { padding-left:32px }
+form button { color:white; font-weight:600; background:var(--accent); border-color:var(--accent); padding:0 20px }
+form button:hover { background:#424783 }
+.scroll { overflow-x:auto }
+table { border-collapse:collapse; table-layout:fixed; width:100%; min-width:1040px; text-align:left; font-size:13px }
+th,td { padding:4px 10px; overflow-wrap:anywhere }
+th:first-child,td:first-child { padding-left:18px }
+th { height:39px; background:#f8f9fc; color:#596271; font-size:12px; font-weight:600; white-space:nowrap; border-bottom:1px solid var(--line) }
+td { height:46px; line-height:17px; border-bottom:1px solid #eaedf2 }
+tr:last-child td { border-bottom:0 }
+tbody tr:hover { background:#fafaff }
+.id,.risk,time { font-variant-numeric:tabular-nums; white-space:nowrap }
+.id,time { color:#505a6b }
+.project { font-weight:550 }
+.branch { color:#485363; font:12px/17px "IBM Plex Mono",Consolas,"Microsoft YaHei",monospace }
+.branch-part { display:inline-block; max-width:100%; vertical-align:top; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.arrow,.prefix { color:var(--muted) }
+.prefix { font:12px/17px "Microsoft YaHei",sans-serif }
+.status { display:inline-flex; align-items:center; gap:5px; padding:1px 7px; font-size:12px; line-height:19px; font-weight:550; border-radius:5px; white-space:nowrap }
+.status::before { content:""; width:5px; height:5px; border-radius:50%; background:currentColor }
+.skipped { background:#f0f1f5; color:#626b7a }
+.clear { background:#eaf4ee; color:#38664e }
+.medium { background:#fbf1df; color:#8c5d16 }
+.risk { text-align:center }
+.risk b { color:#825315 }
+.detail { font-weight:550; white-space:nowrap }
+.empty { height:96px; text-align:center; color:var(--muted) }
+.empty button { margin-left:8px; border:0; color:var(--accent); background:none }
+@media(max-width:930px) {
+  form { grid-template-columns:repeat(4,minmax(0,1fr)); padding:12px; gap:8px }
+  .search { grid-column:span 3 }
+}
+@media(max-width:550px) {
+  form { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .search { grid-column:auto }
+  .tools { height:46px }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="tools">
+    <a href="http://localhost:5173/help"><svg viewBox="0 0 1024 1024" aria-hidden="true" focusable="false"><path d="M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z"/><path d="M623.6 316.7C593.6 290.4 554 276 512 276s-81.6 14.5-111.6 40.7C369.2 344 352 380.7 352 420v7.6c0 4.4 3.6 8 8 8h48c4.4 0 8-3.6 8-8V420c0-44.1 43.1-80 96-80s96 35.9 96 80c0 31.1-22 59.6-56.1 72.7-21.2 8.1-39.2 22.3-52.1 40.9-13.1 19-19.9 41.8-19.9 64.9V620c0 4.4 3.6 8 8 8h48c4.4 0 8-3.6 8-8v-22.7a48.3 48.3 0 0130.9-44.8c59-22.7 97.1-74.7 97.1-132.5.1-39.3-17.1-76-48.3-103.3zM472 732a40 40 0 1080 0 40 40 0 10-80 0z"/></svg>帮助</a><a href="http://localhost:5173/releases"><svg viewBox="0 0 1024 1024" aria-hidden="true" focusable="false"><path d="M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z"/><path d="M686.7 638.6L544.1 535.5V288c0-4.4-3.6-8-8-8H488c-4.4 0-8 3.6-8 8v275.4c0 2.6 1.2 5 3.3 6.5l165.4 120.6c3.6 2.6 8.6 1.8 11.2-1.7l28.6-39c2.6-3.7 1.8-8.7-1.8-11.2z"/></svg>版本</a>
+    <button type="button" popovertarget="notifications" aria-label="AI Review 失败通知，3 条"><svg viewBox="0 0 1024 1024" aria-hidden="true" focusable="false"><path d="M816 768h-24V428c0-141.1-104.3-257.7-240-277.1V112c0-22.1-17.9-40-40-40s-40 17.9-40 40v38.9c-135.7 19.4-240 136-240 277.1v340h-24c-17.7 0-32 14.3-32 32v32c0 4.4 3.6 8 8 8h216c0 61.8 50.2 112 112 112s112-50.2 112-112h216c4.4 0 8-3.6 8-8v-32c0-17.7-14.3-32-32-32zM512 888c-26.5 0-48-21.5-48-48h96c0 26.5-21.5 48-48 48zM304 768V428c0-55.6 21.6-107.8 60.9-147.1S456.4 220 512 220c55.6 0 107.8 21.6 147.1 60.9S720 372.4 720 428v340H304z"/></svg><span class="badge">3</span></button>
+    <span class="avatar" role="img" aria-label="用户头像"><svg viewBox="0 0 1024 1024" aria-hidden="true" focusable="false"><path d="M858.5 763.6a374 374 0 00-80.6-119.5 375.63 375.63 0 00-119.5-80.6c-.4-.2-.8-.3-1.2-.5C719.5 518 760 444.7 760 362c0-137-111-248-248-248S264 225 264 362c0 82.7 40.5 156 102.8 201.1-.4.2-.8.3-1.2.5-44.8 18.9-85 46-119.5 80.6a375.63 375.63 0 00-80.6 119.5A371.7 371.7 0 00136 901.8a8 8 0 008 8.2h60c4.4 0 7.9-3.5 8-7.8 2-77.2 33-149.5 87.8-204.3 56.7-56.7 132-87.9 212.2-87.9s155.5 31.2 212.2 87.9C779 752.7 810 825 812 902.2c.1 4.4 3.6 7.8 8 7.8h60a8 8 0 008-8.2c-1-47.8-10.9-94.3-29.5-138.2zM512 534c-45.9 0-89.1-17.9-121.6-50.4S340 407.9 340 362c0-45.9 17.9-89.1 50.4-121.6S466.1 190 512 190s89.1 17.9 121.6 50.4S684 316.1 684 362c0 45.9-17.9 89.1-50.4 121.6S557.9 534 512 534z"/></svg></span>
+  </div>
+  <aside id="notifications" popover>AI Review 失败通知 · 3 条</aside>
+</header>
+<main aria-label="任务列表">
+  <div class="panel">
+    <form aria-label="任务筛选">
+      <select id="project" aria-label="项目"><option value="">项目</option></select>
+      <select id="target" aria-label="端类型"><option value="">端类型</option></select>
+      <select id="type" aria-label="类型"><option value="">类型</option></select>
+      <select id="state" aria-label="审查状态"><option value="">审查状态</option></select>
+      <label class="search"><svg viewBox="0 0 1024 1024" aria-hidden="true" focusable="false"><path d="M909.6 854.5L649.9 594.8C690.2 542.7 712 479 712 412c0-80.2-31.3-155.4-87.9-212.1-56.6-56.7-132-87.9-212.1-87.9s-155.5 31.3-212.1 87.9C143.2 256.5 112 331.8 112 412c0 80.1 31.3 155.5 87.9 212.1C256.5 680.8 331.8 712 412 712c67 0 130.6-21.8 182.7-62l259.7 259.6a8.2 8.2 0 0011.6 0l43.6-43.5a8.2 8.2 0 000-11.6zM570.4 570.4C528 612.7 471.8 636 412 636s-116-23.3-158.4-65.6C211.3 528 188 471.8 188 412s23.3-116.1 65.6-158.4C296 211.3 352.2 188 412 188s116.1 23.2 158.4 65.6S636 352.2 636 412s-23.3 116.1-65.6 158.4z"/></svg><input type="search" id="keyword" aria-label="项目、分支或任务" placeholder="项目、分支或任务"></label>
+      <button type="submit">搜索</button>
+    </form>
+    <div class="scroll" role="region" aria-label="任务列表表格" tabindex="0">
+      <table aria-label="任务列表">
+        <colgroup><col style="width:5.5%"><col style="width:16%"><col style="width:6.5%"><col style="width:8%"><col style="width:5%"><col style="width:22%"><col style="width:9%"><col style="width:6%"><col style="width:15%"><col style="width:7%"></colgroup>
+        <thead><tr><th scope="col">ID</th><th scope="col">项目</th><th scope="col">作者</th><th scope="col">端类型</th><th scope="col">类型</th><th scope="col">分支</th><th scope="col">状态</th><th class="risk" scope="col">风险点</th><th scope="col">创建时间</th><th scope="col">操作</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+<script>
+const tasks = [
+  [2597,'huangjinjian/swdcloud','徐子聪','后端','Push','master','','已跳过',0,'19:52:34'],
+  [2596,'huangjinjian/swdcloud','彭志远','后端','MR','hotfix/pzy-fixRenew','master','中风险',1,'19:52:15'],
+  [2595,'huangjinjian/swdcloud','彭志远','后端','MR','hotfix/pzy-fixRenew','pre','无风险',0,'19:04:29'],
+  [2594,'front-end/saas-v3-front-web','林燕珊','PC Web/H5','MR','fix-video-tip','main','无风险',0,'18:25:31'],
+  [2593,'ljdw/ljdw2-saas-front-web','林燕珊','PC Web/H5','MR','fix-video-tip','release-20261201','中风险',1,'18:23:58'],
+  [2592,'ljdw/ljdw2-saas-front-web','林志翔','PC Web/H5','MR','pref/statics-load','release-20261201','中风险',1,'17:45:19']
+].map(([id,project,author,target,type,source,destination,state,risk,time])=>({id,project,author,target,type,source,destination,state,risk,time}));
+const filters = ['project','target','type','state'];
+const byId = id => document.getElementById(id);
+const form = document.querySelector('form');
+for (const key of filters) {
+  for (const value of new Set(tasks.map(task=>task[key]))) byId(key).add(new Option(value,value));
+}
+function element(tag,text,cls) {
+  const node = document.createElement(tag); node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+function render() {
+  const keyword = byId('keyword').value.trim().toLowerCase();
+  const shown = tasks.filter(t=>filters.every(k=>!byId(k).value || t[k]===byId(k).value)
+    && [String(t.id),'#'+t.id,t.project,t.source,t.destination].some(v=>v.toLowerCase().includes(keyword)));
+  const rows = byId('rows'); rows.replaceChildren();
+  for (const t of shown) {
+    const row = rows.insertRow();
+    function cell(text,cls) { const td=row.insertCell(); td.textContent=text; if(cls) td.className=cls; return td; }
+    cell(t.id,'id');
+    const [namespace,repo]=t.project.split('/'); cell(namespace+'/','project').append(document.createElement('wbr'),repo);
+    cell(t.author); cell(t.target); cell(t.type);
+    const branch=cell('','branch'); branch.title=t.destination?t.source+' → '+t.destination:'推送分支：'+t.source;
+    if (!t.destination) branch.append(element('span','推送分支：','prefix'));
+    branch.append(element('span',t.source,'branch-part'));
+    if (t.destination) branch.append(element('span',' → ','arrow'),element('span',t.destination,'branch-part'));
+    cell('').append(element('span',t.state,'status '+({'中风险':'medium','无风险':'clear','已跳过':'skipped'}[t.state])));
+    cell('','risk').append(element(t.risk?'b':'span',t.risk));
+    const time=element('time','11-30 '+t.time); time.dateTime='2026-11-30T'+t.time+'+08:00'; cell('').append(time);
+    const link=element('a','详情','detail'); link.href='http://localhost:5173/tasks/'+t.id; link.setAttribute('aria-label','任务 '+t.id+' 详情'); cell('').append(link);
+  }
+  if (!shown.length) {
+    const td=rows.insertRow().insertCell(); td.colSpan=10; td.className='empty'; td.textContent='没有符合条件的任务';
+    const clear=element('button','清除筛选'); clear.onclick=()=>{ form.reset(); render(); byId('project').focus(); }; td.append(clear);
+  }
+}
+form.onsubmit=e=>{e.preventDefault();render()};
+for (const key of filters) byId(key).onchange=render;
+render();
+</script>
+</body>
+</html>

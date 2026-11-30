@@ -103,6 +103,22 @@
   padding: 0 12px;
 }
 
+.project-config-list-panel { gap: 0; }
+.project-config-list-panel > .project-config-filter-bar { border-radius: 6px 6px 0 0; }
+.project-config-list-panel > .project-config-selection-toolbar,
+.project-config-list-panel > .ant-alert {
+  border-top: 0;
+  border-radius: 0;
+}
+.project-config-list-panel > .project-config-table-shell {
+  border-top: 0;
+  border-radius: 0 0 6px 6px;
+}
+.project-config-list-panel .ant-table-thead > tr:first-child > th:is(:first-child, :last-child) {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
 .project-config-primary-cell,
 .project-config-project-cell,
 .project-config-mode-copy,

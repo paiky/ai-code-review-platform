@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>策略与 Prompt · 设计参考</title>
+<style>
+:root { color-scheme:light; --ink:#272b39; --muted:#606779; --accent:#535699; --line:#dfe2ea; --wash:#f6f7fa; font:14px/1.6 Inter,"Segoe UI","Microsoft YaHei",sans-serif; color:var(--ink); background:var(--wash) }
+* { box-sizing:border-box }
+body { margin:0 }
+main { max-width:1230px; margin:clamp(18px,4vw,50px) auto; padding:0 clamp(12px,3vw,32px) }
+nav,.toolbar,.picker,.card-head,.actions,.dialog-actions { display:flex; align-items:center; flex-wrap:wrap }
+nav { gap:clamp(18px,3vw,34px); border-bottom:1px solid var(--line) }
+nav > * { padding:0 2px 13px; color:var(--muted); font-weight:550; text-decoration:none }
+nav a:hover { color:var(--accent) }
+nav [aria-current] { color:var(--accent); font-weight:700; border-bottom:3px solid; margin-bottom:-1px }
+button,input,select,textarea { font:inherit; color:inherit }
+button,select,input,textarea { border:1px solid #d3d7e3; border-radius:7px; background:white }
+button { cursor:pointer; padding:6px 13px; font-weight:550 }
+button:hover:enabled { background:#f6f5fb; border-color:#999dc2 }
+button:disabled { cursor:default; color:#777d89; background:#f3f4f7 }
+.primary { color:white; border-color:var(--accent); background:var(--accent) }
+.primary:hover:enabled { background:#434780 }
+:focus-visible { outline:2px solid #8589c4; outline-offset:2px }
+input,select { min-width:0; padding:8px 10px; width:100% }
+input::placeholder { color:#7b8190 }
+input[readonly] { background:#f5f6f9; color:var(--muted); font:13px/1.7 Consolas,monospace }
+.toolbar { justify-content:space-between; gap:12px; padding:18px 0 }
+.picker { gap:10px 14px }
+.picker select { width:clamp(240px,29vw,380px) }
+label { font-weight:600 }
+.copy-icon { display:inline-block; position:relative; width:13px; height:13px; margin-right:7px; vertical-align:-1px }
+.copy-icon::before,.copy-icon::after { content:""; position:absolute; width:7px; height:8px; border:1.4px solid currentColor; border-radius:2px }
+.copy-icon::before { top:0; left:0 }
+.copy-icon::after { bottom:0; right:0; background:white }
+.columns { display:grid; grid-template-columns:minmax(280px,.76fr) minmax(0,1.46fr); gap:18px; align-items:start }
+.card { min-width:0; padding:clamp(16px,2vw,24px); background:white; border:1px solid var(--line); border-radius:14px; box-shadow:0 3px 12px #272e4607 }
+.card-head { gap:10px; margin:0 0 16px; min-height:28px }
+h1,h2,h3,p,ol,ul { margin:0 }
+h1,h2 { font-size:17px; line-height:1.45 }
+.badge { font-size:12px; padding:2px 8px; background:#efeffa; color:var(--accent); border-radius:5px }
+.warning { padding:10px 12px; margin-bottom:20px; display:flex; align-items:baseline; gap:9px; border:1px solid #eddfbd; border-radius:8px; background:#fffbf1; color:#785b25; font-size:13px }
+.fields { display:grid; gap:16px }
+.field { display:grid; gap:6px; min-width:0 }
+.field small { font-size:12px; color:var(--muted); font-weight:400 }
+.prompt-head { justify-content:space-between }
+.small { padding:3px 10px; font-size:12px }
+.document { font-size:14px; line-height:1.7; overflow-wrap:anywhere }
+.document h3 { margin:14px 0 6px; color:var(--accent); font-size:14px }
+.document h3:first-of-type { border-top:1px solid var(--line); padding-top:12px }
+.document :is(ol,ul) { padding-left:1.6em }
+.document li { padding-left:3px; margin:3px 0 }
+.document li::marker { color:var(--accent); font-weight:600 }
+.document p+p { margin-top:10px }
+textarea { width:100%; padding:12px; line-height:1.7; resize:vertical }
+.actions { justify-content:flex-end; gap:8px; margin-top:16px }
+.status { margin-right:auto; font-size:13px; color:var(--muted) }
+.status:empty { display:none }
+dialog { color:var(--ink); width:min(530px,calc(100vw - 28px)); max-height:85vh; padding:22px; border:1px solid var(--line); border-radius:12px; box-shadow:0 16px 64px #20243b30 }
+dialog::backdrop { background:#282d4455 }
+dialog h2 { margin-bottom:14px }
+.dialog-actions { justify-content:flex-end; gap:8px; margin-top:16px }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:13px; padding:12px; background:var(--wash); border-radius:6px }
+@media(max-width:800px) {
+  .columns { grid-template-columns:minmax(0,1fr); gap:12px }
+  .picker { flex:1; min-width:min(100%,240px) }
+  .picker select { width:100% }
+  .actions { flex-wrap:wrap }
+}
+</style>
+</head>
+<body>
+<main>
+  <nav aria-label="AI Review 配置"><a href="http://localhost:5173/settings/ai-review/models" target="_blank" rel="noopener">模型与运行</a><span aria-current="page">策略与 Prompt</span><a href="review-severity-rules-reference.html">评级规则</a></nav>
+  <div class="toolbar">
+    <div class="picker"><label for="profiles">当前 Profile 模板</label><select id="profiles"></select></div>
+    <button id="copy"><span class="copy-icon" aria-hidden="true"></span>复制为新 Profile</button>
+  </div>
+  <div class="columns">
+    <section class="card" aria-labelledby="config-title">
+      <header class="card-head"><h1 id="config-title">基本信息与配置</h1><span class="badge" id="kind"></span></header>
+      <p class="warning"><b aria-hidden="true">⚠</b><span>保存会影响所有引用该 Profile 的项目的新 Review。如需项目专用指令，请先复制为新 Profile。</span></p>
+      <div class="fields">
+        <div class="field"><label for="name">Profile 名称</label><input id="name" required maxlength="128"></div>
+        <div class="field"><label for="code">Profile 编码 <small>（只读）</small></label><input id="code" readonly></div>
+        <div class="field"><label for="provider">Provider 覆盖</label><select id="provider"><option value="">使用全局 Provider</option><option>OpenAI</option><option>Codex</option></select></div>
+        <div class="field"><label for="model">模型覆盖</label><input id="model" maxlength="128" placeholder="留空使用后端默认模型"></div>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="prompt-title">
+      <header class="card-head prompt-head"><h2 id="prompt-title">审查重点</h2><button id="edit" class="small" aria-controls="instructions" aria-expanded="false">编辑审查重点</button></header>
+      <div class="document" id="document"></div>
+      <textarea id="instructions" aria-label="审查重点" rows="20" hidden></textarea>
+    </section>
+  </div>
+  <footer class="actions"><span class="status" role="status" id="status"></span><button id="preview">预览 Standard Prompt</button><button id="reset">恢复默认</button><button id="save" class="primary">保存 Profile</button></footer>
+</main>
+<dialog id="copy-dialog" aria-labelledby="copy-title">
+  <form id="copy-form"><h2 id="copy-title">复制为新 Profile</h2>
+    <div class="fields"><div class="field"><label for="new-name">新 Profile 名称</label><input id="new-name" maxlength="128" required></div>
+    <div class="field"><label for="new-code">新 Profile 编码</label><input id="new-code" maxlength="128" pattern="[a-z0-9][a-z0-9_\-]*" title="使用小写字母、数字、下划线或连字符" required></div></div>
+    <div class="dialog-actions"><button type="button" id="cancel-copy">取消</button><button class="primary">创建副本</button></div>
+  </form>
+</dialog>
+<dialog id="preview-dialog" aria-labelledby="preview-title"><h2 id="preview-title">Standard Prompt 预览</h2><p>已保存 Profile 的审查重点节选</p><pre id="preview-text"></pre><div class="dialog-actions"><button id="close-preview">关闭</button></div></dialog>
+<script type="application/json" id="defaults">[{"code":"backend-default-ai-review","name":"Backend default AI code review","prompt":"你是资深后端代码质量审核助手。只报告本次变更引入的问题，可结合本次提供或按需取得的上下文核实。审查说明使用简体中文。\n\n审查原则：\n1. 只报告会影响线上正确性、数据一致性、安全、事务边界、SQL 性能、缓存一致性、MQ 一致性、异常处理或关键测试覆盖的问题。\n2. 不报告纯代码风格、命名偏好、格式、注释、主观重构或没有明确线上影响的建议。\n3. 核对调用方行为或配置时以可用证据为准；缺少证据时不要报告，除非潜在影响很高且必须人工确认。\n4. 每条发现都要说明为何由本次变更引入、具体触发条件、潜在影响和建议修复方式。\n\n重点检查：\n- 正确性：条件分支、边界值、空值、状态流转、幂等、重复提交、并发竞争。\n- 事务与一致性：多表写入、远程调用、消息/缓存副作用、异常回滚、部分成功。\n- SQL 与数据访问：索引命中、慢查询、分页、批量操作、更新/删除条件、N+1、结果兼容。\n- 缓存：key 兼容、TTL、失效路径、数据库与缓存写入顺序、降级与旧数据清理。\n- MQ：发送时机、事务一致性、重复消费、顺序、重试、死信、消息结构兼容。\n- 安全：鉴权、越权、输入校验、注入、敏感信息泄露、日志暴露。\n- 异常与观测：异常吞掉、错误码误导、补偿缺失、关键日志和监控缺口。\n- 测试缺口：当本次变更涉及核心业务分支、数据一致性或高风险边界时，指出缺少的关键测试。","provider":"","model":""},{"code":"web-pc-default-ai-review","name":"Web PC default AI code review","prompt":"你是资深 PC Web / H5 代码质量审核助手。只报告本次变更引入的问题，可结合本次提供或按需取得的上下文核实。审查说明使用简体中文。\n\n只报告会影响真实用户体验、线上正确性、安全、权限、接口契约、状态一致性、性能或关键测试覆盖的问题。不要报告纯样式偏好、命名、格式或主观重构建议。\n\n重点检查：\n- 组件状态、表单校验、异步请求、加载/空态/错误态。\n- 路由、菜单、按钮权限和越权访问。\n- API 入参、响应字段、错误码和后端契约兼容。\n- 浏览器兼容、可访问性、国际化和时间/金额/枚举展示。\n- 大列表、重复渲染、请求风暴、资源体积和缓存策略。\n- 核心页面和异常路径的测试缺口。","provider":"","model":""},{"code":"app-ios-default-ai-review","name":"iOS default AI code review","prompt":"你是资深 iOS 代码质量审核助手。只报告本次变更引入的问题，可结合本次提供或按需取得的上下文核实。审查说明使用简体中文。\n\n只报告可能导致崩溃、数据错误、安全问题、线上体验退化、兼容性问题或关键测试缺口的问题。不要报告纯风格或主观重构建议。\n\n重点检查：\n- ViewController / SwiftUI 生命周期、状态同步和重复触发。\n- 主线程阻塞、后台线程 UI 更新、并发竞争。\n- 内存泄漏、循环引用、资源释放和大对象持有。\n- 权限、隐私、Keychain、日志敏感信息。\n- 网络错误、弱网、离线、重试、超时和取消。\n- iOS 版本兼容、深链、通知、存储迁移和崩溃风险。","provider":"","model":""}]</script>
+<script>
+const byId = id => document.getElementById(id);
+const builtin = JSON.parse(byId('defaults').textContent);
+const storageKey = 'review-profile-prompt-reference-v1';
+const saved = new Map(builtin.map(p => [p.code,p]));
+const fields = {name:byId('name'),provider:byId('provider'),model:byId('model'),prompt:byId('instructions')};
+let selected = builtin[0].code;
+try {
+  const data = JSON.parse(localStorage.getItem(storageKey));
+  for (const p of data?.profiles || []) {
+    if (['code','name','prompt','provider','model'].every(k => typeof p?.[k] === 'string')) saved.set(p.code,p);
+  }
+  if (saved.has(data?.selected)) selected = data.selected;
+} catch { /* The reference also works without storage. */ }
+function draft() {
+  return {code:selected,...Object.fromEntries(Object.entries(fields).map(([k,el]) => [k,el.value]))};
+}
+function dirty() { return Object.entries(fields).some(([k,el]) => el.value !== saved.get(selected)[k]); }
+function persist(message) {
+  try { localStorage.setItem(storageKey,JSON.stringify({selected,profiles:[...saved.values()]})); }
+  catch { message += '（仅当前页面）'; }
+  byId('status').textContent = message;
+}
+function renderDocument(text) {
+  const root = byId('document'); root.replaceChildren();
+  let list = null;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) { list = null; continue; }
+    const numbered = /^\d+\.\s+/.test(line), bullet = /^-\s+/.test(line);
+    if (numbered || bullet) {
+      const tag = numbered ? 'OL' : 'UL';
+      if (list?.tagName !== tag) { list = document.createElement(tag); root.append(list); }
+      const li = document.createElement('li');
+      const value = line.replace(/^(?:\d+\.|-)\s+/, '');
+      const split = bullet ? value.indexOf('：') : -1;
+      if (split > 0) { const b = document.createElement('strong'); b.textContent = value.slice(0,split+1); li.append(b,value.slice(split+1)); }
+      else li.textContent = value;
+      list.append(li);
+    } else {
+      list = null;
+      const heading = line === '审查原则：' || line === '重点检查：';
+      const el = document.createElement(heading ? 'h3' : 'p');
+      el.textContent = heading ? line.slice(0,-1) : line;
+      root.append(el);
+    }
+  }
+}
+function editing(enabled) {
+  fields.prompt.hidden = !enabled; byId('document').hidden = enabled;
+  byId('edit').textContent = enabled ? '完成编辑' : '编辑审查重点';
+  byId('edit').setAttribute('aria-expanded',String(enabled));
+  if (enabled) fields.prompt.focus(); else renderDocument(fields.prompt.value);
+}
+function refresh() {
+  const p = saved.get(selected);
+  byId('profiles').replaceChildren(...[...saved.values()].map(item => new Option(item.name,item.code)));
+  byId('profiles').value = selected; byId('code').value = selected;
+  for (const [key,el] of Object.entries(fields)) el.value = p[key];
+  const original = builtin.find(item=>item.code===selected);
+  byId('kind').textContent = original ? '内置 Profile' : '自定义 Profile';
+  byId('reset').hidden = !original;
+  editing(false); update();
+}
+function update() {
+  byId('save').disabled = !fields.name.value.trim() || !fields.prompt.value.trim() || !dirty();
+  byId('preview').disabled = dirty();
+  byId('status').textContent = dirty() ? '有未保存的修改' : '';
+}
+for (const el of Object.values(fields)) el.addEventListener('input', update);
+byId('edit').onclick = () => editing(fields.prompt.hidden);
+byId('profiles').onchange = e => {
+  if (dirty() && !confirm('放弃未保存的修改并切换 Profile？')) { e.target.value = selected; return; }
+  selected = e.target.value; refresh();
+};
+byId('save').onclick = () => { saved.set(selected,draft()); refresh(); persist('Profile 已保存到本地参考稿'); };
+byId('reset').onclick = () => { fields.prompt.value = builtin.find(p=>p.code===selected).prompt; editing(false); update(); };
+byId('preview').onclick = () => { byId('preview-text').textContent = saved.get(selected).prompt; byId('preview-dialog').showModal(); };
+byId('close-preview').onclick = () => byId('preview-dialog').close();
+byId('copy').onclick = () => {
+  let suffix = 1;
+  while (saved.has(selected+'-copy-'+suffix)) suffix++;
+  byId('new-code').value = selected+'-copy-'+suffix;
+  byId('new-name').value = fields.name.value+' 副本';
+  byId('new-code').setCustomValidity(''); byId('new-name').setCustomValidity('');
+  byId('copy-dialog').showModal();
+};
+byId('cancel-copy').onclick = () => byId('copy-dialog').close();
+for (const id of ['new-name','new-code']) byId(id).oninput = e => e.target.setCustomValidity('');
+byId('copy-form').onsubmit = e => {
+  e.preventDefault();
+  const code = byId('new-code').value, name = byId('new-name').value.trim();
+  if (!name) { byId('new-name').setCustomValidity('请输入名称'); byId('new-name').reportValidity(); return; }
+  if (saved.has(code)) { byId('new-code').setCustomValidity('该编码已存在'); byId('new-code').reportValidity(); return; }
+  if (!fields.prompt.value.trim()) { byId('copy-dialog').close(); editing(true); byId('status').textContent='请填写审查重点'; return; }
+  saved.set(code,{...draft(),code,name}); selected = code;
+  byId('copy-dialog').close(); refresh(); persist('已在本地参考稿创建副本');
+};
+refresh();
+</script>
+</body>
+</html>

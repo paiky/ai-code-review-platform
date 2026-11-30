@@ -93,7 +93,7 @@ import MuiSelect from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import MuiTypography from '@mui/material/Typography';
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Prism from 'prismjs';
 import 'prismjs/components/prism-bash';
 import 'prismjs/components/prism-java';
@@ -107,6 +107,7 @@ import 'prismjs/components/prism-typescript';
 import 'prismjs/components/prism-yaml';
 import SeverityPolicySettings from './SeverityPolicySettings.jsx';
 import { fetchApi, riskColor, statusColor } from './api.js';
+import { formatDateTime, parseEventTime } from './dateTime.js';
 import AutoFixProgress from './AutoFixProgress.jsx';
 import ReviewMemoryPage from './reviewMemory/ReviewMemoryPage.jsx';
 import ReviewMemorySummary from './reviewMemory/ReviewMemorySummary.jsx';
@@ -155,7 +156,7 @@ import {
   shouldAnimateReview,
   visibleReviewJourneyStages
 } from './reviewJourneyPresentation.js';
-import { buildReviewExecutionPresentation } from './reviewExecutionPresentation.js';
+import { buildFinalResponse, buildReviewExecutionPresentation } from './reviewExecutionPresentation.js';
 import { traceRetrievalReason } from './safeTracePresentation.js';
 import {
   buildTerminalReviewResultPresentation,
@@ -1837,38 +1838,45 @@ function TaskWorkspaceShell({ title, description, actions, children, leading, me
   );
 }
 
-function TaskList({ onOpen }) {
+function TaskListPage() {
+  const location = useLocation();
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [projects, setProjects] = useState([]);
-  const [projectId, setProjectId] = useState(null);
-  const [targetType, setTargetType] = useState(null);
-  const [triggerType, setTriggerType] = useState(null);
-  const [reviewStatuses, setReviewStatuses] = useState([]);
+  const [filters, setFilters] = useState({ reviewStatuses: [] });
+  const requestId = useRef(0);
   const [tasks, setTasks] = useState([]);
   const [pagination, setPagination] = useState({ pageNo: 1, pageSize: 20, total: 0 });
   const [error, setError] = useState(null);
 
   const load = async (next = {}) => {
+    const id = ++requestId.current;
+    const active = next.filters || filters;
     const pageNo = next.pageNo ?? pagination.pageNo;
     const pageSize = next.pageSize ?? pagination.pageSize;
     setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams({ pageNo, pageSize });
-      if (keyword.trim()) params.set('keyword', keyword.trim());
-      if (projectId) params.set('projectId', projectId);
-      if (targetType) params.set('targetType', targetType);
-      if (triggerType) params.set('triggerType', triggerType);
-      reviewStatuses.forEach(value => params.append('reviewStatus', value));
+      for (const key of ['keyword', 'projectId', 'targetType', 'triggerType']) {
+        if (active[key]) params.set(key, active[key]);
+      }
+      active.reviewStatuses.forEach(value => params.append('reviewStatus', value));
       const data = await fetchApi(`/api/review-tasks?${params.toString()}`);
+      if (id !== requestId.current) return;
       setTasks(data.items || []);
       setPagination({ pageNo: data.pageNo, pageSize: data.pageSize, total: data.total });
     } catch (err) {
-      setError(err.message);
+      if (id === requestId.current) setError(err.message);
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
+  };
+
+  const applyFilters = (patch = {}) => {
+    const next = { ...filters, keyword: keyword.trim(), ...patch };
+    setFilters(next);
+    load({ pageNo: 1, filters: next });
   };
 
   useEffect(() => {
@@ -1884,82 +1892,101 @@ function TaskList({ onOpen }) {
   );
 
   const columns = [
-    { title: 'ID', dataIndex: 'id', width: 64 },
-    { title: '项目', dataIndex: 'projectName', width: 170, ellipsis: true },
+    { title: 'ID', dataIndex: 'id', width: 60, className: 'task-list-number' },
+    { title: '项目', dataIndex: 'projectName', width: 166, render: name => <span className="task-list-project" title={name}>{name || '-'}</span> },
     {
       title: '作者',
-      width: 90,
+      width: 70,
       ellipsis: true,
-      render: (_, row) => <Text ellipsis>{row.authorName || row.authorUsername || '-'}</Text>
+      render: (_, row) => row.authorName || row.authorUsername || '-'
     },
-    { title: '端类型', dataIndex: 'targetType', width: 96, render: value => <Tag>{targetTypeLabel(value)}</Tag> },
-    { title: '类型', dataIndex: 'triggerType', width: 76, render: value => <Tag>{taskTypeLabel(value)}</Tag> },
-    { title: '分支', width: 175, ellipsis: true, render: (_, row) => <Text ellipsis>{taskListBranchText(row)}</Text> },
-    { title: '状态', dataIndex: 'reviewStatus', width: 95, render: value => <Tag color={taskReviewStatusColor(value)}>{taskReviewStatusLabel(value)}</Tag> },
-    { title: '风险点', dataIndex: 'riskItemCount', width: 72, render: value => value ?? 0 },
-    { title: '创建时间', dataIndex: 'createdAt', width: 190, ellipsis: true, render: formatDateTime },
-    { title: '操作', width: 70, render: (_, row) => <Button type="link" onClick={() => onOpen(row.id)}>详情</Button> }
+    { title: '端类型', dataIndex: 'targetType', width: 82, render: targetTypeLabel },
+    { title: '类型', dataIndex: 'triggerType', width: 56, render: taskTypeLabel },
+    { title: '分支', width: 222, render: (_, row) => (
+      <span className="task-list-branch" title={taskListBranchText(row)}>
+        {row.triggerType === 'GITLAB_PUSH_WEBHOOK' && '推送分支：'}
+        <span>{row.sourceBranch || '-'}</span>
+        {row.triggerType !== 'GITLAB_PUSH_WEBHOOK' && <> → <span>{row.targetBranch || '-'}</span></>}
+      </span>
+    ) },
+    { title: '状态', dataIndex: 'reviewStatus', width: 98, render: value => <Tag className="task-list-status" color={taskReviewStatusColor(value)}>{taskReviewStatusLabel(value)}</Tag> },
+    { title: '风险点', dataIndex: 'riskItemCount', width: 68, align: 'center', className: 'task-list-number',
+      render: value => value > 0 ? <strong className="task-list-risk">{value}</strong> : value ?? 0 },
+    { title: '创建时间', dataIndex: 'createdAt', width: 145, className: 'task-list-number', render: value => {
+      const full = formatDateTime(value);
+      return full === '-' ? '-' : <time dateTime={value} title={full} aria-label={full}>{full.slice(5, 19)}</time>;
+    } },
+    { title: '操作', width: 73, render: (_, row) => (
+      <Link to={`/tasks/${row.id}`} state={{ from: currentRoute(location) }} aria-label={`任务 ${row.id} 详情`}>详情</Link>
+    ) }
   ];
 
   return (
     <TaskWorkspaceShell>
-      <Paper variant="outlined" sx={{ p: { xs: 1.5, md: 2 }, borderRadius: 1, backgroundColor: '#ffffff' }}>
-        <Space wrap className="task-filter-bar">
+      <section className="task-list-panel" aria-label="任务列表">
+        <form className="task-list-filters" aria-label="任务筛选" onSubmit={event => { event.preventDefault(); applyFilters(); }}>
           <Select
             allowClear
             showSearch
             optionFilterProp="label"
-            className="task-filter-select"
+            aria-label="项目"
             placeholder="项目"
-            value={projectId}
+            value={filters.projectId}
             options={projectOptions}
-            onChange={value => setProjectId(value || null)}
+            onChange={value => applyFilters({ projectId: value })}
           />
           <Select
             allowClear
-            className="task-filter-select"
+            aria-label="端类型"
             placeholder="端类型"
-            value={targetType}
+            value={filters.targetType}
             options={TARGET_TYPE_OPTIONS}
-            onChange={value => setTargetType(value || null)}
+            onChange={value => applyFilters({ targetType: value })}
           />
           <Select
             allowClear
-            className="task-filter-select"
+            aria-label="类型"
             placeholder="类型"
-            value={triggerType}
+            value={filters.triggerType}
             options={TASK_TRIGGER_TYPE_OPTIONS}
-            onChange={value => setTriggerType(value || null)}
+            onChange={value => applyFilters({ triggerType: value })}
           />
           <Select
             allowClear
             mode="multiple"
-            className="task-filter-select"
+            aria-label="审查状态"
+            maxTagCount="responsive"
             placeholder="审查状态"
-            value={reviewStatuses}
+            value={filters.reviewStatuses}
             options={TASK_REVIEW_STATUS_OPTIONS}
-            onChange={value => setReviewStatuses(value || [])}
+            onChange={value => applyFilters({ reviewStatuses: value })}
           />
           <Input
             allowClear
             prefix={<SearchOutlined />}
+            className="task-list-search"
+            aria-label="项目、分支或任务"
             placeholder="项目、分支或任务"
             value={keyword}
             onChange={event => setKeyword(event.target.value)}
-            onPressEnter={() => load({ pageNo: 1 })}
           />
-          <Button type="primary" onClick={() => load({ pageNo: 1 })}>搜索</Button>
-        </Space>
-      </Paper>
-      {error && <Alert className="section-gap" type="error" showIcon message={error} />}
-      <Paper variant="outlined" sx={{ p: { xs: 1.5, md: 2 }, borderRadius: 1, backgroundColor: '#ffffff' }}>
+          <Button type="primary" htmlType="submit">搜索</Button>
+        </form>
+        {error && <Alert type="error" showIcon title={error} />}
         <Table
           rowKey="id"
           loading={loading}
           columns={columns}
           dataSource={tasks}
           tableLayout="fixed"
-          scroll={{ x: 1250 }}
+          scroll={{ x: 1040 }}
+          locale={{ emptyText: error ? '加载失败' : filters.projectId || filters.targetType || filters.triggerType || filters.keyword || filters.reviewStatuses.length
+            ? <Space>没有符合条件的任务<Button type="link" onClick={() => {
+              setKeyword('');
+              const cleared = { reviewStatuses: [] };
+              setFilters(cleared);
+              load({ pageNo: 1, filters: cleared });
+            }}>清除筛选</Button></Space> : '暂无任务' }}
           pagination={{
             current: pagination.pageNo,
             pageSize: pagination.pageSize,
@@ -1968,7 +1995,7 @@ function TaskList({ onOpen }) {
             onChange: (pageNo, pageSize) => load({ pageNo, pageSize })
           }}
         />
-      </Paper>
+      </section>
     </TaskWorkspaceShell>
   );
 }
@@ -2703,36 +2730,6 @@ function progressStepDescription(event) {
     default:
       return event?.message || '-';
   }
-}
-
-function parseEventTime(value) {
-  if (!value) return null;
-  const normalized = String(value).includes('T') ? value : String(value).replace(' ', 'T');
-  const hasExplicitTimezone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(normalized);
-  const timestamp = new Date(hasExplicitTimezone ? normalized : `${normalized}Z`).getTime();
-  return Number.isNaN(timestamp) ? null : timestamp;
-}
-
-const EAST_EIGHT_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23'
-});
-
-function formatDateTime(value) {
-  const timestamp = parseEventTime(value);
-  if (timestamp == null) return '-';
-  const parts = Object.fromEntries(
-    EAST_EIGHT_TIME_FORMATTER.formatToParts(new Date(timestamp))
-      .filter(part => part.type !== 'literal')
-      .map(part => [part.type, part.value])
-  );
-  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} UTC+8`;
 }
 
 function formatDuration(seconds) {
@@ -4422,29 +4419,6 @@ function StageAlertPopoverContent({ stage }) {
   );
 }
 
-function contextRepositoryStatusLabel(status) {
-  const labels = {
-    PREPARED: '已准备',
-    WORKTREE_MISSING: '工作区不可用',
-    UNAVAILABLE: '不可用',
-    DISABLED: '未启用',
-    FAILED: '不可用'
-  };
-  return labels[status] || '历史任务未记录';
-}
-
-function contextRetrieverStatusLabel(status) {
-  const labels = {
-    COMPLETED: '已完成',
-    SUCCESS: '已完成',
-    UNAVAILABLE: '不可用',
-    FAILED: '不可用',
-    SKIPPED: '已跳过',
-    DISABLED: '未启用'
-  };
-  return labels[status] || '历史任务未记录';
-}
-
 function safeCountTags(items, emptyText = '历史任务未记录') {
   const source = Array.isArray(items) ? items : [];
   if (source.length === 0) return <Text type="secondary">{emptyText}</Text>;
@@ -4457,153 +4431,11 @@ function safeCountTags(items, emptyText = '历史任务未记录') {
   );
 }
 
-function ContextStageDrawerDetails({ details }) {
-  const navigate = useNavigate();
-  const location = useLocation();
+function ContextStageDrawerDetails({ details, modular = false }) {
   if (!details?.hasReliableRecord) return null;
-  const contextPack = details.contextPack || {};
   const fileRules = details.fileRules;
-  const repository = details.repository || {};
-  const planner = details.planner || {};
-  const retriever = details.retriever || {};
-  const requestedContext = details.requestedContext || {};
-  const budgetCuts = details.budgetCuts || {};
-  const refinement = details.refinement || {};
-  const ruleGaps = details.ruleGaps || {};
-  const hasValues = (...values) => values.some(value => Array.isArray(value) ? value.length > 0 : value != null);
-  const sections = [
-    { recorded: contextPack.built || hasValues(contextPack.truncated, contextPack.changedFileCount), content: (
-      <section key="context-pack">
-        <Title level={5}>Context Pack 摘要</Title>
-        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-          <Descriptions.Item label="构建记录">
-            {contextPack.built ? <Tag color="green">已记录</Tag> : <Tag>历史任务未记录</Tag>}
-          </Descriptions.Item>
-          <Descriptions.Item label="预算状态">
-            {contextPack.truncated === null
-              ? '历史任务未记录'
-              : contextPack.truncated
-                ? <Tag color="orange">发生裁剪</Tag>
-                : <Tag>未裁剪</Tag>}
-          </Descriptions.Item>
-          <Descriptions.Item label="变更文件">{countText(contextPack.changedFileCount)}</Descriptions.Item>
-        </Descriptions>
-      </section>
-    ) },
-    { recorded: hasValues(...Object.values(repository), ...Object.values(planner), ...Object.values(retriever)), content: (
-      <section key="retrieval">
-        <Title level={5}>本地仓库与 Planner / Retriever</Title>
-        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-          <Descriptions.Item label="本地仓库">
-            <Tag color={repository.status === 'PREPARED' ? 'green' : repository.status ? 'orange' : 'default'}>
-              {contextRepositoryStatusLabel(repository.status)}
-            </Tag>
-          </Descriptions.Item>
-          <Descriptions.Item label="本地能力">
-            {repository.enabled === null ? '历史任务未记录' : repository.enabled ? '已启用' : '未启用'}
-          </Descriptions.Item>
-          <Descriptions.Item label="Planner 端类型">{planner.targetType || '历史任务未记录'}</Descriptions.Item>
-          <Descriptions.Item label="检测语言">
-            {(planner.detectedLanguages || []).join('、') || '历史任务未记录'}
-          </Descriptions.Item>
-          <Descriptions.Item label="Planner Signal">{countText(planner.signalCount)}</Descriptions.Item>
-          <Descriptions.Item label="Retriever">
-            <Tag color={retriever.status === 'COMPLETED' || retriever.status === 'SUCCESS' ? 'green' : retriever.status ? 'orange' : 'default'}>
-              {contextRetrieverStatusLabel(retriever.status)}
-            </Tag>
-          </Descriptions.Item>
-          <Descriptions.Item label="检索请求">{countText(retriever.requestCount)}</Descriptions.Item>
-          <Descriptions.Item label="命中文件">{countText(retriever.matchedFileCount)}</Descriptions.Item>
-          <Descriptions.Item label="注入片段">{countText(retriever.includedSnippetCount)}</Descriptions.Item>
-          <Descriptions.Item label="Signal 类型" span={{ xs: 1, md: 2 }}>
-            {safeCountTags(planner.signalTypeCounts)}
-          </Descriptions.Item>
-          <Descriptions.Item label="暂不支持 Signal" span={{ xs: 1, md: 2 }}>
-            {safeCountTags(planner.unsupportedSignalTypeCounts, '无可靠缺口记录')}
-          </Descriptions.Item>
-        </Descriptions>
-      </section>
-    ) },
-    { recorded: hasValues(...Object.values(requestedContext)), content: (
-      <section key="requested-context">
-        <Title level={5}>Requested Context 可用性</Title>
-        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-          <Descriptions.Item label="可用">{countText(requestedContext.available)}</Descriptions.Item>
-          <Descriptions.Item label="不可用">{countText(requestedContext.unavailable)}</Descriptions.Item>
-        </Descriptions>
-        {(requestedContext.items || []).length > 0 && (
-          <div className="review-stage-safe-list">
-            {requestedContext.items.map(item => (
-              <div className="review-stage-safe-row" key={item.type}>
-                <Text strong>{item.type}</Text>
-                <Space size={4} wrap>
-                  <Tag color={item.available ? 'green' : 'orange'}>
-                    {item.available ? '可用' : '不可用'}
-                  </Tag>
-                  {item.signalCount !== null && <Tag>Signal {item.signalCount}</Tag>}
-                  {item.priority && <Tag>{item.priority}</Tag>}
-                  {item.reasonCode && <Tag>{item.reasonCode}</Tag>}
-                </Space>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-    ) },
-    { recorded: hasValues(...Object.values(budgetCuts)), content: (
-      <section key="budget">
-        <Title level={5}>预算裁剪和未注入证据</Title>
-        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-          <Descriptions.Item label="裁剪状态">
-            {budgetCuts.truncated === null
-              ? '历史任务未记录'
-              : budgetCuts.truncated
-                ? <Tag color="orange">发生裁剪</Tag>
-                : <Tag>未裁剪</Tag>}
-          </Descriptions.Item>
-          <Descriptions.Item label="变更文件排除">{countText(budgetCuts.changedFilesExcluded)}</Descriptions.Item>
-          <Descriptions.Item label="同文件片段裁剪">{countText(budgetCuts.sameFileSourceSnippetsRemoved)}</Descriptions.Item>
-          <Descriptions.Item label="引用片段裁剪">{countText(budgetCuts.localReferenceSnippetsRemoved)}</Descriptions.Item>
-          <Descriptions.Item label="未注入证据">{countText(budgetCuts.notInjectedEvidenceCount)}</Descriptions.Item>
-          <Descriptions.Item label="涉及命中文件">{countText(budgetCuts.matchedFileCount)}</Descriptions.Item>
-          <Descriptions.Item label="裁剪片段合计">{countText(budgetCuts.cutSnippetCount)}</Descriptions.Item>
-          <Descriptions.Item label="受保护 Signal" span={{ xs: 1, md: 2 }}>
-            {(budgetCuts.protectedSignalTypes || []).join('、') || '历史任务未记录'}
-          </Descriptions.Item>
-        </Descriptions>
-      </section>
-    ) },
-    { recorded: hasValues(...Object.values(refinement)), content: (
-      <section key="refinement">
-        <Title level={5}>Finding 级补证据摘要</Title>
-        <Descriptions size="small" column={{ xs: 1, md: 3 }}>
-          <Descriptions.Item label="记录">{countText(refinement.total)}</Descriptions.Item>
-          <Descriptions.Item label="完成">{countText(refinement.completed)}</Descriptions.Item>
-          <Descriptions.Item label="失败">{countText(refinement.failed)}</Descriptions.Item>
-        </Descriptions>
-        <Text type="secondary">具体补证据结果与操作继续位于对应 Finding 内，不覆盖原 Review 结果。</Text>
-      </section>
-    ) },
-    { recorded: hasValues(...Object.values(ruleGaps)), content: (
-      <section key="rule-gaps">
-        <div className="review-stage-section-heading">
-          <div>
-            <Title level={5}>规则缺口诊断</Title>
-            <Text type="secondary">当前安全缺口计数 {countText(ruleGaps.total)}</Text>
-          </div>
-          <Button
-            size="small"
-            icon={<FileSearchOutlined />}
-            onClick={() => navigate(RULE_GAPS_ROUTE, { state: { from: currentRoute(location) } })}
-          >
-            打开规则缺口诊断
-          </Button>
-        </div>
-        {safeCountTags(ruleGaps.typeCounts, '本次未记录规则缺口类型')}
-      </section>
-    ) },
-  ];
-  const missing = sections.filter(section => !section.recorded);
+  const repositoryUnavailable = ['FAILED', 'UNAVAILABLE', 'WORKTREE_MISSING'].includes(details.repository?.status);
+  if (!fileRules && !repositoryUnavailable && details.detailState === 'AVAILABLE') return null;
   return (
     <Space orientation="vertical" size="large" className="full-width review-stage-domain-details">
       {details.detailState !== 'AVAILABLE' && (
@@ -4614,13 +4446,17 @@ function ContextStageDrawerDetails({ details }) {
           description="仅保留可由阶段事件可靠确认的固定状态；未补造上下文、时间或执行结果。"
         />
       )}
+      {repositoryUnavailable && (
+        <Alert type="warning" showIcon title={details.repository.status === 'WORKTREE_MISSING'
+          ? '本地仓库工作区缺失' : '本地仓库不可用'} />
+      )}
       {fileRules && (
-        <section>
+        <section className={modular ? 'review-inline-rules' : undefined}>
           <Title level={5}>
             {fileRules.defaultFallback ? '回退默认文件规则'
               : fileRules.groupFallback ? '入队备用文件规则' : '文件审查规则'}
           </Title>
-          <Descriptions size="small" column={{ xs: 1, md: 2 }}>
+          <Descriptions size="small" column={modular ? { xs: 1, md: 3 } : { xs: 1, md: 2 }}>
             <Descriptions.Item label="规则版本">
               <Text title={fileRules.catalogVersion} code>{fileRules.catalogVersion.slice(0, 12)}</Text>
             </Descriptions.Item>
@@ -4644,20 +4480,13 @@ function ContextStageDrawerDetails({ details }) {
           </Descriptions>
         </section>
       )}
-      {sections.filter(section => section.recorded).map(section => section.content)}
-      {missing.length > 0 && (
-        <details className="review-execution-disclosure">
-          <summary>未记录字段（{missing.length} 组）</summary>
-          <div className="review-group-details">{missing.map(section => section.content)}</div>
-        </details>
-      )}
     </Space>
   );
 }
 
 const preflightDetailColumns = { xs: 1, sm: 2, md: 2, lg: 2, xl: 2, xxl: 2 };
 
-function PreflightStageDrawerDetails({ details, running, onRun }) {
+function PreflightStageDrawerDetails({ details, running, onRun, taskOnly = false }) {
   const auto = details?.auto || null;
   const taskLatest = details?.taskLatest || null;
   const AutoSection = auto ? 'section' : 'details';
@@ -4688,19 +4517,19 @@ function PreflightStageDrawerDetails({ details, running, onRun }) {
             <div><dt>命中</dt><dd>{countText(taskLatest.findingCount)}</dd></div>
             <div><dt>耗时</dt><dd>{formatJourneyDuration(taskLatest.durationMs)}</dd></div>
           </dl>
-          <Descriptions size="small" column={preflightDetailColumns}>
+          <Descriptions size="small" column={taskOnly ? { xs: 1, md: 2, xl: 4 } : preflightDetailColumns}>
             <Descriptions.Item label="检查类型">{taskLatest.checkType || '历史任务未记录'}</Descriptions.Item>
             <Descriptions.Item label="记录来源">{taskLatest.trigger || '历史任务未记录'}</Descriptions.Item>
             <Descriptions.Item label="输入新鲜度">{taskLatest.freshness || '历史任务未记录'}</Descriptions.Item>
             <Descriptions.Item label="扫描范围">{taskLatest.scope || '历史任务未记录'}</Descriptions.Item>
-            <Descriptions.Item label="完成时间" span="filled">{formatDateTime(taskLatest.finishedAt)}</Descriptions.Item>
+            <Descriptions.Item label="完成时间" span="filled">{taskOnly ? <ReviewClock value={taskLatest.finishedAt} /> : formatDateTime(taskLatest.finishedAt)}</Descriptions.Item>
             <Descriptions.Item label="规则命中摘要" span="filled">
               {safeCountTags(taskLatest.ruleTypeCounts, '无命中或历史任务未记录')}
             </Descriptions.Item>
           </Descriptions>
         </>
       )}
-      <Text type="secondary">手动运行仅更新任务级记录。</Text>
+      {onRun && <Text type="secondary">手动运行仅更新任务级记录。</Text>}
     </section>
   );
   const autoCheck = (
@@ -4755,7 +4584,7 @@ function PreflightStageDrawerDetails({ details, running, onRun }) {
   );
   return (
     <div className="review-preflight-details">
-      {auto && !taskLatest ? <>{autoCheck}{taskCheck}</> : <>{taskCheck}{autoCheck}</>}
+      {taskOnly ? taskCheck : auto && !taskLatest ? <>{autoCheck}{taskCheck}</> : <>{taskCheck}{autoCheck}</>}
     </div>
   );
 }
@@ -4881,29 +4710,33 @@ function SafeTraceEventList({ events }) {
   );
 }
 
-function SafeTraceQuota({ summary }) {
+function SafeTraceQuota({ summary, withHeading = false }) {
   const source = summary || {};
   const rows = [
     ['工具调用', source.toolCallsUsed, source.toolCallsLimit],
     ['证据调用累计', source.evidenceCallsUsed, source.evidenceCallsLimit],
-    ['源码返回', source.sourceBytesUsed, source.sourceBytesLimit, ' bytes'],
     ['模型回合', source.modelTurnsUsed, source.modelTurnsLimit],
+    ['源码返回', source.sourceBytesUsed, source.sourceBytesLimit, ' bytes'],
     ['提交尝试', source.submitAttempts, source.submitAttemptLimit]
   ].filter(([, used, limit]) => used !== undefined || limit !== undefined);
-  return rows.length === 0 ? (
-    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有可可靠展示的运行配额" />
-  ) : (
-    <dl className="safe-trace-quota-grid">
-      {rows.map(([label, used, limit, suffix = '']) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>
-            {used === undefined ? '已用未记录' : `${used}${suffix}`}
-            {limit === undefined ? '' : ` / ${limit}${suffix}`}
-          </dd>
-        </div>
-      ))}
-    </dl>
+  if (!rows.length) {
+    return withHeading ? null : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有可可靠展示的运行配额" />;
+  }
+  return (
+    <>
+      {withHeading && <Text strong>运行配额</Text>}
+      <dl className="safe-trace-quota-grid">
+        {rows.map(([label, used, limit, suffix = '']) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              {used === undefined ? '已用未记录' : `${groupCountText(used)}${suffix}`}
+              {limit === undefined ? '' : ` / ${groupCountText(limit)}${suffix}`}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </>
   );
 }
 
@@ -4954,13 +4787,20 @@ function AgentSafeTraceDetails({ safeTrace }) {
   );
 }
 
-function ReviewExecutionEvents({ events }) {
+function ReviewClock({ value }) {
+  const full = formatDateTime(value);
+  if (full === '-') return '—';
+  return <time dateTime={value} title={full} aria-label={full}>{full.split(' ')[1]}</time>;
+}
+
+function ReviewExecutionEvents({ events, timeline = false }) {
   return (
-    <ul className="review-execution-events">
+    <ul className={timeline ? "review-record-timeline" : "review-execution-events"}>
       {events.map(event => (
         <li key={event.id ?? [event.phase, event.createdAt, event.level].join(':')}>
           <Text>{event.safeLabel}</Text>
-          {event.createdAt && <Text type="secondary">{formatDateTime(event.createdAt)}</Text>}
+          {event.createdAt && (timeline ? <ReviewClock value={event.createdAt} />
+            : <Text type="secondary">{formatDateTime(event.createdAt)}</Text>)}
           {['ERROR', 'WARN', 'WARNING'].includes(event.level) && (
             <Tag color={event.level === 'ERROR' ? 'red' : 'orange'}>
               {safeProgressLevelLabel(event.level)}
@@ -5145,91 +4985,93 @@ const groupReviewReasons = {
   AGENT_MR_DIFF_TOO_LARGE: '历史 Diff 超过材料上限', AGENT_MR_WORKTREE_MISMATCH: '工作树与历史提交不一致'
 };
 
-function GroupReviewRequestMetrics({ item }) {
+function groupCountText(value) {
+  return Number.isSafeInteger(value) ? value.toLocaleString('en-US') : '—';
+}
+
+function GroupRequestNotes({ item }) {
+  return <>
+    {Number.isSafeInteger(item.compressionBeforeTokens) && (
+      <Tag color="purple">压缩 {item.compressionBeforeTokens} → {item.compressionAfterTokens} Token</Tag>
+    )}
+    {item.finalSubmission && <Tag color="gold">收尾提交</Tag>}
+  </>;
+}
+
+function GroupPassStep({ title, status, started, duration, request, reason, children }) {
   return (
-    <>
-      {Number.isSafeInteger(item.contextTokens) && <Tag>上下文估算 {item.contextTokens} Token</Tag>}
-      {Number.isSafeInteger(item.inputTokens) && <Tag>输入 {item.inputTokens} Token</Tag>}
-      {Number.isSafeInteger(item.outputTokens) && <Tag>输出 {item.outputTokens} Token</Tag>}
-      {Number.isSafeInteger(item.requestMs) && <Tag>{formatJourneyDuration(item.requestMs)}</Tag>}
-      {Number.isSafeInteger(item.compressionBeforeTokens) && (
-        <Tag color="purple">压缩 {item.compressionBeforeTokens} → {item.compressionAfterTokens} Token</Tag>
-      )}
-      {item.finalSubmission && <Tag color="gold">收尾提交</Tag>}
-    </>
+    <section className="review-pass-step" data-skipped={status === '跳过'}>
+      <div className="review-pass-heading">
+        <Text strong>{title}</Text><Tag>{status}</Tag>
+        {Number.isSafeInteger(started) && <ReviewClock value={new Date(started).toISOString()} />}
+        <div className="review-pass-values">
+          {duration != null && <Text>{duration}</Text>}
+          {request?.turn != null && <span>第 {request.turn} 轮</span>}
+          {Number.isSafeInteger(request?.contextTokens) && <span>估算 {groupCountText(request.contextTokens)}</span>}
+          {Number.isSafeInteger(request?.inputTokens) && <span>入 {groupCountText(request.inputTokens)}</span>}
+          {Number.isSafeInteger(request?.outputTokens) && <span>出 {groupCountText(request.outputTokens)}</span>}
+          {request && <GroupRequestNotes item={request} />}
+          {reason && <span>{reason}</span>}
+        </div>
+      </div>
+      {children}
+    </section>
   );
 }
 
 function AgentGroupPassProgress({ pass, groupStatus }) {
   const turns = safeArray(pass.turns);
-  const findings = safeArray(pass.findings);
-  const latestTurn = turns.at(-1);
   const check = pass.factCheck;
-  const anchorProgress = pass.anchorProgress;
+  const anchor = pass.anchorProgress;
   const stageLabel = status => groupStageLabel(status, groupStatus);
+  const findings = safeArray(pass.findings).map(finding => (
+    <article className="review-pass-finding" key={finding.findingNo}>
+      <Space wrap size={6}>
+        {pass.reviewStatus === 'FAILED' && <Tag>中断前的候选</Tag>}
+        {finding.severity && <Tag color={severityColor(finding.severity)}>{severityLabel(finding.severity)}</Tag>}
+        <Text strong>{finding.title || `Finding ${finding.findingNo}`}</Text>
+        <FindingAnchor anchor={finding.anchor} />
+        <Tag>{FACT_CHECK_STATUS_LABELS[finding.verdict || finding.status]
+          || (finding.status === 'PENDING' && groupStatus === 'CANCELLED' ? '复核已取消' : stageLabel(finding.status))}</Tag>
+      </Space>
+      {finding.filePath && <code>{finding.filePath}{finding.startLine ? `:${finding.startLine}` : ''}</code>}
+      {finding.reason && <Text type="secondary">{finding.reason === 'TOKEN_BUDGET'
+        ? '复核上下文超过阈值' : FACT_CHECK_REASON_LABELS[finding.reason] || finding.reason}</Text>}
+    </article>
+  ));
   return (
-    <div className="review-execution-summary">
-      <div className="review-group-pass-metrics">
-        <Text strong>{groupPassLabel(pass.passNo)}</Text>
-        <Tag>{stageLabel(pass.reviewStatus)}</Tag>
-        {Number.isSafeInteger(pass.reviewStartedAtMs) && (
-          <Text type="secondary">开始于 {formatDateTime(new Date(pass.reviewStartedAtMs).toISOString())}</Text>
+    <div className="review-pass-timeline">
+      <GroupPassStep title={groupPassLabel(pass.passNo)} status={stageLabel(pass.reviewStatus)}
+        started={pass.reviewStartedAtMs} duration={pass.reviewDurationMs == null ? null : formatJourneyDuration(pass.reviewDurationMs)}
+        request={turns.at(-1)} reason={groupReviewReasons[pass.reviewReason] || pass.reviewReason}>
+        {turns.length > 0 && (
+          <details className="review-turns" open={pass.passNo === 1}>
+            <summary>模型轮次记录（{turns.length}）</summary>
+            <div className="review-turns-scroll">
+              <table aria-label={groupPassLabel(pass.passNo) + '模型轮次'}>
+                <thead><tr>{['轮次', '状态', '上下文估算', '输入', '输出', '耗时'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+                <tbody>{turns.map(turn => (
+                  <tr key={turn.turn}>
+                    <th scope="row">第 {turn.turn} 轮</th>
+                    <td>{stageLabel(turn.status)} <GroupRequestNotes item={turn} /></td>
+                    <td>{groupCountText(turn.contextTokens)}</td><td>{groupCountText(turn.inputTokens)}</td>
+                    <td>{groupCountText(turn.outputTokens)}</td><td>{formatJourneyDuration(turn.requestMs)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </details>
         )}
-        {Number.isSafeInteger(pass.reviewDurationMs) && <Tag>{formatJourneyDuration(pass.reviewDurationMs)}</Tag>}
-        {pass.reviewReason && <Tag>{groupReviewReasons[pass.reviewReason] || pass.reviewReason}</Tag>}
-        {latestTurn && <Tag color="blue">第 {latestTurn.turn} 轮</Tag>}
-        {latestTurn && <GroupReviewRequestMetrics item={latestTurn} />}
-      </div>
-      {turns.length > 0 && (
-        <details className="review-execution-disclosure">
-          <summary>模型轮次记录（{turns.length}）</summary>
-          <div className="review-execution-summary">
-            {turns.map(turn => (
-              <div className="review-group-pass-metrics" key={turn.turn}>
-                <Text>第 {turn.turn} 轮</Text>
-                <Tag>{stageLabel(turn.status)}</Tag>
-                <GroupReviewRequestMetrics item={turn} />
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
-      {anchorProgress && (
-        <Space wrap>
-          <Text strong>原文定位</Text>
-          <Tag>{stageLabel(anchorProgress.status)}</Tag>
-          {Number.isSafeInteger(anchorProgress.durationMs) && (
-            <Tag>等待 {anchorProgress.durationMs} ms</Tag>
-          )}
-        </Space>
-      )}
-      {check && (
-        <div className="review-group-pass-metrics">
-          <Text strong>{groupPassLabel(pass.passNo, true)}</Text>
-          <Tag>{stageLabel(check.status)}</Tag>
-          {Number.isSafeInteger(check.startedAtMs) && (
-            <Text type="secondary">开始于 {formatDateTime(new Date(check.startedAtMs).toISOString())}</Text>
-          )}
-          {check.turn === 1 && <Tag>第 1 轮</Tag>}
-          {Number.isSafeInteger(check.durationMs) && <Tag>{formatJourneyDuration(check.durationMs)}</Tag>}
-          <GroupReviewRequestMetrics item={check} />
-          {check.reason === 'NO_SUBMITTED_CANDIDATES' && <Text type="secondary">本遍中断前未提交候选问题</Text>}
-          {check.reason === 'NO_NEW_FINDINGS' && <Text type="secondary">本遍无新增问题</Text>}
-        </div>
-      )}
-      {findings.map(finding => (
-        <Space wrap key={finding.findingNo}>
-          {pass.reviewStatus === 'FAILED' && <Tag>中断前的候选</Tag>}
-          {finding.severity && <Tag color={severityColor(finding.severity)}>{severityLabel(finding.severity)}</Tag>}
-          <Text>{finding.title || `Finding ${finding.findingNo}`}</Text>
-          {finding.filePath && <Text type="secondary">{finding.filePath}{finding.startLine ? `:${finding.startLine}` : ''}</Text>}
-          <FindingAnchor anchor={finding.anchor} />
-          <Tag>{FACT_CHECK_STATUS_LABELS[finding.verdict || finding.status]
-            || (finding.status === 'PENDING' && groupStatus === 'CANCELLED' ? '复核已取消' : stageLabel(finding.status))}</Tag>
-          {finding.reason && <Text type="secondary">{finding.reason === 'TOKEN_BUDGET'
-            ? '复核上下文超过阈值' : FACT_CHECK_REASON_LABELS[finding.reason] || finding.reason}</Text>}
-        </Space>
-      ))}
+        {!check && findings}
+      </GroupPassStep>
+      {anchor && <GroupPassStep title="原文定位" status={stageLabel(anchor.status)}
+        duration={anchor.durationMs == null ? null : `等待 ${anchor.durationMs} ms`} />}
+      {check && <GroupPassStep title={groupPassLabel(pass.passNo, true)} status={stageLabel(check.status)}
+        started={check.startedAtMs} duration={check.durationMs == null ? null : formatJourneyDuration(check.durationMs)}
+        request={check} reason={check.reason === 'NO_SUBMITTED_CANDIDATES'
+          ? '本遍中断前未提交候选问题' : groupReviewReasons[check.reason] || check.reason}>
+        {findings}
+      </GroupPassStep>}
     </div>
   );
 }
@@ -5281,19 +5123,20 @@ function AgentGroupPassDetails({ taskId, reviewKey, runId, claimAttempt, groupId
   );
 }
 
-function AgentGroupedProgress({ progress, review }) {
+const groupModeLabels = {
+  SINGLE_GROUP: '单组审查',
+  SMALL_CHANGE: '小变更合组',
+  SEMANTIC: '语义拆分',
+  PER_FILE: '按文件拆分',
+  PER_FILE_FALLBACK: '按文件回退',
+  WHOLE_TASK: '材料回退'
+};
+
+function AgentGroupedProgress({ progress, review, expandSingle }) {
   const compact = useAppShellViewport() === 'mobile';
   const statusLabels = {
     QUEUED: '排队', RUNNING: '审查中', SUCCESS: '已完成',
     FAILED: '失败', PARTIAL: '部分完成', SKIPPED: '跳过', CANCELLED: '已取消'
-  };
-  const modeLabels = {
-    SINGLE_GROUP: '单组审查',
-    SMALL_CHANGE: '小变更合组',
-    SEMANTIC: '语义拆分',
-    PER_FILE: '按文件拆分',
-    PER_FILE_FALLBACK: '按文件回退',
-    WHOLE_TASK: '材料回退'
   };
   const passesByGroup = progress.passesByGroup || {};
   const hasPasses = Object.keys(passesByGroup).length > 0;
@@ -5311,12 +5154,12 @@ function AgentGroupedProgress({ progress, review }) {
   );
   return (
     <div className="review-execution-summary">
-      <Space wrap>
+      <Space wrap className="review-plan-meta">
         <Text strong>审查组</Text>
         <Tag>{progress.groups.length + (progress.omittedCount || 0)} 组</Tag>
-        {modeLabels[progress.mode] && <Tag>{modeLabels[progress.mode]}</Tag>}
-        <Tag>并发槽位 {progress.concurrency}</Tag>
-        <Tag>每组最多 {progress.maxPasses} 遍</Tag>
+        {groupModeLabels[progress.mode] && <Tag>{groupModeLabels[progress.mode]}</Tag>}
+        {progress.concurrency != null && <Tag>并发槽位 {progress.concurrency}</Tag>}
+        {progress.maxPasses != null && <Tag>每组最多 {progress.maxPasses} 遍</Tag>}
         {Number.isSafeInteger(progress.maxTurns) && <Tag>每遍最多 {progress.maxTurns} 回合</Tag>}
         {progress.restoredFileCount > 0 && <Tag>补取 Diff {progress.restoredFileCount} 个文件</Tag>}
         {progress.missingFileCount > 0 && <Tag>缺少 Diff {progress.missingFileCount} 个文件</Tag>}
@@ -5329,6 +5172,8 @@ function AgentGroupedProgress({ progress, review }) {
         pagination={progress.groups.length > 8 ? { pageSize: 8, showSizeChanger: false } : false}
         showHeader={!compact}
         expandable={compact || hasExpandableGroups ? {
+          defaultExpandedRowKeys: expandSingle && progress.groups.length === 1 && !progress.omittedCount
+            && (compact || hasExpandableGroups) ? [progress.groups[0].groupId] : [],
           expandRowByClick: compact,
           rowExpandable: row => compact || Boolean(hasPlanningDetails(row) || hasPassDetails(row)),
           expandedRowRender: (row, _index, _indent, expanded) => (
@@ -5345,15 +5190,15 @@ function AgentGroupedProgress({ progress, review }) {
                 </div>
               )}
               {hasPlanningDetails(row) && (
-                <Space wrap aria-label="组预算与规则">
+                <Space wrap className="review-plan-meta" aria-label="组预算与规则">
                   {Number.isSafeInteger(row.initialContextTokens) && (
-                    <Tag>首轮估算 {countText(row.initialContextTokens)} Token</Tag>
+                    <Tag>首轮估算 {groupCountText(row.initialContextTokens)} Token</Tag>
                   )}
                   {row.fileRuleSummary && (
                     <>
                       <Tag>
                         {row.fileRuleSummary.defaultFallback ? '回退默认规则' : '完整规则'}{' '}
-                        {countText(row.fileRuleSummary.promptBytes)} 字节
+                        {groupCountText(row.fileRuleSummary.promptBytes)} 字节
                       </Tag>
                       {Object.entries(row.fileRuleSummary.rules).map(([key, count]) => (
                         <Tag key={key}>{key} · {count} 个文件</Tag>
@@ -5408,8 +5253,8 @@ function AgentGroupedProgress({ progress, review }) {
           }] : []),
           { title: '累计问题', dataIndex: 'findingCount' },
           { title: '本遍新增', dataIndex: 'lastPassFindingCount', render: value => value ?? '—' },
-          { title: 'Token', dataIndex: 'tokens' },
-          { title: '耗时', dataIndex: 'durationMs', render: ms => ms ? formatDuration(ms / 1000) : '—' },
+          { title: 'Token', dataIndex: 'tokens', render: groupCountText },
+          { title: '耗时', dataIndex: 'durationMs', render: ms => ms == null ? '—' : formatJourneyDuration(ms) },
           { title: '结束原因', dataIndex: 'reason', render: (_, row) => endReason(row) }
         ]}
       />
@@ -5420,6 +5265,19 @@ function AgentGroupedProgress({ progress, review }) {
         <Text type="secondary">另有 {progress.diagnosticsOmittedCount} 组的预算和规则明细超出进度展示上限</Text>
       )}
     </div>
+  );
+}
+
+function ReviewRiskDistribution({ counts }) {
+  if (!counts?.total) return null;
+  return (
+    <Space wrap size={[6, 6]} aria-label="风险分布">
+      <Tag>紧急 {counts.critical}</Tag>
+      <Tag>高风险 {counts.high}</Tag>
+      <Tag>中风险 {counts.medium}</Tag>
+      <Tag>低风险 {counts.low}</Tag>
+      {counts.unknown > 0 && <Tag>未分类 {counts.unknown}</Tag>}
+    </Space>
   );
 }
 
@@ -5451,11 +5309,14 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
   else if (isTerminalReviewStatus(final.status)) {
     missingFinal = reviewJourneyStatusLabel(final.status) + '，暂无已保存的模型响应';
   }
-  const grouped = journey?.groupProgress?.groups.length > 0;
+  const hasGroups = journey?.groupProgress?.groups.length > 0;
+  const groupedStage = journey.groupedAgent;
+  const inlineInput = groupedStage || hasGroups;
+  const runSummary = stage.details?.safeTrace?.summary;
   const initialInput = (
     <>
         {process.input.length > 0
-          ? <ReviewExecutionEvents events={process.input} />
+          ? <ReviewExecutionEvents events={process.input} timeline={groupedStage} />
           : <Text type="secondary">暂无可核验的输入准备记录</Text>}
         {agentConversation?.input && (
           <AgentInitialRequest key={conversationKey} input={agentConversation.input} prepared={agentInput}
@@ -5517,19 +5378,20 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
   );
   return (
     <div className="review-execution-process" aria-label="Review 执行过程">
-      {!grouped && <section className="review-execution-bubble"><Title level={5}>初始输入</Title>{initialInput}</section>}
+      {!inlineInput && <section className="review-execution-bubble"><Title level={5}>初始输入</Title>{initialInput}</section>}
       <section className="review-execution-bubble">
-        {grouped ? (
+        {inlineInput ? (
           <div className="review-group-heading">
             <Space wrap>
+              {groupedStage && <Title level={5}>Agent 活动</Title>}
               <Tag color={reviewJourneyStageStatusColor(stage.status)}>{reviewJourneyStageStatusLabel(stage.status)}</Tag>
-              <Text>阶段耗时 {formatJourneyDuration(stage.durationMs)}</Text>
             </Space>
-            {final.hasSavedResult && onViewFormalResult && <Button size="small" onClick={onViewFormalResult}>查看正式结果</Button>}
+            <Text type="secondary">阶段耗时 {formatJourneyDuration(stage.durationMs)}</Text>
+            {!groupedStage && final.hasSavedResult && onViewFormalResult && <Button size="small" onClick={onViewFormalResult}>查看正式结果</Button>}
           </div>
         ) : <Title level={5}>执行过程</Title>}
-        {grouped && <AgentGroupedProgress progress={journey.groupProgress} review={review} />}
-        {grouped && <details className="review-execution-disclosure">
+        {hasGroups && <AgentGroupedProgress progress={journey.groupProgress} review={review} expandSingle={groupedStage} />}
+        {inlineInput && <details className="review-execution-disclosure" open={groupedStage}>
           <summary>初始输入</summary>
           <div className="review-execution-summary">{initialInput}</div>
         </details>}
@@ -5557,7 +5419,7 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
             )}
             {process.agentTracePartial && <Text type="secondary">仅展示可核验的 Agent 活动</Text>}
           </div>
-        ) : showsAgent && (!grouped || process.agentEvents.length > 0) && (
+        ) : !groupedStage && showsAgent && (!hasGroups || process.agentEvents.length > 0) && (
           <div className="review-execution-summary">
             <Text strong>Agent 工具活动</Text>
             {process.agentEvents.length > 0 ? (
@@ -5601,30 +5463,143 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
         )}
       </section>
       <section className="review-execution-bubble is-response">
-        <Title level={5}>最终响应</Title>
-        {final.hasSavedResult ? (
-          <div className="review-execution-summary">
-            <Space wrap size={[6, 6]}>
+        <div className="review-group-heading">
+          <Space wrap>
+            <Title level={5}>最终响应</Title>
+            {final.hasSavedResult && <>
               <Tag color={reviewJourneyStatusColor(final.status)}>
                 {reviewJourneyStatusLabel(final.status)}
               </Tag>
               {final.issueCount !== null && <Tag>质量问题 {final.issueCount}</Tag>}
               {final.missingContextCount > 0 && <Tag>缺少上下文 {final.missingContextCount}</Tag>}
-            </Space>
-            {final.riskCounts?.total > 0 && (
-              <Space wrap size={[6, 6]} aria-label="风险分布">
-                <Tag>紧急 {final.riskCounts.critical}</Tag>
-                <Tag>高风险 {final.riskCounts.high}</Tag>
-                <Tag>中风险 {final.riskCounts.medium}</Tag>
-                <Tag>低风险 {final.riskCounts.low}</Tag>
-                {final.riskCounts.unknown > 0 && <Tag>未分类 {final.riskCounts.unknown}</Tag>}
-              </Space>
-            )}
-            {final.status === 'SUCCESS' && onViewFormalResult && (
+            </>}
+          </Space>
+          {groupedStage && runSummary?.agentDurationMs != null && (
+            <Text type="secondary">Agent 总耗时 {formatJourneyDuration(runSummary.agentDurationMs)}</Text>
+          )}
+        </div>
+        {final.hasSavedResult ? (
+          <div className="review-execution-summary">
+            <ReviewRiskDistribution counts={final.riskCounts} />
+            {!groupedStage && final.status === 'SUCCESS' && onViewFormalResult && (
               <Button type="link" onClick={onViewFormalResult}>查看正式结果</Button>
             )}
           </div>
         ) : <Text type="secondary">{missingFinal}</Text>}
+        {groupedStage && <SafeTraceQuota summary={runSummary} withHeading />}
+      </section>
+    </div>
+  );
+}
+
+function GroupedStageDrawer({ stage, journey, review }) {
+  const events = stage.events.filter(event => !event.auxiliary);
+  let title;
+  let content;
+  let supplement;
+  let statusLabel = reviewJourneyStageStatusLabel(stage.status);
+  if (stage.id === 'context') {
+    title = '准备概览';
+    const auto = stage.details?.preflight?.auto;
+    content = (
+      <>
+        {auto ? <Space wrap>
+          <Text strong>本次 Review 自动预检</Text>
+          <Tag color={deterministicCheckStatusColor(auto.status)}>{deterministicCheckStatusText(auto.status)}</Tag>
+          {auto.shared && <Tag>本次调度共享</Tag>}
+          {auto.reused && <Tag>复用预检</Tag>}
+          {auto.findingCount != null && <Text strong>{auto.findingCount} 命中</Text>}
+          {auto.scannedFileCount != null && <Text>扫描 {auto.scannedFileCount} 个文件</Text>}
+          {auto.addedLineCount != null && <Text>{auto.addedLineCount} 个新增行</Text>}
+        </Space> : <Text type="secondary">本次 Review 未记录自动预检</Text>}
+        {auto?.failOpen && <Alert type="warning" showIcon title="预检失败，Review 已继续执行" />}
+      </>
+    );
+    supplement = <ContextStageDrawerDetails details={stage.details?.context} modular />;
+  } else if (stage.id === 'scheduling') {
+    title = '调度记录';
+    const queued = events.findLast(event => ['AGENT_QUEUED', 'QUEUED'].includes(event.phase));
+    const claimed = events.findLast(event => event.phase === 'AGENT_JOB_CLAIMED');
+    const attempt = stage.details?.claimAttempt;
+    content = (
+      <>
+        <Space wrap>
+          {queued && <Text>已入队 {queued.createdAt && <ReviewClock value={queued.createdAt} />}</Text>}
+          {claimed && <Text>Worker 已领取 {claimed.createdAt && <ReviewClock value={claimed.createdAt} />}</Text>}
+          {attempt && <Tag>第 {attempt} 次领取</Tag>}
+          {!claimed && journey.status === 'QUEUED' && <Text>等待 Worker 领取</Text>}
+        </Space>
+        {journey.providerModelLabel && <Text type="secondary">{journey.providerModelLabel}</Text>}
+      </>
+    );
+  } else if (stage.id === 'group-plan') {
+    title = '分组方案';
+    const plan = journey.groupProgress;
+    content = plan ? (
+      <Space wrap className="review-plan-meta">
+        {groupModeLabels[plan.mode] && <Text strong>{groupModeLabels[plan.mode]}</Text>}
+        <Tag>{plan.groups.length + (plan.omittedCount || 0)} 组</Tag>
+        {plan.concurrency != null && <Tag>并发槽位 {plan.concurrency}</Tag>}
+        {plan.maxPasses != null && <Tag>每组最多 {plan.maxPasses} 遍</Tag>}
+      </Space>
+    ) : <Text type="secondary">{journey.running ? '等待分组方案' : '本次 Review 未记录分组方案'}</Text>;
+    if (plan?.restoredFileCount > 0 || plan?.missingFileCount > 0) {
+      supplement = (
+        <section className="review-inline-rules">
+          <Title level={5}>Diff 补取</Title>
+          <Space wrap>
+            {plan.restoredFileCount != null && <Text>已补取 {plan.restoredFileCount} 个文件</Text>}
+            {plan.missingFileCount != null && <Tag color={plan.missingFileCount > 0 ? 'orange' : undefined}>
+              缺少 Diff {plan.missingFileCount} 个文件
+            </Tag>}
+          </Space>
+        </section>
+      );
+    }
+  } else {
+    title = '保存结果';
+    const final = buildFinalResponse(review, journey);
+    const coverage = final.status === 'PARTIAL' ? review?.agentRunSummary?.coverage : null;
+    const failureCode = final.status === 'FAILED' ? safeReviewErrorCode(review?.agentRunSummary?.failureCode) : null;
+    if (final.hasSavedResult) statusLabel = reviewJourneyStatusLabel(final.status);
+    content = (
+      <>
+        <Space wrap>
+          <Text strong>{final.hasSavedResult ? '已保存审查结果' : journey.running ? '等待结果保存' : '未找到已保存的审查结果'}</Text>
+          {final.hasSavedResult && review.finishedAt && <Text type="secondary">完成时间 <ReviewClock value={review.finishedAt} /></Text>}
+          {final.issueCount != null && <Tag>质量问题 {final.issueCount}</Tag>}
+          {final.missingContextCount > 0 && <Tag>缺少上下文 {final.missingContextCount}</Tag>}
+          {coverage?.missingFileCount != null && <Tag color="orange">未覆盖 {coverage.missingFileCount} 个文件</Tag>}
+          {failureCode && <Tag color="red">{failureCode}</Tag>}
+        </Space>
+        <ReviewRiskDistribution counts={final.riskCounts} />
+      </>
+    );
+  }
+  return (
+    <div className="review-execution-process">
+      {stage.id === 'context' && (
+        <PreflightStageDrawerDetails taskOnly details={stage.details?.preflight} />
+      )}
+      <section className={stage.id === 'terminal' ? 'review-execution-bubble is-response' : 'review-execution-bubble'}>
+        <div className="review-stage-module-heading">
+          <Title level={5}>{title}</Title>
+          <Space wrap size={4}>
+            <Tag color={reviewJourneyStageStatusColor(stage.status)}>{statusLabel}</Tag>
+            {stage.durationMs != null && <Text type="secondary">阶段耗时 {formatJourneyDuration(stage.durationMs)}</Text>}
+          </Space>
+        </div>
+        {content}
+        {stage.warningSummary && stage.id !== 'group-plan' && (
+          <Alert type={stage.status === 'FAILED' ? 'error' : 'warning'} showIcon title={stage.warningSummary} />
+        )}
+        {supplement}
+        {events.length > 0 && (
+          <details className="review-execution-disclosure" open key={stage.id}>
+            <summary>执行记录（{events.length}）</summary>
+            <ReviewExecutionEvents events={events} timeline />
+          </details>
+        )}
       </section>
     </div>
   );
@@ -5646,7 +5621,7 @@ function ReviewStageDrawerContent({
   const isPreflight = stage.id === 'preflight';
   const preflight = stage.details?.preflight;
   const hasCheck = Boolean(preflight?.taskLatest || preflight?.auto);
-  const checkDetails = (isPreflight || (stage.id === 'context' && journey?.groupedAgent)) && (
+  const checkDetails = isPreflight && (
     <PreflightStageDrawerDetails details={preflight} running={taskCheckRunning} onRun={onRunTaskCheck} />
   );
   const stageStatus = (
@@ -5811,7 +5786,8 @@ function ReviewJourneyTimeline({
   const openStage = allowHiddenPreflight && openStageId === 'preflight'
     ? journey?.stages?.find(stage => stage.id === 'preflight') || null
     : resolveOpenReviewJourneyStage(journey, openStageId);
-  const showExecution = openStage?.id === 'model-review' && modelView === 'execution';
+  const referenceLayout = journey?.groupedAgent && ['context', 'scheduling', 'group-plan', 'model-review', 'terminal'].includes(openStage?.id);
+  const showExecution = openStage?.id === 'model-review' && (journey.groupedAgent || modelView === 'execution');
   const stageSignature = stages.map(stage => stage.id).join('\u001f');
 
   const closeDrawer = () => {
@@ -5821,7 +5797,7 @@ function ReviewJourneyTimeline({
   const openDrawer = stageId => {
     setOpenAlertStageId(null);
     setAllowHiddenPreflight(false);
-    setModelView(journey?.groupedAgent && stageId === 'model-review' ? 'execution' : 'details');
+    setModelView('details');
     focusReturnStageIdRef.current = stageId;
     setOpenStageId(stageId);
   };
@@ -5888,19 +5864,6 @@ function ReviewJourneyTimeline({
           {stages.length > 0 && mode === 'FULL' && <Text type="secondary">点击阶段查看当前安全详情</Text>}
         </div>
         <div className="review-journey-heading-actions">
-          {!taskCheckInModelStage && (
-            <Button
-              size="small"
-              icon={<ReloadOutlined />}
-              ref={node => {
-                if (node) stageButtonRefs.current.set('task-preflight', node);
-                else stageButtonRefs.current.delete('task-preflight');
-              }}
-              onClick={() => openTaskPreflightDrawer('task-preflight')}
-            >
-              任务级确定性检查
-            </Button>
-          )}
           {otherEvents.length > 0 && (
             <Button
               type="link"
@@ -5976,9 +5939,9 @@ function ReviewJourneyTimeline({
       )}
       <Drawer
         className="review-stage-drawer"
-        rootClassName="review-stage-drawer-root"
+        rootClassName={referenceLayout ? "review-stage-drawer-root review-reference-drawer" : "review-stage-drawer-root"}
         title={showOtherEvents ? '其它执行记录' : openStage?.title || '阶段详情'}
-        size="min(880px, 100vw)"
+        size={referenceLayout ? "min(1100px, 100vw)" : "min(880px, 100vw)"}
         open={showOtherEvents || Boolean(openStage)}
         keyboard
         onClose={closeDrawer}
@@ -6003,7 +5966,7 @@ function ReviewJourneyTimeline({
         {showOtherEvents && <OtherReviewJourneyEvents events={otherEvents} />}
         {openStage && (
           <>
-            {openStage.id === 'model-review' && (
+            {openStage.id === 'model-review' && !journey.groupedAgent && (
               <div className="review-stage-model-view" role="group" aria-label={`${openStage.title}显示方式`}>
                 <Button
                   type={showExecution ? 'primary' : 'default'}
@@ -6036,6 +5999,8 @@ function ReviewJourneyTimeline({
                   closeDrawer();
                 } : undefined}
               />
+            ) : journey.groupedAgent && openStage.id !== 'preflight' ? (
+              <GroupedStageDrawer journey={journey} stage={openStage} review={review} />
             ) : (
               <ReviewStageDrawerContent
                 journey={journey}
@@ -7752,6 +7717,35 @@ function SettingsCardHeader({ icon, title, description, tags, extra, compact = f
       </div>
       {extra && <div className="settings-card-extra">{extra}</div>}
     </div>
+  );
+}
+
+function ProfileReviewInstructions({ value, onChange, disabled }) {
+  const [editing, setEditing] = useState(false);
+  const id = useId();
+  return (
+    <>
+      <SettingsCardHeader title="审查重点" extra={
+        <Button size="small" aria-controls={id} aria-expanded={editing} disabled={disabled}
+          onClick={() => setEditing(!editing)}>{editing ? '完成编辑' : '编辑审查重点'}</Button>
+      } />
+      {editing ? <Input.TextArea id={id} aria-label="审查重点" className="review-profile-prompt-input"
+        autoFocus value={value} onChange={event => onChange(event.target.value)} rows={20} disabled={disabled} />
+        : <div id={id} className="review-profile-document">
+          {value ? value.split(/\r?\n\s*\r?\n/).map((block, index) => {
+            const [first, ...lines] = block.split(/\r?\n/);
+            if (lines.length && ['审查原则：', '重点检查：'].includes(first)) {
+              return <section key={index}><h5>{first.slice(0, -1)}</h5>
+                {lines.map((line, i) => {
+                  const topic = line.match(/^- ([^：]+：)(.*)$/);
+                  return <p key={i}>{topic ? <>• <strong>{topic[1]}</strong>{topic[2]}</> : line}</p>;
+                })}
+              </section>;
+            }
+            return <p key={index}>{block}</p>;
+          }) : <Text type="secondary">暂无审查重点</Text>}
+        </div>}
+    </>
   );
 }
 
@@ -9994,11 +9988,12 @@ function TemplateConfig() {
         <div className="settings-content">
           {profileDraft ? (
             <div className="review-profile-layout">
-              <div className="review-profile-toolbar settings-subsection">
+              <div className="review-profile-toolbar">
                 <div className="review-profile-selector">
                   <Text strong>当前 Profile 模板</Text>
                   <Select
                     className="full-width"
+                    aria-label="当前 Profile 模板"
                     value={selectedProfileCode}
                     options={profileOptions}
                     onChange={selectProfile}
@@ -10018,11 +10013,10 @@ function TemplateConfig() {
               <div className="review-profile-workspace">
                 <section className="settings-subsection review-profile-config-card">
                   <SettingsCardHeader
-                    icon={<FileTextOutlined />}
                     title="基本信息与配置"
                     tags={<Tag color="blue">{profileDraft.builtIn ? '内置 Profile' : '自定义 Profile'}</Tag>}
                   />
-                  <Alert type="info" showIcon title="保存会影响所有引用该 Profile 的项目的新 Review；需要项目专用指令时，请先复制为新 Profile。" />
+                  <Alert type="warning" showIcon title="保存会影响所有引用该 Profile 的项目的新 Review。如需项目专用指令，请先复制为新 Profile。" />
                   <div className="review-profile-config-fields">
                     <label>
                       <Text strong>Profile 名称</Text>
@@ -10062,45 +10056,33 @@ function TemplateConfig() {
                   </div>
                 </section>
                 <section className="settings-subsection review-profile-prompt-card">
-                  <SettingsCardHeader
-                    title="审查重点"
-                  />
-                  <Input.TextArea
-                    className="prompt-textarea review-profile-prompt-input"
+                  <ProfileReviewInstructions key={profileDraft.profileCode}
                     value={profileDraft.reviewInstructions || ''}
-                    onChange={event => updateProfileDraft('reviewInstructions', event.target.value)}
-                    rows={20}
+                    onChange={value => updateProfileDraft('reviewInstructions', value)}
                     disabled={profileSaving || profileCreating}
                   />
                   {promptPreview && (
-                    <Collapse
-                      className="review-profile-saved-preview"
-                      defaultActiveKey={['preview']}
-                      items={[{
-                        key: 'preview',
-                        label: (
-                          <Space wrap>
-                            <Text strong>已保存的 Standard Prompt 预览</Text>
-                            <Tag>{promptPreview.provider}</Tag>
-                            {promptPreview.model && <Tag>{promptPreview.model}</Tag>}
-                            <Tag>{promptPreview.promptLength} 字符</Tag>
-                            <Tag>{promptPreview.promptHash?.slice(0, 12)}</Tag>
-                          </Space>
-                        ),
-                        children: <pre className="prompt-preview-block">{promptPreview.prompt}</pre>
-                      }]}
-                    />
+                    <Modal open title="已保存的 Standard Prompt 预览" footer={null}
+                      width={800} onCancel={() => setPromptPreview(null)}>
+                      <Space wrap>
+                        <Tag>{promptPreview.provider}</Tag>
+                        {promptPreview.model && <Tag>{promptPreview.model}</Tag>}
+                        <Tag>{promptPreview.promptLength} 字符</Tag>
+                        <Tag>{promptPreview.promptHash?.slice(0, 12)}</Tag>
+                      </Space>
+                      <pre className="prompt-preview-block">{promptPreview.prompt}</pre>
+                    </Modal>
                   )}
-                  <div className="settings-action-row review-profile-action-row">
-                    <Space wrap>
-                      <Button loading={promptPreviewLoading} onClick={previewRenderedPrompt} disabled={profileSaving || profileCreating || dirtySettingsDraftTokens.has('profile-settings:profile')}>预览已保存的 Standard Prompt</Button>
-                      {profileDraft.builtIn && (
-                        <Button loading={profileSaving} onClick={resetProfilePrompt} disabled={profileCreating}>恢复默认审查重点</Button>
-                      )}
-                      <Button type="primary" loading={profileSaving} onClick={saveProfilePrompt} disabled={profileCreating}>保存 Profile</Button>
-                    </Space>
-                  </div>
                 </section>
+              </div>
+              <div className="settings-action-row review-profile-action-row">
+                <Space wrap>
+                  <Button loading={promptPreviewLoading} onClick={previewRenderedPrompt} disabled={profileSaving || profileCreating || dirtySettingsDraftTokens.has('profile-settings:profile')}>预览已保存的 Standard Prompt</Button>
+                  {profileDraft.builtIn && (
+                    <Button loading={profileSaving} onClick={resetProfilePrompt} disabled={profileCreating}>恢复默认审查重点</Button>
+                  )}
+                  <Button type="primary" loading={profileSaving} onClick={saveProfilePrompt} disabled={profileCreating}>保存 Profile</Button>
+                </Space>
               </div>
             </div>
           ) : (
@@ -10438,17 +10420,6 @@ function TemplateConfig() {
     </TaskWorkspaceShell>
   );
 }
-function TaskListPage() {
-  const navigate = useNavigate();
-  const location = useLocation();
-
-  const openTaskDetail = (taskId) => {
-    navigate(`/tasks/${taskId}`, { state: { from: currentRoute(location) } });
-  };
-
-  return <TaskList onOpen={openTaskDetail} />;
-}
-
 function TaskDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();

@@ -77,31 +77,38 @@ export default function SeverityPolicySettings({ onDirty, onClean }) {
   }
 
   return (
-    <section className="settings-subsection" aria-label="评级规则">
-      <Space orientation="vertical" size="middle" className="full-width">
-        {error && <Alert type="error" title={error} action={conflict
-          ? <Button onClick={mergeLatest} loading={saving}>载入最新规则并合并</Button>
-          : !saved && <Button onClick={() => setReload(n => n + 1)}>重试</Button>} />}
-        {notice && <Typography.Text role="status">{notice}</Typography.Text>}
-        {!saved && !error && <Spin />}
-        {saved && <>
+    <section className="settings-subsection severity-policy-panel" aria-label="评级规则">
+      {error && <Alert type="error" title={error} action={conflict
+        ? <Button onClick={mergeLatest} loading={saving}>载入最新规则并合并</Button>
+        : !saved && <Button onClick={() => setReload(n => n + 1)}>重试</Button>} />}
+      {!saved && !error && <Spin />}
+      {saved && <>
+        <div className="severity-rule-list">
           {levels.map(([key, label]) => (
-            <label key={key} className="full-width">
-              <Typography.Text strong>{label} · {key}</Typography.Text>
-              <Input.TextArea aria-label={label} value={draft[key]} maxLength={2000} disabled={saving}
-                autoSize={{ minRows: 2, maxRows: 10 }} onChange={e => edit(key, e.target.value)} />
-            </label>
+            <div key={key} className="severity-rule" data-level={key}>
+              <div className="severity-rule-heading">
+                <label htmlFor={`severity-${key}`}>{label} <code>{key}</code></label>
+                {saved.defaultRules?.[key] && <Button size="small" aria-label={`恢复默认（${label}）`}
+                  disabled={saving || draft[key] === saved.defaultRules[key]}
+                  onClick={() => edit(key, saved.defaultRules[key])}>恢复默认</Button>}
+              </div>
+              <Input.TextArea id={`severity-${key}`} aria-label={label} value={draft[key]} maxLength={2000} disabled={saving}
+                autoSize={{ minRows: 3, maxRows: 10 }} onChange={e => edit(key, e.target.value)} />
+            </div>
           ))}
+        </div>
+        <footer className="severity-rule-footer">
+          <Typography.Text type="secondary" role="status">{notice || (complete ? '规则用于约束大模型输出的问题定级' : '请填写全部三个等级的评级规则。')}</Typography.Text>
           <Space>
-            <Button type="primary" onClick={save} loading={saving} disabled={!changed || !complete || conflict}>保存评级规则</Button>
             <Button disabled={!changed || saving} onClick={() => {
               setDraft(saved.rules);
               onClean(draftToken);
               setNotice('');
             }}>撤销编辑</Button>
+            <Button type="primary" onClick={save} loading={saving} disabled={!changed || !complete || conflict}>保存评级规则</Button>
           </Space>
-        </>}
-      </Space>
+        </footer>
+      </>}
     </section>
   );
 }
