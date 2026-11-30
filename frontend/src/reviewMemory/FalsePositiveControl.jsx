@@ -8,7 +8,7 @@ import { FEEDBACK_STATUS_OPTIONS, MISSING_CONTEXT_TYPE_OPTIONS, REVIEW_FEEDBACK_
 import { labelFor } from './model.js';
 import MemoryFeedbackDrawer from './MemoryFeedbackDrawer.jsx';
 
-export default function FalsePositiveControl({ projectId, taskId, review, finding, findingIndex, onRefresh }) {
+export default function FalsePositiveControl({ projectId, taskId, review, finding, findingTitle, findingLocation, findingIndex, onRefresh }) {
   const location = useLocation();
   const [messageApi, contextHolder] = message.useMessage();
   const [feedback, setFeedback] = useState(finding.feedback || null);
@@ -132,6 +132,10 @@ export default function FalsePositiveControl({ projectId, taskId, review, findin
         confirmLoading={saving} okButtonProps={{ disabled: loading || !loaded }}
         cancelButtonProps={{ disabled: saving }} maskClosable={!saving} keyboard={!saving}
         okText="保存误报反馈" cancelText="取消">
+        <div className="review-feedback-finding">
+          <Typography.Text strong>{findingTitle}</Typography.Text>
+          {findingLocation && <Typography.Text type="secondary">{findingLocation}</Typography.Text>}
+        </div>
         <Typography.Paragraph type="secondary">
           保存反馈不会自动发布案例；修改已有反馈会使原案例失效，需重新确认。
         </Typography.Paragraph>

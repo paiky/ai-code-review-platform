@@ -968,6 +968,68 @@ body {
   min-width: 0;
 }
 
+.review-leading-finding,
+.review-group-row,
+.review-group-details,
+.review-feedback-finding {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.review-leading-finding button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0958d9;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.review-leading-finding button:hover {
+  text-decoration: underline;
+}
+
+.review-group-row > div,
+.review-group-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.review-group-expanded {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  /* Let the summary columns size the table independently of expanded pass details. */
+  contain: inline-size;
+}
+
+.review-group-pass-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.review-group-expanded .ant-tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.review-feedback-finding {
+  margin-block: 12px;
+  padding: 10px 12px;
+  border-inline-start: 3px solid #91caff;
+  background: #f5f9ff;
+}
+
 .review-result-summary-text.ant-typography {
   display: -webkit-box;
   overflow: hidden;
@@ -3327,6 +3389,44 @@ body {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+}
+
+.diff-unified-modal .diff-viewer-table {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  max-height: none;
+  overflow-x: auto;
+  scrollbar-gutter: auto;
+}
+
+.diff-unified-modal .diff-viewer-row {
+  grid-template-columns: 5ch 5ch 2ch 1fr;
+}
+
+.diff-unified-modal .diff-line-number {
+  padding-inline: 2px;
+}
+
+.diff-unified-modal .diff-code-cell {
+  padding-inline: 4px;
+  white-space: pre;
+}
+
+.diff-unified-modal .diff-line-marker {
+  padding-block: 2px;
+  text-align: center;
+  color: #94a3b8;
+}
+
+.diff-unified-modal .diff-viewer-meta .ant-tag {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.diff-unified-modal .diff-context-gap {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 96px);
 }
 
 .diff-viewer-row {

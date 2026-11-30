@@ -163,6 +163,7 @@ import {
   mergeDeepLinkedFinding,
   resolveFindingDeepLink,
   resolveReviewPresentationKey,
+  severityWeight,
   setReviewExpandedFindingIndexes
 } from './reviewResultPresentation.js';
 import {
@@ -3945,6 +3946,7 @@ function ExpandableDiffTable({
   canExpand = false,
   targetStartLine,
   targetEndLine,
+  unified = false,
   ariaLabel
 }) {
   const parsedDiff = useMemo(() => parseUnifiedDiff(diffText), [diffText]);
@@ -4049,10 +4051,12 @@ function ExpandableDiffTable({
                 row.highlight ? 'diff-row-highlight' : ''
               ].filter(Boolean).join(' ')}
             >
-              <div className="diff-line-number">{row.oldLine}</div>
-              <DiffCodeCell className="diff-code-cell diff-code-old" language={language} rowType={row.type} text={row.oldText} />
-              <div className="diff-line-number">{row.newLine}</div>
-              <DiffCodeCell className="diff-code-cell diff-code-new" language={language} rowType={row.type} text={row.newText} />
+              <div className="diff-line-number" title="旧行号">{row.oldLine}</div>
+              {!unified && <DiffCodeCell className="diff-code-cell diff-code-old" language={language} rowType={row.type} text={row.oldText} />}
+              <div className="diff-line-number" title="新行号">{row.newLine}</div>
+              {unified && <span className="diff-line-marker">{row.type === 'add' ? '+' : row.type === 'delete' ? '−' : ' '}</span>}
+              <DiffCodeCell className={`diff-code-cell ${unified && row.type === 'delete' ? 'diff-code-old' : 'diff-code-new'}`}
+                language={language} rowType={row.type} text={unified && row.type === 'delete' ? row.oldText : row.newText} />
             </div>
           )
         ))}
@@ -4061,7 +4065,9 @@ function ExpandableDiffTable({
   );
 }
 
-function DiffViewerModal({ open, taskId, finding, changedFile, canExpand, onClose }) {
+function DiffViewerModal({ open, taskId, finding, changedFile, canExpand, referenceLocation, onClose }) {
+  const unified = useAppShellViewport() === 'mobile';
+  const metaRef = useRef(null);
   const diffText = changedFile?.diffText;
   const matchedPath = changedFile?.path || changedFile?.newPath || changedFile?.oldPath || finding?.filePath;
 
@@ -4072,16 +4078,22 @@ function DiffViewerModal({ open, taskId, finding, changedFile, canExpand, onClos
       onCancel={onClose}
       footer={null}
       width="min(1180px, calc(100vw - 32px))"
-      className="diff-viewer-modal"
+      className={`diff-viewer-modal${unified ? ' diff-unified-modal' : ''}`}
+      afterOpenChange={visible => {
+        if (!visible || !unified) return;
+        const body = metaRef.current?.closest('.ant-modal-body');
+        const line = body?.querySelector('.diff-row-highlight');
+        if (line) body.scrollTop += line.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 2;
+      }}
       destroyOnHidden
     >
       <Space direction="vertical" size="middle" className="full-width">
-        <div className="diff-viewer-meta">
+        <div className="diff-viewer-meta" ref={metaRef}>
           <Text strong>{matchedPath || '-'}</Text>
           <Space wrap>
             {changedFile?.changeType && <Tag>{changedFile.changeType}</Tag>}
             {changedFile?.source && <Tag color="blue">{changedFile.source}</Tag>}
-            {finding?.startLine != null && <Tag color="gold">定位 {codeLocationText(finding.filePath, finding.startLine, finding.endLine)}</Tag>}
+            {finding?.startLine != null && <Tag color="gold">{referenceLocation ? '参考位置' : '定位'} {codeLocationText(finding.filePath, finding.startLine, finding.endLine)}</Tag>}
           </Space>
         </div>
         {!changedFile ? (
@@ -4096,7 +4108,8 @@ function DiffViewerModal({ open, taskId, finding, changedFile, canExpand, onClos
             canExpand={canExpand}
             targetStartLine={finding?.startLine}
             targetEndLine={finding?.endLine}
-            ariaLabel="Side by side diff"
+            unified={unified}
+            ariaLabel={unified ? '统一 Diff，旧行号与新行号' : 'Side by side diff'}
           />
         )}
       </Space>
@@ -4452,6 +4465,140 @@ function ContextStageDrawerDetails({ details }) {
   const budgetCuts = details.budgetCuts || {};
   const refinement = details.refinement || {};
   const ruleGaps = details.ruleGaps || {};
+  const hasValues = (...values) => values.some(value => Array.isArray(value) ? value.length > 0 : value != null);
+  const sections = [
+    { recorded: contextPack.built || hasValues(contextPack.truncated, contextPack.changedFileCount), content: (
+      <section key="context-pack">
+        <Title level={5}>Context Pack 摘要</Title>
+        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
+          <Descriptions.Item label="构建记录">
+            {contextPack.built ? <Tag color="green">已记录</Tag> : <Tag>历史任务未记录</Tag>}
+          </Descriptions.Item>
+          <Descriptions.Item label="预算状态">
+            {contextPack.truncated === null
+              ? '历史任务未记录'
+              : contextPack.truncated
+                ? <Tag color="orange">发生裁剪</Tag>
+                : <Tag>未裁剪</Tag>}
+          </Descriptions.Item>
+          <Descriptions.Item label="变更文件">{countText(contextPack.changedFileCount)}</Descriptions.Item>
+        </Descriptions>
+      </section>
+    ) },
+    { recorded: hasValues(...Object.values(repository), ...Object.values(planner), ...Object.values(retriever)), content: (
+      <section key="retrieval">
+        <Title level={5}>本地仓库与 Planner / Retriever</Title>
+        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
+          <Descriptions.Item label="本地仓库">
+            <Tag color={repository.status === 'PREPARED' ? 'green' : repository.status ? 'orange' : 'default'}>
+              {contextRepositoryStatusLabel(repository.status)}
+            </Tag>
+          </Descriptions.Item>
+          <Descriptions.Item label="本地能力">
+            {repository.enabled === null ? '历史任务未记录' : repository.enabled ? '已启用' : '未启用'}
+          </Descriptions.Item>
+          <Descriptions.Item label="Planner 端类型">{planner.targetType || '历史任务未记录'}</Descriptions.Item>
+          <Descriptions.Item label="检测语言">
+            {(planner.detectedLanguages || []).join('、') || '历史任务未记录'}
+          </Descriptions.Item>
+          <Descriptions.Item label="Planner Signal">{countText(planner.signalCount)}</Descriptions.Item>
+          <Descriptions.Item label="Retriever">
+            <Tag color={retriever.status === 'COMPLETED' || retriever.status === 'SUCCESS' ? 'green' : retriever.status ? 'orange' : 'default'}>
+              {contextRetrieverStatusLabel(retriever.status)}
+            </Tag>
+          </Descriptions.Item>
+          <Descriptions.Item label="检索请求">{countText(retriever.requestCount)}</Descriptions.Item>
+          <Descriptions.Item label="命中文件">{countText(retriever.matchedFileCount)}</Descriptions.Item>
+          <Descriptions.Item label="注入片段">{countText(retriever.includedSnippetCount)}</Descriptions.Item>
+          <Descriptions.Item label="Signal 类型" span={{ xs: 1, md: 2 }}>
+            {safeCountTags(planner.signalTypeCounts)}
+          </Descriptions.Item>
+          <Descriptions.Item label="暂不支持 Signal" span={{ xs: 1, md: 2 }}>
+            {safeCountTags(planner.unsupportedSignalTypeCounts, '无可靠缺口记录')}
+          </Descriptions.Item>
+        </Descriptions>
+      </section>
+    ) },
+    { recorded: hasValues(...Object.values(requestedContext)), content: (
+      <section key="requested-context">
+        <Title level={5}>Requested Context 可用性</Title>
+        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
+          <Descriptions.Item label="可用">{countText(requestedContext.available)}</Descriptions.Item>
+          <Descriptions.Item label="不可用">{countText(requestedContext.unavailable)}</Descriptions.Item>
+        </Descriptions>
+        {(requestedContext.items || []).length > 0 && (
+          <div className="review-stage-safe-list">
+            {requestedContext.items.map(item => (
+              <div className="review-stage-safe-row" key={item.type}>
+                <Text strong>{item.type}</Text>
+                <Space size={4} wrap>
+                  <Tag color={item.available ? 'green' : 'orange'}>
+                    {item.available ? '可用' : '不可用'}
+                  </Tag>
+                  {item.signalCount !== null && <Tag>Signal {item.signalCount}</Tag>}
+                  {item.priority && <Tag>{item.priority}</Tag>}
+                  {item.reasonCode && <Tag>{item.reasonCode}</Tag>}
+                </Space>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    ) },
+    { recorded: hasValues(...Object.values(budgetCuts)), content: (
+      <section key="budget">
+        <Title level={5}>预算裁剪和未注入证据</Title>
+        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
+          <Descriptions.Item label="裁剪状态">
+            {budgetCuts.truncated === null
+              ? '历史任务未记录'
+              : budgetCuts.truncated
+                ? <Tag color="orange">发生裁剪</Tag>
+                : <Tag>未裁剪</Tag>}
+          </Descriptions.Item>
+          <Descriptions.Item label="变更文件排除">{countText(budgetCuts.changedFilesExcluded)}</Descriptions.Item>
+          <Descriptions.Item label="同文件片段裁剪">{countText(budgetCuts.sameFileSourceSnippetsRemoved)}</Descriptions.Item>
+          <Descriptions.Item label="引用片段裁剪">{countText(budgetCuts.localReferenceSnippetsRemoved)}</Descriptions.Item>
+          <Descriptions.Item label="未注入证据">{countText(budgetCuts.notInjectedEvidenceCount)}</Descriptions.Item>
+          <Descriptions.Item label="涉及命中文件">{countText(budgetCuts.matchedFileCount)}</Descriptions.Item>
+          <Descriptions.Item label="裁剪片段合计">{countText(budgetCuts.cutSnippetCount)}</Descriptions.Item>
+          <Descriptions.Item label="受保护 Signal" span={{ xs: 1, md: 2 }}>
+            {(budgetCuts.protectedSignalTypes || []).join('、') || '历史任务未记录'}
+          </Descriptions.Item>
+        </Descriptions>
+      </section>
+    ) },
+    { recorded: hasValues(...Object.values(refinement)), content: (
+      <section key="refinement">
+        <Title level={5}>Finding 级补证据摘要</Title>
+        <Descriptions size="small" column={{ xs: 1, md: 3 }}>
+          <Descriptions.Item label="记录">{countText(refinement.total)}</Descriptions.Item>
+          <Descriptions.Item label="完成">{countText(refinement.completed)}</Descriptions.Item>
+          <Descriptions.Item label="失败">{countText(refinement.failed)}</Descriptions.Item>
+        </Descriptions>
+        <Text type="secondary">具体补证据结果与操作继续位于对应 Finding 内，不覆盖原 Review 结果。</Text>
+      </section>
+    ) },
+    { recorded: hasValues(...Object.values(ruleGaps)), content: (
+      <section key="rule-gaps">
+        <div className="review-stage-section-heading">
+          <div>
+            <Title level={5}>规则缺口诊断</Title>
+            <Text type="secondary">当前安全缺口计数 {countText(ruleGaps.total)}</Text>
+          </div>
+          <Button
+            size="small"
+            icon={<FileSearchOutlined />}
+            onClick={() => navigate(RULE_GAPS_ROUTE, { state: { from: currentRoute(location) } })}
+          >
+            打开规则缺口诊断
+          </Button>
+        </div>
+        {safeCountTags(ruleGaps.typeCounts, '本次未记录规则缺口类型')}
+      </section>
+    ) },
+  ];
+  const missing = sections.filter(section => !section.recorded);
   return (
     <Space orientation="vertical" size="large" className="full-width review-stage-domain-details">
       {details.detailState !== 'AVAILABLE' && (
@@ -4492,124 +4639,13 @@ function ContextStageDrawerDetails({ details }) {
           </Descriptions>
         </section>
       )}
-      <section>
-        <Title level={5}>Context Pack 摘要</Title>
-        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-          <Descriptions.Item label="构建记录">
-            {contextPack.built ? <Tag color="green">已记录</Tag> : <Tag>历史任务未记录</Tag>}
-          </Descriptions.Item>
-          <Descriptions.Item label="预算状态">
-            {contextPack.truncated === null
-              ? '历史任务未记录'
-              : contextPack.truncated
-                ? <Tag color="orange">发生裁剪</Tag>
-                : <Tag>未裁剪</Tag>}
-          </Descriptions.Item>
-          <Descriptions.Item label="变更文件">{countText(contextPack.changedFileCount)}</Descriptions.Item>
-        </Descriptions>
-      </section>
-      <section>
-        <Title level={5}>本地仓库与 Planner / Retriever</Title>
-        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-          <Descriptions.Item label="本地仓库">
-            <Tag color={repository.status === 'PREPARED' ? 'green' : repository.status ? 'orange' : 'default'}>
-              {contextRepositoryStatusLabel(repository.status)}
-            </Tag>
-          </Descriptions.Item>
-          <Descriptions.Item label="本地能力">
-            {repository.enabled === null ? '历史任务未记录' : repository.enabled ? '已启用' : '未启用'}
-          </Descriptions.Item>
-          <Descriptions.Item label="Planner 端类型">{planner.targetType || '历史任务未记录'}</Descriptions.Item>
-          <Descriptions.Item label="检测语言">
-            {(planner.detectedLanguages || []).join('、') || '历史任务未记录'}
-          </Descriptions.Item>
-          <Descriptions.Item label="Planner Signal">{countText(planner.signalCount)}</Descriptions.Item>
-          <Descriptions.Item label="Retriever">
-            <Tag color={retriever.status === 'COMPLETED' || retriever.status === 'SUCCESS' ? 'green' : retriever.status ? 'orange' : 'default'}>
-              {contextRetrieverStatusLabel(retriever.status)}
-            </Tag>
-          </Descriptions.Item>
-          <Descriptions.Item label="检索请求">{countText(retriever.requestCount)}</Descriptions.Item>
-          <Descriptions.Item label="命中文件">{countText(retriever.matchedFileCount)}</Descriptions.Item>
-          <Descriptions.Item label="注入片段">{countText(retriever.includedSnippetCount)}</Descriptions.Item>
-          <Descriptions.Item label="Signal 类型" span={{ xs: 1, md: 2 }}>
-            {safeCountTags(planner.signalTypeCounts)}
-          </Descriptions.Item>
-          <Descriptions.Item label="暂不支持 Signal" span={{ xs: 1, md: 2 }}>
-            {safeCountTags(planner.unsupportedSignalTypeCounts, '无可靠缺口记录')}
-          </Descriptions.Item>
-        </Descriptions>
-      </section>
-      <section>
-        <Title level={5}>Requested Context 可用性</Title>
-        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-          <Descriptions.Item label="可用">{countText(requestedContext.available)}</Descriptions.Item>
-          <Descriptions.Item label="不可用">{countText(requestedContext.unavailable)}</Descriptions.Item>
-        </Descriptions>
-        {(requestedContext.items || []).length > 0 && (
-          <div className="review-stage-safe-list">
-            {requestedContext.items.map(item => (
-              <div className="review-stage-safe-row" key={item.type}>
-                <Text strong>{item.type}</Text>
-                <Space size={4} wrap>
-                  <Tag color={item.available ? 'green' : 'orange'}>
-                    {item.available ? '可用' : '不可用'}
-                  </Tag>
-                  {item.signalCount !== null && <Tag>Signal {item.signalCount}</Tag>}
-                  {item.priority && <Tag>{item.priority}</Tag>}
-                  {item.reasonCode && <Tag>{item.reasonCode}</Tag>}
-                </Space>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-      <section>
-        <Title level={5}>预算裁剪和未注入证据</Title>
-        <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-          <Descriptions.Item label="裁剪状态">
-            {budgetCuts.truncated === null
-              ? '历史任务未记录'
-              : budgetCuts.truncated
-                ? <Tag color="orange">发生裁剪</Tag>
-                : <Tag>未裁剪</Tag>}
-          </Descriptions.Item>
-          <Descriptions.Item label="变更文件排除">{countText(budgetCuts.changedFilesExcluded)}</Descriptions.Item>
-          <Descriptions.Item label="同文件片段裁剪">{countText(budgetCuts.sameFileSourceSnippetsRemoved)}</Descriptions.Item>
-          <Descriptions.Item label="引用片段裁剪">{countText(budgetCuts.localReferenceSnippetsRemoved)}</Descriptions.Item>
-          <Descriptions.Item label="未注入证据">{countText(budgetCuts.notInjectedEvidenceCount)}</Descriptions.Item>
-          <Descriptions.Item label="涉及命中文件">{countText(budgetCuts.matchedFileCount)}</Descriptions.Item>
-          <Descriptions.Item label="裁剪片段合计">{countText(budgetCuts.cutSnippetCount)}</Descriptions.Item>
-          <Descriptions.Item label="受保护 Signal" span={{ xs: 1, md: 2 }}>
-            {(budgetCuts.protectedSignalTypes || []).join('、') || '历史任务未记录'}
-          </Descriptions.Item>
-        </Descriptions>
-      </section>
-      <section>
-        <Title level={5}>Finding 级补证据摘要</Title>
-        <Descriptions size="small" column={{ xs: 1, md: 3 }}>
-          <Descriptions.Item label="记录">{countText(refinement.total)}</Descriptions.Item>
-          <Descriptions.Item label="完成">{countText(refinement.completed)}</Descriptions.Item>
-          <Descriptions.Item label="失败">{countText(refinement.failed)}</Descriptions.Item>
-        </Descriptions>
-        <Text type="secondary">具体补证据结果与操作继续位于对应 Finding 内，不覆盖原 Review 结果。</Text>
-      </section>
-      <section>
-        <div className="review-stage-section-heading">
-          <div>
-            <Title level={5}>规则缺口诊断</Title>
-            <Text type="secondary">当前安全缺口计数 {countText(ruleGaps.total)}</Text>
-          </div>
-          <Button
-            size="small"
-            icon={<FileSearchOutlined />}
-            onClick={() => navigate(RULE_GAPS_ROUTE, { state: { from: currentRoute(location) } })}
-          >
-            打开规则缺口诊断
-          </Button>
-        </div>
-        {safeCountTags(ruleGaps.typeCounts, '本次未记录规则缺口类型')}
-      </section>
+      {sections.filter(section => section.recorded).map(section => section.content)}
+      {missing.length > 0 && (
+        <details className="review-execution-disclosure">
+          <summary>未记录字段（{missing.length} 组）</summary>
+          <div className="review-group-details">{missing.map(section => section.content)}</div>
+        </details>
+      )}
     </Space>
   );
 }
@@ -4619,95 +4655,102 @@ const preflightDetailColumns = { xs: 1, sm: 2, md: 2, lg: 2, xl: 2, xxl: 2 };
 function PreflightStageDrawerDetails({ details, running, onRun }) {
   const auto = details?.auto || null;
   const taskLatest = details?.taskLatest || null;
-  return (
-    <div className="review-preflight-details">
-      <section>
-        <div className="review-stage-section-heading">
-          <div className="review-preflight-heading">
-            <Title level={5}>任务级最新确定性检查</Title>
-            {taskLatest && (
-              <Tag color={deterministicCheckStatusColor(taskLatest.status)}>
-                {deterministicCheckStatusText(taskLatest.status)}
-              </Tag>
-            )}
-          </div>
-          {onRun && (
-            <Button icon={<ReloadOutlined />} loading={running} onClick={onRun}>
-              {taskLatest ? '重新运行敏感信息扫描' : '运行敏感信息扫描'}
-            </Button>
+  const AutoSection = auto ? 'section' : 'details';
+  const taskCheck = (
+    <section>
+      <div className="review-stage-section-heading">
+        <div className="review-preflight-heading">
+          <Title level={5}>任务级最新确定性检查</Title>
+          {taskLatest && (
+            <Tag color={deterministicCheckStatusColor(taskLatest.status)}>
+              {deterministicCheckStatusText(taskLatest.status)}
+            </Tag>
           )}
         </div>
-        {!taskLatest ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前任务暂无手动或自动检查记录" />
-        ) : (
+        {onRun && (
+          <Button icon={<ReloadOutlined />} loading={running} onClick={onRun}>
+            {taskLatest ? '重新运行敏感信息扫描' : '运行敏感信息扫描'}
+          </Button>
+        )}
+      </div>
+      {!taskLatest ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前任务暂无手动或自动检查记录" />
+      ) : (
+        <>
+          <dl className="review-preflight-scan-metrics">
+            <div><dt>扫描文件</dt><dd>{countText(taskLatest.scannedFileCount)}</dd></div>
+            <div><dt>新增行</dt><dd>{countText(taskLatest.addedLineCount)}</dd></div>
+            <div><dt>命中</dt><dd>{countText(taskLatest.findingCount)}</dd></div>
+            <div><dt>耗时</dt><dd>{formatJourneyDuration(taskLatest.durationMs)}</dd></div>
+          </dl>
+          <Descriptions size="small" column={preflightDetailColumns}>
+            <Descriptions.Item label="检查类型">{taskLatest.checkType || '历史任务未记录'}</Descriptions.Item>
+            <Descriptions.Item label="记录来源">{taskLatest.trigger || '历史任务未记录'}</Descriptions.Item>
+            <Descriptions.Item label="输入新鲜度">{taskLatest.freshness || '历史任务未记录'}</Descriptions.Item>
+            <Descriptions.Item label="扫描范围">{taskLatest.scope || '历史任务未记录'}</Descriptions.Item>
+            <Descriptions.Item label="完成时间" span="filled">{formatDateTime(taskLatest.finishedAt)}</Descriptions.Item>
+            <Descriptions.Item label="规则命中摘要" span="filled">
+              {safeCountTags(taskLatest.ruleTypeCounts, '无命中或历史任务未记录')}
+            </Descriptions.Item>
+          </Descriptions>
+        </>
+      )}
+      <Text type="secondary">手动运行仅更新任务级记录。</Text>
+    </section>
+  );
+  const autoCheck = (
+    <AutoSection className={auto ? undefined : 'review-execution-disclosure'}>
+      {!auto && <summary>未记录字段 · 当前 Review 自动预检</summary>}
+      <div className="review-preflight-heading">
+        <Title level={5}>当前 Review 自动预检</Title>
+        {auto && (
           <>
-            <dl className="review-preflight-scan-metrics">
-              <div><dt>扫描文件</dt><dd>{countText(taskLatest.scannedFileCount)}</dd></div>
-              <div><dt>新增行</dt><dd>{countText(taskLatest.addedLineCount)}</dd></div>
-              <div><dt>命中</dt><dd>{countText(taskLatest.findingCount)}</dd></div>
-              <div><dt>耗时</dt><dd>{formatJourneyDuration(taskLatest.durationMs)}</dd></div>
-            </dl>
-            <Descriptions size="small" column={preflightDetailColumns}>
-              <Descriptions.Item label="检查类型">{taskLatest.checkType || '历史任务未记录'}</Descriptions.Item>
-              <Descriptions.Item label="记录来源">{taskLatest.trigger || '历史任务未记录'}</Descriptions.Item>
-              <Descriptions.Item label="输入新鲜度">{taskLatest.freshness || '历史任务未记录'}</Descriptions.Item>
-              <Descriptions.Item label="扫描范围">{taskLatest.scope || '历史任务未记录'}</Descriptions.Item>
-              <Descriptions.Item label="完成时间" span="filled">{formatDateTime(taskLatest.finishedAt)}</Descriptions.Item>
-              <Descriptions.Item label="规则命中摘要" span="filled">
-                {safeCountTags(taskLatest.ruleTypeCounts, '无命中或历史任务未记录')}
-              </Descriptions.Item>
-            </Descriptions>
+            <Tag color={deterministicCheckStatusColor(auto.status)}>
+              {deterministicCheckStatusText(auto.status)}
+            </Tag>
+            {auto.shared && <Tag color="blue">本次调度共享</Tag>}
+            {auto.reused && <Tag color="geekblue">当前 reviewKey 复用</Tag>}
+            {auto.failOpen && <Tag color="orange">fail-open</Tag>}
           </>
         )}
-        <Text type="secondary">手动运行仅更新任务级记录。</Text>
-      </section>
-      <section>
-        <div className="review-preflight-heading">
-          <Title level={5}>当前 Review 自动预检</Title>
-          {auto && (
-            <>
-              <Tag color={deterministicCheckStatusColor(auto.status)}>
-                {deterministicCheckStatusText(auto.status)}
-              </Tag>
-              {auto.shared && <Tag color="blue">本次调度共享</Tag>}
-              {auto.reused && <Tag color="geekblue">当前 reviewKey 复用</Tag>}
-              {auto.failOpen && <Tag color="orange">fail-open</Tag>}
-            </>
+      </div>
+      {!auto ? (
+        <Alert
+          type="info"
+          showIcon
+          title="当前 Review 未记录 AUTO_PREFLIGHT"
+          description="不会使用任务级手动记录补造当前 Review 的阶段、时间、耗时或执行结果。"
+        />
+      ) : (
+        <Space orientation="vertical" size="middle" className="full-width">
+          <Descriptions size="small" column={preflightDetailColumns}>
+            <Descriptions.Item label="检查类型">{auto.checkType || '历史任务未记录'}</Descriptions.Item>
+            <Descriptions.Item label="触发方式">{auto.trigger || '历史任务未记录'}</Descriptions.Item>
+            <Descriptions.Item label="输入新鲜度">{auto.freshness || '历史任务未记录'}</Descriptions.Item>
+            <Descriptions.Item label="Run">{auto.runId == null ? '历史任务未记录' : `#${auto.runId}`}</Descriptions.Item>
+            <Descriptions.Item label="扫描文件">{countText(auto.scannedFileCount)}</Descriptions.Item>
+            <Descriptions.Item label="新增行">{countText(auto.addedLineCount)}</Descriptions.Item>
+            <Descriptions.Item label="命中">{countText(auto.findingCount)}</Descriptions.Item>
+            <Descriptions.Item label="耗时">{formatJourneyDuration(auto.durationMs)}</Descriptions.Item>
+          </Descriptions>
+          {auto.detailState !== 'AVAILABLE' && (
+            <Text type="secondary">{auto.detailState === 'PARTIAL' ? '部分详情不可用' : '详情不可用'}</Text>
           )}
-        </div>
-        {!auto ? (
-          <Alert
-            type="info"
-            showIcon
-            title="当前 Review 未记录 AUTO_PREFLIGHT"
-            description="不会使用任务级手动记录补造当前 Review 的阶段、时间、耗时或执行结果。"
-          />
-        ) : (
-          <Space orientation="vertical" size="middle" className="full-width">
-            <Descriptions size="small" column={preflightDetailColumns}>
-              <Descriptions.Item label="检查类型">{auto.checkType || '历史任务未记录'}</Descriptions.Item>
-              <Descriptions.Item label="触发方式">{auto.trigger || '历史任务未记录'}</Descriptions.Item>
-              <Descriptions.Item label="输入新鲜度">{auto.freshness || '历史任务未记录'}</Descriptions.Item>
-              <Descriptions.Item label="Run">{auto.runId == null ? '历史任务未记录' : `#${auto.runId}`}</Descriptions.Item>
-              <Descriptions.Item label="扫描文件">{countText(auto.scannedFileCount)}</Descriptions.Item>
-              <Descriptions.Item label="新增行">{countText(auto.addedLineCount)}</Descriptions.Item>
-              <Descriptions.Item label="命中">{countText(auto.findingCount)}</Descriptions.Item>
-              <Descriptions.Item label="耗时">{formatJourneyDuration(auto.durationMs)}</Descriptions.Item>
-            </Descriptions>
-            {auto.detailState !== 'AVAILABLE' && (
-              <Text type="secondary">{auto.detailState === 'PARTIAL' ? '部分详情不可用' : '详情不可用'}</Text>
-            )}
-            {auto.failOpen && (
-              <Alert
-                type="warning"
-                showIcon
-                title="确定性预检不可用，Review 已按 fail-open 继续"
-                description="该记录不会改写 Review 主状态，也不会被解释为未发现风险。"
-              />
-            )}
-          </Space>
-        )}
-      </section>
+          {auto.failOpen && (
+            <Alert
+              type="warning"
+              showIcon
+              title="确定性预检不可用，Review 已按 fail-open 继续"
+              description="该记录不会改写 Review 主状态，也不会被解释为未发现风险。"
+            />
+          )}
+        </Space>
+      )}
+    </AutoSection>
+  );
+  return (
+    <div className="review-preflight-details">
+      {auto && !taskLatest ? <>{autoCheck}{taskCheck}</> : <>{taskCheck}{autoCheck}</>}
     </div>
   );
 }
@@ -5104,7 +5147,7 @@ function AgentGroupPassProgress({ pass, groupStatus }) {
   const stageLabel = status => groupStageLabel(status, groupStatus);
   return (
     <div className="review-execution-summary">
-      <Space wrap>
+      <div className="review-group-pass-metrics">
         <Text strong>{groupPassLabel(pass.passNo)}</Text>
         <Tag>{stageLabel(pass.reviewStatus)}</Tag>
         {Number.isSafeInteger(pass.reviewStartedAtMs) && (
@@ -5114,17 +5157,17 @@ function AgentGroupPassProgress({ pass, groupStatus }) {
         {pass.reviewReason && <Tag>{pass.reviewReason}</Tag>}
         {latestTurn && <Tag color="blue">第 {latestTurn.turn} 轮</Tag>}
         {latestTurn && <GroupReviewRequestMetrics item={latestTurn} />}
-      </Space>
+      </div>
       {turns.length > 0 && (
         <details className="review-execution-disclosure">
           <summary>模型轮次记录（{turns.length}）</summary>
           <div className="review-execution-summary">
             {turns.map(turn => (
-              <Space wrap key={turn.turn}>
+              <div className="review-group-pass-metrics" key={turn.turn}>
                 <Text>第 {turn.turn} 轮</Text>
                 <Tag>{stageLabel(turn.status)}</Tag>
                 <GroupReviewRequestMetrics item={turn} />
-              </Space>
+              </div>
             ))}
           </div>
         </details>
@@ -5139,7 +5182,7 @@ function AgentGroupPassProgress({ pass, groupStatus }) {
         </Space>
       )}
       {check && (
-        <Space wrap>
+        <div className="review-group-pass-metrics">
           <Text strong>{groupPassLabel(pass.passNo, true)}</Text>
           <Tag>{stageLabel(check.status)}</Tag>
           {Number.isSafeInteger(check.startedAtMs) && (
@@ -5149,7 +5192,7 @@ function AgentGroupPassProgress({ pass, groupStatus }) {
           {Number.isSafeInteger(check.durationMs) && <Tag>{formatJourneyDuration(check.durationMs)}</Tag>}
           <GroupReviewRequestMetrics item={check} />
           {check.reason === 'NO_NEW_FINDINGS' && <Text type="secondary">本遍无新增问题</Text>}
-        </Space>
+        </div>
       )}
       {findings.map(finding => (
         <Space wrap key={finding.findingNo}>
@@ -5215,9 +5258,10 @@ function AgentGroupPassDetails({ taskId, reviewKey, runId, claimAttempt, groupId
 }
 
 function AgentGroupedProgress({ progress, review }) {
+  const compact = useAppShellViewport() === 'mobile';
   const statusLabels = {
     QUEUED: '排队', RUNNING: '审查中', SUCCESS: '已完成',
-    FAILED: '失败', SKIPPED: '跳过', CANCELLED: '已取消'
+    FAILED: '失败', PARTIAL: '部分完成', SKIPPED: '跳过', CANCELLED: '已取消'
   };
   const reasonLabels = {
     EFFORT_LIMIT: '达到遍次上限', NO_NEW_FINDINGS: '本遍无新增问题',
@@ -5239,6 +5283,14 @@ function AgentGroupedProgress({ progress, review }) {
   const hasPassDetails = row => passesByGroup[row.groupId]?.length || (canLoadPasses && row.passNo > 0);
   const hasPlanningDetails = row => row.fileRuleSummary || Number.isSafeInteger(row.initialContextTokens);
   const hasExpandableGroups = progress.groups.some(row => hasPlanningDetails(row) || hasPassDetails(row));
+  const endReason = row => [reasonLabels[row.reason] || row.reason, row.filePath].filter(Boolean).join(' · ') || '—';
+  const fileTags = row => (
+    <>
+      {row.diffMode === 'TOOL_PAGED' && <Tag>Diff 分页</Tag>}
+      {row.splitFromFileCount > 1 && <Tag>预算拆分 · 原 {row.splitFromFileCount} 个文件</Tag>}
+      {row.fileRulesTruncated && <Tag color="orange">文件规则已裁剪</Tag>}
+    </>
+  );
   return (
     <div className="review-execution-summary">
       <Space wrap>
@@ -5257,11 +5309,23 @@ function AgentGroupedProgress({ progress, review }) {
         rowKey="groupId"
         dataSource={progress.groups}
         pagination={progress.groups.length > 8 ? { pageSize: 8, showSizeChanger: false } : false}
-        scroll={{ x: true }}
-        expandable={hasExpandableGroups ? {
-          rowExpandable: row => Boolean(hasPlanningDetails(row) || hasPassDetails(row)),
+        showHeader={!compact}
+        expandable={compact || hasExpandableGroups ? {
+          expandRowByClick: compact,
+          rowExpandable: row => compact || Boolean(hasPlanningDetails(row) || hasPassDetails(row)),
           expandedRowRender: (row, _index, _indent, expanded) => (
-            <Space orientation="vertical" className="full-width">
+            <div className="review-group-expanded">
+              {compact && (
+                <div className="review-group-details">
+                  <Space wrap>
+                    <Tag>遍次 {row.passNo ?? '—'}</Tag>
+                    <Tag>本遍新增 {row.lastPassFindingCount ?? '—'}</Tag>
+                    <Tag>Token {row.tokens ?? '—'}</Tag>
+                    {fileTags(row)}
+                  </Space>
+                  <Text type="secondary">结束原因 · {endReason(row)}</Text>
+                </div>
+              )}
               {hasPlanningDetails(row) && (
                 <Space wrap aria-label="组预算与规则">
                   {Number.isSafeInteger(row.initialContextTokens) && (
@@ -5293,17 +5357,22 @@ function AgentGroupedProgress({ progress, review }) {
                   groupStatus={row.status}
                 />
               )}
-            </Space>
+            </div>
           )
         } : undefined}
-        columns={[
+        columns={compact ? [{
+          key: 'summary', render: (_, row) => (
+            <div className="review-group-row">
+              <div><Text strong>第 {row.groupId} 组</Text><Tag color={reviewJourneyStatusColor(row.status)}>{statusLabels[row.status] || '—'}</Tag></div>
+              <Text type="secondary">{row.fileCount ?? '—'} 个文件 · 累计 {row.findingCount ?? '—'} 个问题 · {formatJourneyDuration(row.durationMs)}</Text>
+            </div>
+          )
+        }] : [
           { title: '组', dataIndex: 'groupId' },
           { title: '文件数', dataIndex: 'fileCount', render: (count, row) => (
             <Space wrap size={4}>
               {count}
-              {row.diffMode === 'TOOL_PAGED' && <Tag>Diff 分页</Tag>}
-              {row.splitFromFileCount > 1 && <Tag>预算拆分 · 原 {row.splitFromFileCount} 个文件</Tag>}
-              {row.fileRulesTruncated && <Tag color="orange">文件规则已裁剪</Tag>}
+              {fileTags(row)}
             </Space>
           ) },
           { title: '状态', dataIndex: 'status', render: status => statusLabels[status] || '—' },
@@ -5323,9 +5392,7 @@ function AgentGroupedProgress({ progress, review }) {
           { title: '本遍新增', dataIndex: 'lastPassFindingCount', render: value => value ?? '—' },
           { title: 'Token', dataIndex: 'tokens' },
           { title: '耗时', dataIndex: 'durationMs', render: ms => ms ? formatDuration(ms / 1000) : '—' },
-          { title: '结束原因', dataIndex: 'reason', render: (reason, row) => (
-            row.filePath ? `${reasonLabels[reason] || reason} · ${row.filePath}` : reasonLabels[reason] || reason || '—'
-          ) }
+          { title: '结束原因', dataIndex: 'reason', render: (_, row) => endReason(row) }
         ]}
       />
       {progress.omittedCount > 0 && (
@@ -5338,7 +5405,7 @@ function AgentGroupedProgress({ progress, review }) {
   );
 }
 
-function ReviewExecutionProcess({ journey, review, onViewFormalResult }) {
+function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) {
   const process = buildReviewExecutionPresentation(journey, review);
   const { agentConversation, agentInput, agentInstructions, standardInput, standardInstructions, final } = process;
   const memoryRunId = journey?.agentScope?.runId;
@@ -5366,10 +5433,9 @@ function ReviewExecutionProcess({ journey, review, onViewFormalResult }) {
   else if (isTerminalReviewStatus(final.status)) {
     missingFinal = reviewJourneyStatusLabel(final.status) + '，暂无已保存的模型响应';
   }
-  return (
-    <div className="review-execution-process" aria-label="Review 执行过程">
-      <section className="review-execution-bubble">
-        <Title level={5}>初始输入</Title>
+  const grouped = journey?.groupProgress?.groups.length > 0;
+  const initialInput = (
+    <>
         {process.input.length > 0
           ? <ReviewExecutionEvents events={process.input} />
           : <Text type="secondary">暂无可核验的输入准备记录</Text>}
@@ -5428,10 +5494,26 @@ function ReviewExecutionProcess({ journey, review, onViewFormalResult }) {
             <ReviewInitialInstructions instructions={standardInstructions} title="平台固定指令（Standard）" />
           </div>
         )}
-      </section>
+    </>
+  );
+  return (
+    <div className="review-execution-process" aria-label="Review 执行过程">
+      {!grouped && <section className="review-execution-bubble"><Title level={5}>初始输入</Title>{initialInput}</section>}
       <section className="review-execution-bubble">
-        <Title level={5}>执行过程</Title>
-        {journey?.groupProgress && <AgentGroupedProgress progress={journey.groupProgress} review={review} />}
+        {grouped ? (
+          <div className="review-group-heading">
+            <Space wrap>
+              <Tag color={reviewJourneyStageStatusColor(stage.status)}>{reviewJourneyStageStatusLabel(stage.status)}</Tag>
+              <Text>阶段耗时 {formatJourneyDuration(stage.durationMs)}</Text>
+            </Space>
+            {final.hasSavedResult && onViewFormalResult && <Button size="small" onClick={onViewFormalResult}>查看正式结果</Button>}
+          </div>
+        ) : <Title level={5}>执行过程</Title>}
+        {grouped && <AgentGroupedProgress progress={journey.groupProgress} review={review} />}
+        {grouped && <details className="review-execution-disclosure">
+          <summary>初始输入</summary>
+          <div className="review-execution-summary">{initialInput}</div>
+        </details>}
         {retrieval && (
           <Space size={[6, 6]} wrap aria-label="取证摘要">
             <Tag>有效 {retrieval.returned}</Tag>
@@ -5456,7 +5538,7 @@ function ReviewExecutionProcess({ journey, review, onViewFormalResult }) {
             )}
             {process.agentTracePartial && <Text type="secondary">仅展示可核验的 Agent 活动</Text>}
           </div>
-        ) : showsAgent && (!journey?.groupProgress || process.agentEvents.length > 0) && (
+        ) : showsAgent && (!grouped || process.agentEvents.length > 0) && (
           <div className="review-execution-summary">
             <Text strong>Agent 工具活动</Text>
             {process.agentEvents.length > 0 ? (
@@ -5543,6 +5625,11 @@ function ReviewStageDrawerContent({
     ));
   const hasReviewStageRecord = stage.visible !== false;
   const isPreflight = stage.id === 'preflight';
+  const preflight = stage.details?.preflight;
+  const hasCheck = Boolean(preflight?.taskLatest || preflight?.auto);
+  const checkDetails = (isPreflight || (stage.id === 'context' && journey?.groupedAgent)) && (
+    <PreflightStageDrawerDetails details={preflight} running={taskCheckRunning} onRun={onRunTaskCheck} />
+  );
   const stageStatus = (
     <Tag color={hasReviewStageRecord ? reviewJourneyStageStatusColor(stage.status) : 'default'}>
       {hasReviewStageRecord ? reviewJourneyStageStatusLabel(stage.status) : '历史任务未记录'}
@@ -5550,6 +5637,7 @@ function ReviewStageDrawerContent({
   );
   return (
     <Space orientation="vertical" size={isPreflight ? 16 : 'large'} className="full-width review-stage-drawer-content">
+      {hasCheck && checkDetails}
       {isPreflight ? (
         <section className="review-preflight-overview" aria-label="预检概览">
           <Space wrap size={[8, 4]}>
@@ -5632,13 +5720,7 @@ function ReviewStageDrawerContent({
       {stage.id === 'context' && (
         <ContextStageDrawerDetails details={stage.details?.context} />
       )}
-      {(isPreflight || (stage.id === 'context' && journey?.groupedAgent)) && (
-        <PreflightStageDrawerDetails
-          details={stage.details?.preflight}
-          running={taskCheckRunning}
-          onRun={onRunTaskCheck}
-        />
-      )}
+      {!hasCheck && checkDetails}
       <Collapse
         className="review-stage-advanced"
         items={[{
@@ -5928,6 +6010,7 @@ function ReviewJourneyTimeline({
             {showExecution ? (
               <ReviewExecutionProcess
                 journey={journey}
+                stage={openStage}
                 review={review}
                 onViewFormalResult={formalResultId ? () => {
                   focusReturnStageIdRef.current = 'formal-result';
@@ -6257,6 +6340,9 @@ function ReviewResultSummary({
   summaryId,
   summaryExpanded,
   onToggleSummary,
+  leadingFinding,
+  onViewFinding,
+  groupedSummary,
   actions,
   children
 }) {
@@ -6266,7 +6352,6 @@ function ReviewResultSummary({
     ['MEDIUM', presentation.riskCounts.medium],
     ['LOW', presentation.riskCounts.low]
   ];
-  const showRiskCounts = presentation.status === 'SUCCESS' || presentation.issueCount > 0;
   const reasonType = presentation.status === 'FAILED'
     ? 'error'
     : presentation.fallback || presentation.status === 'SKIPPED'
@@ -6294,10 +6379,10 @@ function ReviewResultSummary({
                 : `已有 ${presentation.issueCount} 个正式代码质量问题`}
             </Text>
           )}
-          {showRiskCounts && (
+          {presentation.issueCount > 0 && (
             <div className="review-result-risk-counts" aria-label="风险分布">
-              {riskItems.map(([severity, count]) => (
-                <Tag key={severity} color={count > 0 ? severityColor(severity) : undefined} className="review-risk-count">
+              {riskItems.filter(([, count]) => count > 0).map(([severity, count]) => (
+                <Tag key={severity} color={severityColor(severity)} className="review-risk-count">
                   {severityLabel(severity)} {count}
                 </Tag>
               ))}
@@ -6309,12 +6394,23 @@ function ReviewResultSummary({
         </div>
 
         <div className="review-result-narrative">
-          <ReviewSummaryText
+          {leadingFinding && (
+            <div className="review-leading-finding">
+              <Text type="secondary">{severityWeight(leadingFinding.severity) ? '最高风险问题' : '未分级问题'}</Text>
+              <button type="button" onClick={onViewFinding}>{cleanAiMarkdown(leadingFinding.title) || '未命名问题'}</button>
+            </div>
+          )}
+          {groupedSummary ? (
+            <details className="review-execution-disclosure" key={summaryId}>
+              <summary>查看审查摘要原文</summary>
+              <Paragraph className="review-finding-copy">{presentation.summary}</Paragraph>
+            </details>
+          ) : <ReviewSummaryText
             id={summaryId}
             text={presentation.summary}
             expanded={summaryExpanded}
             onToggle={onToggleSummary}
-          />
+          />}
           {presentation.reason && presentation.reason !== presentation.summary && (
             <Alert type={reasonType} showIcon title={presentation.reason} />
           )}
@@ -6374,6 +6470,7 @@ function CodeQualityReviewView({
   const [findingExpansionByReview, setFindingExpansionByReview] = useState({});
   const [summaryExpansionByReview, setSummaryExpansionByReview] = useState({});
   const initializedFindingReviewsRef = useRef(new Set());
+  const findingsCardRef = useRef(null);
   const findings = Array.isArray(review?.findings) ? review.findings : [];
   const reviewStateKey = resolveReviewPresentationKey(review, journey);
   const summaryId = `review-summary-${reviewStateKey.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
@@ -6395,7 +6492,7 @@ function CodeQualityReviewView({
     ));
   }, [reviewStateKey, findings.length]);
   useEffect(() => {
-    if (!review) return;
+    if (!review || !active) return;
     const deepLink = resolveFindingDeepLink(location.hash, findings.length);
     if (!deepLink) return;
     setFindingExpansionByReview(current => ({
@@ -6404,13 +6501,13 @@ function CodeQualityReviewView({
     }));
     const timer = window.setTimeout(() => {
       const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      document.getElementById(deepLink.targetId)?.scrollIntoView({
+      findingsCardRef.current?.querySelector(`#${deepLink.targetId}`)?.scrollIntoView({
         behavior: reducedMotion ? 'auto' : 'smooth',
         block: 'center'
       });
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [location.hash, reviewStateKey, findings.length]);
+  }, [active, location.hash, reviewStateKey, findings.length]);
   if (!review) {
     if (isTerminalReviewStatus(journey?.status)) {
       const missingReviewPresentation = buildTerminalReviewResultPresentation({}, journey);
@@ -6516,6 +6613,21 @@ function CodeQualityReviewView({
   const terminalResult = isTerminalReviewStatus(journey?.status || review.status);
   const autoFixChild = triggerType === 'AUTO_FIX_REVIEW';
   const resultPresentation = buildTerminalReviewResultPresentation(review, journey);
+  const orderedFindings = findings.map((finding, index) => ({ finding, index }))
+    .sort((a, b) => severityWeight(b.finding.severity) - severityWeight(a.finding.severity));
+  const leading = orderedFindings[0];
+  const viewLeadingFinding = () => {
+    const hash = `#finding-${leading.index}`;
+    setFindingExpansionByReview(current => ({
+      ...current,
+      [reviewStateKey]: mergeDeepLinkedFinding(current[reviewStateKey], hash, findings.length)
+    }));
+    window.requestAnimationFrame(() => {
+      const target = findingsCardRef.current?.querySelector(hash);
+      target?.closest('[role="button"]')?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'center' });
+    });
+  };
   const fallbackDiagnosticText = effectiveEngine === 'STANDARD_FALLBACK'
     ? agentFallbackDiagnostic(agentRunSummary, journey?.agentSummary)
     : null;
@@ -6544,8 +6656,33 @@ function CodeQualityReviewView({
       )}
     </Space>
   ) : null;
+  const partialCoverage = resultPresentation.status === 'PARTIAL' ? agentRunSummary?.coverage : null;
   const reviewSupportingAlerts = (
     <Space orientation="vertical" size="small" className="full-width">
+      {partialCoverage && (
+        <Alert
+          type="warning"
+          showIcon
+          title={`审查覆盖不完整 · 已审查 ${partialCoverage.reviewedFileCount}/${partialCoverage.requiredFileCount} 个文件`}
+          description={
+            <>
+              <div>还有 {partialCoverage.missingFileCount} 个必审文件未审查。本结果仅适用于已完成审查的文件。</div>
+              {partialCoverage.missingFiles?.length > 0 && (
+                <ul>
+                  {partialCoverage.missingFiles.map(({ filePath, reason }) => (
+                    <li key={filePath}>
+                      {filePath} · {reason === 'AGENT_MR_DIFF_TOO_LARGE' ? '历史 Diff 超过材料上限' : '历史 Diff 不可用'}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {partialCoverage.missingFilesOmittedCount > 0 && (
+                <div>另有 {partialCoverage.missingFilesOmittedCount} 个文件路径未展示。</div>
+              )}
+            </>
+          }
+        />
+      )}
       {reviewCoverage && (
         <Alert
           type="warning"
@@ -6559,35 +6696,10 @@ function CodeQualityReviewView({
       )}
     </Space>
   );
-  const hasSupportingAlerts = Boolean(reviewCoverage || fallbackDiagnosticText);
-  const partialCoverage = resultPresentation.status === 'PARTIAL' ? agentRunSummary?.coverage : null;
+  const hasSupportingAlerts = Boolean(partialCoverage || reviewCoverage || fallbackDiagnosticText);
   const findingsSection = (terminalResult && (['SUCCESS', 'PARTIAL'].includes(resultPresentation.status)
     || findings.length > 0)) ? (
-    <Card className="review-findings-card" title={`质量问题（${findings.length}）`}>
-        {partialCoverage && (
-          <Alert
-            type="warning"
-            showIcon
-            title={`审查覆盖不完整 · 已审查 ${partialCoverage.reviewedFileCount}/${partialCoverage.requiredFileCount} 个文件`}
-            description={
-              <>
-                <div>还有 {partialCoverage.missingFileCount} 个必审文件未审查。本结果仅适用于已完成审查的文件。</div>
-                {partialCoverage.missingFiles?.length > 0 && (
-                  <ul>
-                    {partialCoverage.missingFiles.map(({ filePath, reason }) => (
-                      <li key={filePath}>
-                        {filePath} · {reason === 'AGENT_MR_DIFF_TOO_LARGE' ? '历史 Diff 超过材料上限' : '历史 Diff 不可用'}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {partialCoverage.missingFilesOmittedCount > 0 && (
-                  <div>另有 {partialCoverage.missingFilesOmittedCount} 个文件路径未展示。</div>
-                )}
-              </>
-            }
-          />
-        )}
+    <Card ref={findingsCardRef} className="review-findings-card" title={`质量问题（${findings.length}）`}>
         {findings.length === 0 ? (
           <Empty description={partialCoverage ? '已审查文件中未发现需要报告的代码质量问题' : '本次 Review 未发现需要报告的代码质量问题'} />
         ) : (
@@ -6610,7 +6722,7 @@ function CodeQualityReviewView({
                 findings.length
               ));
             }}
-            items={findings.map((finding, index) => {
+            items={orderedFindings.map(({ finding, index }) => {
               const fixPreviewStatus = fixPreviewByIndex[index]?.status;
               const fixPreviewBusy = fixPreviewStatus === 'RUNNING' || fixPreviewStatus === 'QUEUED';
               const fixPreviewLoading = fixPreviewLoadingIndex === index || fixPreviewStatus === 'RUNNING';
@@ -6757,6 +6869,8 @@ function CodeQualityReviewView({
                             taskId={taskId}
                             review={{ ...review, targetType }}
                             finding={finding}
+                            findingTitle={cleanAiMarkdown(finding.title) || '未命名问题'}
+                            findingLocation={filePath ? [referenceLabel, findingLocation].filter(Boolean).join(' · ') : ''}
                             findingIndex={index}
                             onRefresh={onRefresh}
                           />
@@ -6793,6 +6907,9 @@ function CodeQualityReviewView({
     <>
       <ReviewResultSummary
         presentation={resultPresentation}
+        leadingFinding={leading?.finding}
+        onViewFinding={viewLeadingFinding}
+        groupedSummary={journey?.groupedAgent && Boolean(review.summary) && ['SUCCESS', 'PARTIAL'].includes(resultPresentation.status)}
         summaryId={summaryId}
         summaryExpanded={summaryExpanded}
         onToggleSummary={() => setSummaryExpansionByReview(current => ({
@@ -6853,6 +6970,7 @@ function CodeQualityReviewView({
         {activeContent}
       </Space>
       <DiffViewerModal
+        referenceLocation={requestedEngine === 'AGENT' && effectiveEngine === 'AGENT'}
         open={Boolean(diffTarget)}
         taskId={taskId}
         finding={diffTarget?.finding}
@@ -7519,7 +7637,7 @@ function TaskDetail({ taskId, onBack, onOpen }) {
   ) : null;
   const detailActions = detail ? (
     <>
-      <Button type="text" onClick={() => setTaskDetailsOpen(true)}>任务详情</Button>
+      <Button type="text" onClick={() => setTaskDetailsOpen(true)}>任务元信息</Button>
       {detailActionItems.length > 0 && (
         <Dropdown
           trigger={['click']}
@@ -7571,7 +7689,7 @@ function TaskDetail({ taskId, onBack, onOpen }) {
         ) : !loading ? <Empty description="任务不存在" /> : null}
       </Spin>
       {detail && (
-        <Drawer title="任务详情" size="min(480px, 100vw)" open={taskDetailsOpen} onClose={() => setTaskDetailsOpen(false)}>
+        <Drawer title="任务元信息" size="min(480px, 100vw)" open={taskDetailsOpen} onClose={() => setTaskDetailsOpen(false)}>
           <Descriptions column={1} size="small">
             <Descriptions.Item label="GitLab 项目 ID">{detail.gitProjectId}</Descriptions.Item>
             <Descriptions.Item label="模板">{detail.templateCode}</Descriptions.Item>
