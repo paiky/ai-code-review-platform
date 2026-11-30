@@ -155,7 +155,7 @@ import {
   shouldAnimateReview,
   visibleReviewJourneyStages
 } from './reviewJourneyPresentation.js';
-import { buildFinalResponse, buildReviewExecutionPresentation } from './reviewExecutionPresentation.js';
+import { buildReviewExecutionPresentation } from './reviewExecutionPresentation.js';
 import { traceRetrievalReason } from './safeTracePresentation.js';
 import {
   buildTerminalReviewResultPresentation,
@@ -4457,7 +4457,7 @@ function safeCountTags(items, emptyText = '历史任务未记录') {
   );
 }
 
-function ContextStageDrawerDetails({ details, hideEmptyRefinement = false }) {
+function ContextStageDrawerDetails({ details }) {
   const navigate = useNavigate();
   const location = useLocation();
   if (!details?.hasReliableRecord) return null;
@@ -4573,8 +4573,7 @@ function ContextStageDrawerDetails({ details, hideEmptyRefinement = false }) {
         </Descriptions>
       </section>
     ) },
-    { hidden: hideEmptyRefinement && !Object.values(refinement).some(value => value > 0),
-      recorded: hasValues(...Object.values(refinement)), content: (
+    { recorded: hasValues(...Object.values(refinement)), content: (
       <section key="refinement">
         <Title level={5}>Finding 级补证据摘要</Title>
         <Descriptions size="small" column={{ xs: 1, md: 3 }}>
@@ -4604,8 +4603,7 @@ function ContextStageDrawerDetails({ details, hideEmptyRefinement = false }) {
       </section>
     ) },
   ];
-  const visibleSections = sections.filter(section => !section.hidden);
-  const missing = visibleSections.filter(section => !section.recorded);
+  const missing = sections.filter(section => !section.recorded);
   return (
     <Space orientation="vertical" size="large" className="full-width review-stage-domain-details">
       {details.detailState !== 'AVAILABLE' && (
@@ -4646,7 +4644,7 @@ function ContextStageDrawerDetails({ details, hideEmptyRefinement = false }) {
           </Descriptions>
         </section>
       )}
-      {visibleSections.filter(section => section.recorded).map(section => section.content)}
+      {sections.filter(section => section.recorded).map(section => section.content)}
       {missing.length > 0 && (
         <details className="review-execution-disclosure">
           <summary>未记录字段（{missing.length} 组）</summary>
@@ -4659,8 +4657,11 @@ function ContextStageDrawerDetails({ details, hideEmptyRefinement = false }) {
 
 const preflightDetailColumns = { xs: 1, sm: 2, md: 2, lg: 2, xl: 2, xxl: 2 };
 
-function TaskPreflightCheck({ taskLatest, running, onRun }) {
-  return (
+function PreflightStageDrawerDetails({ details, running, onRun }) {
+  const auto = details?.auto || null;
+  const taskLatest = details?.taskLatest || null;
+  const AutoSection = auto ? 'section' : 'details';
+  const taskCheck = (
     <section>
       <div className="review-stage-section-heading">
         <div className="review-preflight-heading">
@@ -4702,13 +4703,6 @@ function TaskPreflightCheck({ taskLatest, running, onRun }) {
       <Text type="secondary">手动运行仅更新任务级记录。</Text>
     </section>
   );
-}
-
-function PreflightStageDrawerDetails({ details, running, onRun }) {
-  const auto = details?.auto;
-  const taskLatest = details?.taskLatest;
-  const taskCheck = <TaskPreflightCheck taskLatest={taskLatest} running={running} onRun={onRun} />;
-  const AutoSection = auto ? 'section' : 'details';
   const autoCheck = (
     <AutoSection className={auto ? undefined : 'review-execution-disclosure'}>
       {!auto && <summary>未记录字段 · 当前 Review 自动预检</summary>}
@@ -4887,7 +4881,7 @@ function SafeTraceEventList({ events }) {
   );
 }
 
-function SafeTraceQuota({ summary, hideEmpty = false }) {
+function SafeTraceQuota({ summary }) {
   const source = summary || {};
   const rows = [
     ['工具调用', source.toolCallsUsed, source.toolCallsLimit],
@@ -4896,7 +4890,6 @@ function SafeTraceQuota({ summary, hideEmpty = false }) {
     ['模型回合', source.modelTurnsUsed, source.modelTurnsLimit],
     ['提交尝试', source.submitAttempts, source.submitAttemptLimit]
   ].filter(([, used, limit]) => used !== undefined || limit !== undefined);
-  if (hideEmpty && !rows.length) return null;
   return rows.length === 0 ? (
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有可可靠展示的运行配额" />
   ) : (
@@ -5288,20 +5281,19 @@ function AgentGroupPassDetails({ taskId, reviewKey, runId, claimAttempt, groupId
   );
 }
 
-const groupModeLabels = {
-  SINGLE_GROUP: '单组审查',
-  SMALL_CHANGE: '小变更合组',
-  SEMANTIC: '语义拆分',
-  PER_FILE: '按文件拆分',
-  PER_FILE_FALLBACK: '按文件回退',
-  WHOLE_TASK: '材料回退'
-};
-
 function AgentGroupedProgress({ progress, review }) {
   const compact = useAppShellViewport() === 'mobile';
   const statusLabels = {
     QUEUED: '排队', RUNNING: '审查中', SUCCESS: '已完成',
     FAILED: '失败', PARTIAL: '部分完成', SKIPPED: '跳过', CANCELLED: '已取消'
+  };
+  const modeLabels = {
+    SINGLE_GROUP: '单组审查',
+    SMALL_CHANGE: '小变更合组',
+    SEMANTIC: '语义拆分',
+    PER_FILE: '按文件拆分',
+    PER_FILE_FALLBACK: '按文件回退',
+    WHOLE_TASK: '材料回退'
   };
   const passesByGroup = progress.passesByGroup || {};
   const hasPasses = Object.keys(passesByGroup).length > 0;
@@ -5322,7 +5314,7 @@ function AgentGroupedProgress({ progress, review }) {
       <Space wrap>
         <Text strong>审查组</Text>
         <Tag>{progress.groups.length + (progress.omittedCount || 0)} 组</Tag>
-        {groupModeLabels[progress.mode] && <Tag>{groupModeLabels[progress.mode]}</Tag>}
+        {modeLabels[progress.mode] && <Tag>{modeLabels[progress.mode]}</Tag>}
         <Tag>并发槽位 {progress.concurrency}</Tag>
         <Tag>每组最多 {progress.maxPasses} 遍</Tag>
         {Number.isSafeInteger(progress.maxTurns) && <Tag>每遍最多 {progress.maxTurns} 回合</Tag>}
@@ -5460,18 +5452,6 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
     missingFinal = reviewJourneyStatusLabel(final.status) + '，暂无已保存的模型响应';
   }
   const grouped = journey?.groupProgress?.groups.length > 0;
-  const groupedDetails = grouped && journey.groupedAgent;
-  const toolEvents = groupedDetails ? process.agentEvents.filter(event =>
-    ['LIST_FILES', 'SEARCH_CODE', 'READ_FILE_RANGE', 'READ_DIFF_RANGE'].includes(event.activityType)
-  ) : [];
-  const trace = stage.details?.safeTrace;
-  const runtimeEvents = groupedDetails ? process.agentEvents.filter(event => !toolEvents.includes(event)) : [];
-  const diagnosticEvents = groupedDetails ? stage.events.filter(event =>
-    !event.auxiliary && !safeTraceJourneyPhases.has(event.phase)
-  ) : [];
-  const coverage = review?.agentRunSummary?.coverage;
-  const failed = journey?.status === 'FAILED';
-  const failureCode = journey?.agentSummary?.failureCode || safeReviewErrorCode(review?.agentRunSummary?.failureCode);
   const initialInput = (
     <>
         {process.input.length > 0
@@ -5543,18 +5523,11 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
           <div className="review-group-heading">
             <Space wrap>
               <Tag color={reviewJourneyStageStatusColor(stage.status)}>{reviewJourneyStageStatusLabel(stage.status)}</Tag>
-              {(!groupedDetails || stage.durationMs != null) && <Text>阶段耗时 {formatJourneyDuration(stage.durationMs)}</Text>}
-              {groupedDetails && final.missingContextCount > 0 && <Tag>缺少上下文 {final.missingContextCount}</Tag>}
+              <Text>阶段耗时 {formatJourneyDuration(stage.durationMs)}</Text>
             </Space>
             {final.hasSavedResult && onViewFormalResult && <Button size="small" onClick={onViewFormalResult}>查看正式结果</Button>}
           </div>
         ) : <Title level={5}>执行过程</Title>}
-        {groupedDetails && (failed || journey.status === 'PARTIAL' || stage.warningSummary) && (
-          <Alert showIcon type={failed ? 'error' : 'warning'}
-            title={failed ? '审查失败' : journey.status === 'PARTIAL' ? '审查覆盖不完整' : stage.summary}
-            description={failed ? failureCode || stage.warningSummary
-              : coverage?.missingFileCount > 0 ? `尚有 ${coverage.missingFileCount} 个必审文件未覆盖` : stage.warningSummary} />
-        )}
         {grouped && <AgentGroupedProgress progress={journey.groupProgress} review={review} />}
         {grouped && <details className="review-execution-disclosure">
           <summary>初始输入</summary>
@@ -5571,7 +5544,7 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
         )}
         {agentConversation?.turns.length > 0 ? (
           <div className="review-execution-summary" key={conversationKey}>
-            {!groupedDetails && process.agentStartActivities.length > 0 && (
+            {process.agentStartActivities.length > 0 && (
               <SafeTraceEventList events={process.agentStartActivities} />
             )}
             <Text strong>Agent 模型轮次</Text>
@@ -5584,7 +5557,7 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
             )}
             {process.agentTracePartial && <Text type="secondary">仅展示可核验的 Agent 活动</Text>}
           </div>
-        ) : !groupedDetails && showsAgent && (!grouped || process.agentEvents.length > 0) && (
+        ) : showsAgent && (!grouped || process.agentEvents.length > 0) && (
           <div className="review-execution-summary">
             <Text strong>Agent 工具活动</Text>
             {process.agentEvents.length > 0 ? (
@@ -5594,12 +5567,6 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
             )}
             {process.agentTracePartial && <Text type="secondary">仅展示可核验的 Agent 活动</Text>}
           </div>
-        )}
-        {!agentConversation?.turns.length && toolEvents.length > 0 && (
-          <details className="review-execution-disclosure">
-            <summary>Agent 工具活动（{toolEvents.reduce((sum, event) => sum + (event.groupCount || 1), 0)}）</summary>
-            <SafeTraceEventList events={toolEvents} />
-          </details>
         )}
         {process.transfer && (
           <div className="review-execution-transfer">
@@ -5633,24 +5600,7 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
           <Text type="secondary">暂无可核验的 Standard 接续记录</Text>
         )}
       </section>
-      {groupedDetails ? (
-        <details className="review-execution-disclosure">
-          <summary>运行诊断</summary>
-          <div className="review-group-details">
-            <Space wrap>
-              {journey.groupProgress.runId > 0 && <Tag>Agent Run #{journey.groupProgress.runId}</Tag>}
-              {journey.groupProgress.claimAttempt > 0 && <Tag>第 {journey.groupProgress.claimAttempt} 次领取</Tag>}
-              {trace?.summary.agentDurationMs != null && <Text>Agent 总耗时 {formatJourneyDuration(trace.summary.agentDurationMs)}</Text>}
-              {stage.startedAt && <Text>开始 {formatDateTime(stage.startedAt)}</Text>}
-              {stage.finishedAt && <Text>结束 {formatDateTime(stage.finishedAt)}</Text>}
-            </Space>
-            {trace?.state === 'PARTIAL' && <Text type="secondary">部分活动记录缺少可核验的序号或类型</Text>}
-            {runtimeEvents.length > 0 && <SafeTraceEventList events={runtimeEvents} />}
-            {trace && <SafeTraceQuota summary={trace.summary} hideEmpty />}
-            {diagnosticEvents.length > 0 && <OtherReviewJourneyEvents events={diagnosticEvents} />}
-          </div>
-        </details>
-      ) : <section className="review-execution-bubble is-response">
+      <section className="review-execution-bubble is-response">
         <Title level={5}>最终响应</Title>
         {final.hasSavedResult ? (
           <div className="review-execution-summary">
@@ -5675,56 +5625,8 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
             )}
           </div>
         ) : <Text type="secondary">{missingFinal}</Text>}
-      </section>}
+      </section>
     </div>
-  );
-}
-
-function GroupedPreparation({ stage, onTaskCheck }) {
-  const auto = stage.details?.preflight?.auto;
-  const context = stage.details?.context;
-  const rules = context?.fileRules;
-  const events = stage.events.filter(event => !event.auxiliary);
-  return (
-    <Space orientation="vertical" size="middle" className="full-width">
-      <div className="review-stage-section-heading">
-        <div className="review-preflight-heading">
-          <Title level={5}>本次 Review 自动预检</Title>
-          {auto && <Tag color={deterministicCheckStatusColor(auto.status)}>{deterministicCheckStatusText(auto.status)}</Tag>}
-          {auto?.shared && <Tag>本次调度共享</Tag>}
-          {auto?.reused && <Tag>复用预检</Tag>}
-        </div>
-        <Button size="small" onClick={onTaskCheck}>查看任务级检查</Button>
-      </div>
-      {auto ? <Space wrap>
-        {auto.findingCount != null && <Text strong>{auto.findingCount} 命中</Text>}
-        {auto.scannedFileCount != null && <Text>扫描 {auto.scannedFileCount} 个文件</Text>}
-        {auto.addedLineCount != null && <Text>{auto.addedLineCount} 个新增行</Text>}
-        {auto.durationMs != null && <Text>耗时 {formatJourneyDuration(auto.durationMs)}</Text>}
-        {auto.detailState !== 'AVAILABLE' && <Text type="secondary">预检详情记录不完整</Text>}
-      </Space> : <Text type="secondary">本次 Review 未记录自动预检</Text>}
-      {auto?.failOpen && <Alert type="warning" showIcon title="自动预检失败，Review 已按 fail-open 继续" />}
-      {stage.warningSummary && <Alert type={stage.status === 'FAILED' ? 'error' : 'warning'} showIcon title={stage.warningSummary} />}
-      <Space wrap>
-        {context?.repository.status && <Tag>本地仓库{contextRepositoryStatusLabel(context.repository.status)}</Tag>}
-        {rules && <Tag>{rules.defaultFallback ? '回退默认文件规则' : rules.groupFallback ? '入队备用文件规则' : '已匹配文件规则'}</Tag>}
-        {context?.planner.targetType && <Tag>Planner · {context.planner.targetType}</Tag>}
-        {context?.retriever.status && <Tag>Retriever · {contextRetrieverStatusLabel(context.retriever.status)}</Tag>}
-      </Space>
-      <details className="review-execution-disclosure">
-        <summary>准备诊断</summary>
-        <div className="review-group-details">
-          <Space wrap>
-            {auto?.runId != null && <Tag>预检 Run #{auto.runId}</Tag>}
-            {[auto?.checkType, auto?.trigger, auto?.freshness].filter(Boolean).map(value => <Tag key={value}>{value}</Tag>)}
-            {stage.startedAt && <Text>开始 {formatDateTime(stage.startedAt)}</Text>}
-            {stage.finishedAt && <Text>结束 {formatDateTime(stage.finishedAt)}</Text>}
-          </Space>
-          <ContextStageDrawerDetails details={context} hideEmptyRefinement />
-          {events.length > 0 && <OtherReviewJourneyEvents events={events} />}
-        </div>
-      </details>
-    </Space>
   );
 }
 
@@ -5744,7 +5646,7 @@ function ReviewStageDrawerContent({
   const isPreflight = stage.id === 'preflight';
   const preflight = stage.details?.preflight;
   const hasCheck = Boolean(preflight?.taskLatest || preflight?.auto);
-  const checkDetails = isPreflight && (
+  const checkDetails = (isPreflight || (stage.id === 'context' && journey?.groupedAgent)) && (
     <PreflightStageDrawerDetails details={preflight} running={taskCheckRunning} onRun={onRunTaskCheck} />
   );
   const stageStatus = (
@@ -5885,41 +5787,6 @@ function OtherReviewJourneyEvents({ events }) {
   );
 }
 
-function groupedStagePresentation(stage, journey, final, hasResultTarget) {
-  const duration = formatJourneyDuration(stage.durationMs);
-  const status = reviewJourneyStageStatusLabel(stage.status);
-  const summary = (...parts) => parts.filter(Boolean).join(' · ');
-  const elapsed = duration === '-' ? null : duration;
-  const normal = stage.status === 'SUCCESS' && !stage.events.some(event =>
-    ['ERROR', 'WARN', 'WARNING'].includes(event.level)
-  );
-  if (stage.id === 'scheduling') {
-    const claimed = stage.events.some(event => event.phase === 'AGENT_JOB_CLAIMED');
-    const reclaimed = stage.details?.claimAttempt > 1 || stage.events.some(event => event.phase === 'AGENT_RECLAIMED');
-    return {
-      action: normal && claimed && !reclaimed ? 'summary' : 'details',
-      text: summary(reclaimed ? `${status} · 重新领取` : normal && claimed ? '已领取' : status, elapsed)
-    };
-  }
-  if (stage.id === 'group-plan' && journey.groupProgress) {
-    const plan = journey.groupProgress;
-    const clipped = plan.groups.filter(group => group.fileRulesTruncated);
-    return {
-      action: normal && !clipped.length && !plan.missingFileCount && !plan.restoredFileCount ? 'summary' : 'details',
-      text: summary(!normal && status, groupModeLabels[plan.mode], `${plan.groups.length + (plan.omittedCount || 0)} 组`, elapsed),
-      note: clipped.length ? `文件规则已裁剪 · 第 ${clipped.map(group => group.groupId).join('、')} 组` : null
-    };
-  }
-  if (stage.id === 'terminal' && normal) {
-    const saved = final.status === 'SUCCESS' && final.hasSavedResult;
-    return {
-      action: saved && hasResultTarget ? 'result' : 'summary',
-      text: summary(status, saved && final.issueCount != null && `${final.issueCount} 项问题`, elapsed)
-    };
-  }
-  return { action: 'details', text: summary(status, elapsed) };
-}
-
 function ReviewJourneyTimeline({
   journey,
   review,
@@ -5944,33 +5811,13 @@ function ReviewJourneyTimeline({
   const openStage = allowHiddenPreflight && openStageId === 'preflight'
     ? journey?.stages?.find(stage => stage.id === 'preflight') || null
     : resolveOpenReviewJourneyStage(journey, openStageId);
-  const grouped = journey?.groupedAgent;
-  const groupedModel = grouped && journey.groupProgress?.groups.length > 0;
-  const groupedTaskCheck = grouped && allowHiddenPreflight && openStageId === 'preflight';
-  const final = grouped ? buildFinalResponse(review, journey) : null;
-  const stageNote = grouped && openStage?.id === 'group-plan'
-    ? groupedStagePresentation(openStage, journey, final, Boolean(formalResultId)).note : null;
-  const terminalFailure = grouped && openStage?.id === 'terminal' && openStage.status === 'FAILED'
-    && (journey.agentSummary?.failureCode || safeReviewErrorCode(review?.agentRunSummary?.failureCode));
-  const showExecution = openStage?.id === 'model-review' && (groupedModel || modelView === 'execution');
-  const focusFormalResult = () => {
-    const target = document.getElementById(formalResultId);
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({
-      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-      block: 'start'
-    });
-  };
+  const showExecution = openStage?.id === 'model-review' && modelView === 'execution';
   const stageSignature = stages.map(stage => stage.id).join('\u001f');
 
   const closeDrawer = () => {
     setOpenStageId(null);
     setAllowHiddenPreflight(false);
   };
-  const viewResultFromDrawer = formalResultId ? () => {
-    focusReturnStageIdRef.current = 'formal-result';
-    closeDrawer();
-  } : undefined;
   const openDrawer = stageId => {
     setOpenAlertStageId(null);
     setAllowHiddenPreflight(false);
@@ -6038,7 +5885,7 @@ function ReviewJourneyTimeline({
         <div>
           <Text strong>{mode === 'FULL' ? '统一 Review 进度' : 'Review 流程'}</Text>
           {stages.length === 0 && <Text type="secondary">历史任务未记录可可靠回看的阶段</Text>}
-          {stages.length > 0 && mode === 'FULL' && !grouped && <Text type="secondary">点击阶段查看当前安全详情</Text>}
+          {stages.length > 0 && mode === 'FULL' && <Text type="secondary">点击阶段查看当前安全详情</Text>}
         </div>
         <div className="review-journey-heading-actions">
           {!taskCheckInModelStage && (
@@ -6077,36 +5924,32 @@ function ReviewJourneyTimeline({
               ? '审查结果' : stage.title;
             const statusLabel = reviewJourneyStageStatusLabel(stage.status);
             const duration = formatJourneyDuration(stage.durationMs);
-            const presentation = grouped ? groupedStagePresentation(stage, journey, final, Boolean(formalResultId)) : null;
-            const interactive = presentation?.action !== 'summary';
-            const actionLabel = presentation?.action === 'result' ? '查看正式结果' : '查看详情';
-            const StageNode = interactive ? 'button' : 'div';
             return (
               <li className={`review-journey-stage is-${stage.status.toLowerCase()}`} key={stage.id}>
-                <StageNode
+                <button
+                  type="button"
                   className="review-journey-stage-trigger"
+                  ref={node => {
+                    if (node) stageButtonRefs.current.set(stage.id, node);
+                    else stageButtonRefs.current.delete(stage.id);
+                  }}
                   aria-current={stage.status === 'ACTIVE' ? 'step' : undefined}
-                  {...(interactive && {
-                    type: 'button',
-                    ref: node => {
-                      if (node) stageButtonRefs.current.set(stage.id, node);
-                      else stageButtonRefs.current.delete(stage.id);
-                    },
-                    'aria-label': presentation ? `${title}，${presentation.text}，${actionLabel}` : `${title}，${statusLabel}`,
-                    onClick: presentation?.action === 'result' ? focusFormalResult : () => openDrawer(stage.id)
-                  })}
+                  aria-label={`${title}，${statusLabel}`}
+                  onClick={() => openDrawer(stage.id)}
+                  onKeyDown={event => {
+                    if (!isReviewStageActivationKey(event.key)) return;
+                    event.preventDefault();
+                    openDrawer(stage.id);
+                  }}
                 >
                   <span className="review-journey-stage-index" aria-hidden="true">{index + 1}</span>
                   <span className="review-journey-stage-copy">
                     <strong>{title}</strong>
                     <small>
-                      {presentation?.text ?? [statusLabel, duration !== '-' && duration].filter(Boolean).join(' · ')}
+                      {statusLabel}{duration !== '-' && ` · ${duration}`}
                     </small>
                   </span>
-                  {grouped && interactive && (
-                    <span className="review-stage-action-hint" aria-hidden="true">{actionLabel} ›</span>
-                  )}
-                </StageNode>
+                </button>
                 {alert && (
                   <Popover
                     trigger="click"
@@ -6134,9 +5977,9 @@ function ReviewJourneyTimeline({
       <Drawer
         className="review-stage-drawer"
         rootClassName="review-stage-drawer-root"
-        title={groupedTaskCheck ? '任务级确定性检查' : showOtherEvents ? '其它执行记录' : openStage?.title || '阶段详情'}
+        title={showOtherEvents ? '其它执行记录' : openStage?.title || '阶段详情'}
         size="min(880px, 100vw)"
-        open={groupedTaskCheck || showOtherEvents || Boolean(openStage)}
+        open={showOtherEvents || Boolean(openStage)}
         keyboard
         onClose={closeDrawer}
         afterOpenChange={open => {
@@ -6145,7 +5988,12 @@ function ReviewJourneyTimeline({
           focusReturnStageIdRef.current = null;
           window.requestAnimationFrame(() => {
             if (stageId === 'formal-result') {
-              focusFormalResult();
+              const target = document.getElementById(formalResultId);
+              target?.focus({ preventScroll: true });
+              target?.scrollIntoView({
+                behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+                block: 'start'
+              });
               return;
             }
             stageButtonRefs.current.get(stageId)?.focus();
@@ -6153,12 +6001,9 @@ function ReviewJourneyTimeline({
         }}
       >
         {showOtherEvents && <OtherReviewJourneyEvents events={otherEvents} />}
-        {groupedTaskCheck && <TaskPreflightCheck
-          taskLatest={journey.stages.find(stage => stage.id === 'context')?.details?.preflight?.taskLatest}
-          running={taskCheckRunning} onRun={onRunTaskCheck} />}
-        {openStage && !groupedTaskCheck && (
+        {openStage && (
           <>
-            {openStage.id === 'model-review' && !groupedModel && (
+            {openStage.id === 'model-review' && (
               <div className="review-stage-model-view" role="group" aria-label={`${openStage.title}显示方式`}>
                 <Button
                   type={showExecution ? 'primary' : 'default'}
@@ -6181,20 +6026,16 @@ function ReviewJourneyTimeline({
                 )}
               </div>
             )}
-            {grouped && openStage.id === 'scheduling' && openStage.details?.claimAttempt > 1 && (
-              <Text>第 {openStage.details.claimAttempt} 次领取</Text>
-            )}
-            {stageNote && <Text>{stageNote}</Text>}
-            {terminalFailure && <Text>错误码 {terminalFailure}</Text>}
             {showExecution ? (
               <ReviewExecutionProcess
                 journey={journey}
                 stage={openStage}
                 review={review}
-                onViewFormalResult={viewResultFromDrawer}
+                onViewFormalResult={formalResultId ? () => {
+                  focusReturnStageIdRef.current = 'formal-result';
+                  closeDrawer();
+                } : undefined}
               />
-            ) : grouped && openStage.id === 'context' ? (
-              <GroupedPreparation stage={openStage} onTaskCheck={() => openTaskPreflightDrawer('context')} />
             ) : (
               <ReviewStageDrawerContent
                 journey={journey}
@@ -6202,9 +6043,6 @@ function ReviewJourneyTimeline({
                 taskCheckRunning={taskCheckRunning}
                 onRunTaskCheck={onRunTaskCheck}
               />
-            )}
-            {grouped && openStage.id === 'terminal' && final.hasSavedResult && formalResultId && (
-              <Button onClick={viewResultFromDrawer}>查看正式结果</Button>
             )}
           </>
         )}

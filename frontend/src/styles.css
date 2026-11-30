@@ -1608,19 +1608,7 @@ body {
   transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 
-div.review-journey-stage-trigger {
-  cursor: default;
-}
-
-.review-stage-action-hint {
-  margin-inline-start: auto;
-  align-self: center;
-  color: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-button.review-journey-stage-trigger:hover {
+.review-journey-stage-trigger:hover {
   border-color: #8e9ee9;
   box-shadow: 0 8px 18px rgba(43, 51, 91, 0.09);
   transform: translateY(-1px);
@@ -2440,7 +2428,7 @@ button.review-journey-stage-trigger:hover {
     transition: none !important;
   }
 
-  button.review-journey-stage-trigger:hover {
+  .review-journey-stage-trigger:hover {
     transform: none;
   }
 }
@@ -4573,7 +4561,7 @@ button.review-journey-stage-trigger:hover {
   color: #eef1ff;
 }
 
-.review-journey-immersive button.review-journey-stage-trigger:hover {
+.review-journey-immersive .review-journey-stage-trigger:hover {
   border-color: rgba(139, 124, 255, 0.75);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
 }

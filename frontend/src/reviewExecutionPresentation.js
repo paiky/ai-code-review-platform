@@ -124,7 +124,7 @@ export function buildReviewExecutionPresentation(journey, result) {
   };
 }
 
-export function buildFinalResponse(result, journey) {
+function buildFinalResponse(result, journey) {
   const resultStatus = String(result?.status || '').toUpperCase();
   const status = ['COMPLETED', 'SUCCESS'].includes(resultStatus)
     ? 'SUCCESS'

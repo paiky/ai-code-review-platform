@@ -65,7 +65,6 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-frontend.p
 ```
 
 - `-WorktreeBranch` 接受 `git worktree list` 中已经检出的本地分支名。选定工作树后，从该目录加载源码和 `.local` 配置。未传端口时，开发前端默认 5173，预览前端通常为 4173，后端使用 `SERVER_PORT` 或默认 8090。前端显式指定 `-Port` 时，端口占用会直接报错。后端改端口后，通过 `-ApiProxyTarget` 让前端代理指向对应端口。Windows Worker 自动启动沿用后端 8090 的限制。
-- 新工作树启动后端报 `No module named uvicorn` 时，在该树执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/run-backend.ps1 uvicorn --version`，可核对脚本实际选用的解释器。Git 不会带入主工作树的 `backend-python/.venv` 和 `.local` 配置。两树依赖一致时可用 Windows 目录联接复用已有虚拟环境；本地后端需要对应的 `.local/database.local.env`，已有 Worker 领取返回 401 时还需核对两端使用的 `.local/gitlab.env`。复用通用配置前先确认数据库覆盖文件声明 `DATABASE_TARGET=LOCAL` 且指向预期的本地实例。重启后以 `/api/health` 和 Worker 领取请求分别验证启动与鉴权。
 
 - 仓库 Windows 自动化入口统一使用 `.ps1`；Agent 直接从 PowerShell 调用并读取退出码，不再新增 `.cmd` 转发层。
 
