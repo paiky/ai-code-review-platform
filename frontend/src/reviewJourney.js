@@ -1159,6 +1159,11 @@ function buildStageSafeMetrics(stageId, events, context = {}) {
 }
 
 function buildStageDetails(stageId, stageEvents, context = {}) {
+  if (stageId === 'scheduling' && context.groupedAgent) {
+    const claim = stageEvents.findLast(event => event.phase === 'AGENT_JOB_CLAIMED');
+    const attempt = parseDetailObject(claim?.detail)?.claimAttempt;
+    return { claimAttempt: Number.isSafeInteger(attempt) && attempt > 0 ? attempt : null };
+  }
   if (stageId === 'model-review' && ['AGENT', 'FALLBACK'].includes(context.identity?.engineKind)) {
     return {
       safeTrace: buildSafeTraceViewModel({
@@ -1393,11 +1398,11 @@ export function buildReviewJourneyPreflightDetails(
     checkType: safeEnumToken(merged.checkType),
     trigger: normalizeCheckTrigger(merged.trigger),
     freshness: normalizeFreshness(merged.freshness),
-    runId: nonNegativeNumber(merged.runId),
-    findingCount: nonNegativeNumber(merged.findingCount),
-    scannedFileCount: nonNegativeNumber(merged.scannedFileCount),
-    addedLineCount: nonNegativeNumber(merged.addedLineCount),
-    durationMs: nonNegativeNumber(merged.durationMs),
+    runId: recordedCheckNumber(merged.runId),
+    findingCount: recordedCheckNumber(merged.findingCount),
+    scannedFileCount: recordedCheckNumber(merged.scannedFileCount),
+    addedLineCount: recordedCheckNumber(merged.addedLineCount),
+    durationMs: recordedCheckNumber(merged.durationMs),
     truncated: booleanValue(merged.truncated),
     shared: source.some(event => Boolean(event?.journeyShared)),
     reused: phases.has('DETERMINISTIC_PRECHECK_REUSED'),
@@ -1410,6 +1415,10 @@ export function buildReviewJourneyPreflightDetails(
   };
 }
 
+function recordedCheckNumber(value) {
+  return value == null || value === '' ? null : nonNegativeNumber(value);
+}
+
 export function buildTaskDeterministicCheckSummary(checks, now = Date.now()) {
   const latest = objectRecord(checks?.latestRun);
   if (Object.keys(latest).length === 0) return null;
@@ -1417,16 +1426,16 @@ export function buildTaskDeterministicCheckSummary(checks, now = Date.now()) {
   const result = objectRecord(latest.resultSummary);
   const nowMs = normalizeNow(now);
   return {
-    runId: nonNegativeNumber(latest.id),
+    runId: recordedCheckNumber(latest.id),
     status: normalizeCheckStatus(latest.status),
     checkType: safeEnumToken(latest.checkType),
     trigger: normalizeCheckTrigger(config.trigger),
     freshness: normalizeFreshness(config.freshness),
     scope: safeEnumToken(config.scope),
-    scannedFileCount: nonNegativeNumber(result.scannedFileCount),
-    addedLineCount: nonNegativeNumber(result.addedLineCount),
-    findingCount: nonNegativeNumber(result.findingCount),
-    durationMs: nonNegativeNumber(latest.durationMs),
+    scannedFileCount: recordedCheckNumber(result.scannedFileCount),
+    addedLineCount: recordedCheckNumber(result.addedLineCount),
+    findingCount: recordedCheckNumber(result.findingCount),
+    durationMs: recordedCheckNumber(latest.durationMs),
     truncated: booleanValue(result.truncated),
     ruleTypeCounts: safeCountMap(result.ruleTypeCounts),
     startedAt: toIsoString(parseJourneyTimestamp(latest.startedAt, nowMs)),
