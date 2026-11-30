@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.agent_review_spike.model_request import retryable_transport_status
 from app.agent_review_spike.budgets import DEFAULT_AGENT_BUDGETS, validate_agent_budgets
 from app.agent_review_spike.conversation_capture import (
     AgentReviewProgress,
@@ -23,7 +24,6 @@ from app.agent_review_spike.workspace import ReviewWorkspace, ToolBudget
 
 
 ALLOWED_TOOL_NAMES = frozenset(item["name"] for item in tool_definitions())
-RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 SAFE_ERROR_MESSAGES = {
     "AGENT_CUSTOM_CONFIG_INCOMPLETE": "自定义 Agent 配置不完整",
     "AGENT_ANTHROPIC_MESSAGES_UNSUPPORTED": "中转站不支持 Anthropic Messages 协议",
@@ -93,7 +93,7 @@ class HttpxAnthropicMessagesTransport:
                 timeout=max(float(timeout_seconds), 0.001),
                 verify=self.verify_tls,
             )
-        except (httpx.TimeoutException, httpx.NetworkError) as exception:
+        except httpx.TransportError as exception:
             raise AnthropicMessagesTransportError() from exception
         if response.status_code >= 400:
             raise AnthropicMessagesTransportError(status_code=response.status_code)
@@ -364,9 +364,9 @@ class AnthropicMessagesAgentRunner:
                 )
             except AnthropicMessagesAgentError:
                 raise
-            except AnthropicMessagesTransportError as exception:
-                status = exception.status_code
-                if status in RETRYABLE_STATUS_CODES and attempts < self.config.max_retries:
+            except (AnthropicMessagesTransportError, httpx.TransportError, OSError) as exception:
+                status = exception.status_code if isinstance(exception, AnthropicMessagesTransportError) else None
+                if retryable_transport_status(status) and attempts < self.config.max_retries:
                     attempts += 1
                     delay = min(
                         0.1 * (2 ** (attempts - 1)),
@@ -381,7 +381,7 @@ class AnthropicMessagesAgentRunner:
                 ) from exception
             except Exception as exception:
                 raise AnthropicMessagesAgentError(
-                    "AGENT_CUSTOM_NETWORK_ERROR"
+                    "AGENT_ANTHROPIC_MESSAGES_PROTOCOL_INVALID"
                 ) from exception
 
     def _check_control(self, cancel_event: Any, deadline: float) -> None:

@@ -5129,6 +5129,22 @@ function groupStageLabel(status, groupStatus) {
   return groupStageStatus[status] || '—';
 }
 
+const groupReviewReasons = {
+  AGENT_CUSTOM_NETWORK_ERROR: '模型请求网络异常', AGENT_CUSTOM_RATE_LIMITED: '模型请求限流',
+  AGENT_MAX_TURNS_EXCEEDED: '达到最大轮次', AGENT_SUBMIT_DEADLINE_EXCEEDED: '未在规定轮次提交',
+  AGENT_REVIEW_NOT_SUBMITTED: '未提交审查卡片', AGENT_REVIEW_SCHEMA_RETRY_EXHAUSTED: '卡片格式修正次数耗尽',
+  AGENT_CUSTOM_TOOL_CALL_INVALID: '模型工具调用无效', AGENT_GROUP_CARD_INVALID: '分组卡片校验失败',
+  AGENT_RESPONSES_PROTOCOL_INVALID: '模型响应格式错误', AGENT_CHAT_COMPLETIONS_PROTOCOL_INVALID: '模型响应格式错误',
+  AGENT_GROUP_EXECUTION_ERROR: '分组执行异常',
+  AGENT_CUSTOM_AUTH_FAILED: '模型认证失败', AGENT_CUSTOM_MODEL_UNAVAILABLE: '模型不可用',
+  AGENT_CUSTOM_CONFIG_INCOMPLETE: '模型连接配置不完整',
+  AGENT_RESPONSES_UNSUPPORTED: '模型端不支持 Responses', AGENT_CHAT_COMPLETIONS_UNSUPPORTED: '模型端不支持 Chat Completions',
+  EFFORT_LIMIT: '达到遍次上限', NO_NEW_FINDINGS: '本遍无新增问题',
+  TOKEN_BUDGET: '达到任务 Token 上限', AGENT_TIMEOUT: '审查超时', AGENT_CANCELLED: '任务已取消',
+  AGENT_CONTEXT_LIMIT_EXCEEDED: '超过上下文预算', AGENT_MR_DIFF_UNAVAILABLE: '历史 Diff 不可用',
+  AGENT_MR_DIFF_TOO_LARGE: '历史 Diff 超过材料上限', AGENT_MR_WORKTREE_MISMATCH: '工作树与历史提交不一致'
+};
+
 function GroupReviewRequestMetrics({ item }) {
   return (
     <>
@@ -5160,7 +5176,7 @@ function AgentGroupPassProgress({ pass, groupStatus }) {
           <Text type="secondary">开始于 {formatDateTime(new Date(pass.reviewStartedAtMs).toISOString())}</Text>
         )}
         {Number.isSafeInteger(pass.reviewDurationMs) && <Tag>{formatJourneyDuration(pass.reviewDurationMs)}</Tag>}
-        {pass.reviewReason && <Tag>{pass.reviewReason}</Tag>}
+        {pass.reviewReason && <Tag>{groupReviewReasons[pass.reviewReason] || pass.reviewReason}</Tag>}
         {latestTurn && <Tag color="blue">第 {latestTurn.turn} 轮</Tag>}
         {latestTurn && <GroupReviewRequestMetrics item={latestTurn} />}
       </div>
@@ -5197,11 +5213,13 @@ function AgentGroupPassProgress({ pass, groupStatus }) {
           {check.turn === 1 && <Tag>第 1 轮</Tag>}
           {Number.isSafeInteger(check.durationMs) && <Tag>{formatJourneyDuration(check.durationMs)}</Tag>}
           <GroupReviewRequestMetrics item={check} />
+          {check.reason === 'NO_SUBMITTED_CANDIDATES' && <Text type="secondary">本遍中断前未提交候选问题</Text>}
           {check.reason === 'NO_NEW_FINDINGS' && <Text type="secondary">本遍无新增问题</Text>}
         </div>
       )}
       {findings.map(finding => (
         <Space wrap key={finding.findingNo}>
+          {pass.reviewStatus === 'FAILED' && <Tag>中断前的候选</Tag>}
           {finding.severity && <Tag color={severityColor(finding.severity)}>{severityLabel(finding.severity)}</Tag>}
           <Text>{finding.title || `Finding ${finding.findingNo}`}</Text>
           {finding.filePath && <Text type="secondary">{finding.filePath}{finding.startLine ? `:${finding.startLine}` : ''}</Text>}
@@ -5269,12 +5287,6 @@ function AgentGroupedProgress({ progress, review }) {
     QUEUED: '排队', RUNNING: '审查中', SUCCESS: '已完成',
     FAILED: '失败', PARTIAL: '部分完成', SKIPPED: '跳过', CANCELLED: '已取消'
   };
-  const reasonLabels = {
-    EFFORT_LIMIT: '达到遍次上限', NO_NEW_FINDINGS: '本遍无新增问题',
-    TOKEN_BUDGET: '达到任务 Token 上限', AGENT_TIMEOUT: '审查超时', AGENT_CANCELLED: '任务已取消',
-    AGENT_CONTEXT_LIMIT_EXCEEDED: '超过上下文预算', AGENT_MR_DIFF_UNAVAILABLE: '历史 Diff 不可用',
-    AGENT_MR_DIFF_TOO_LARGE: '历史 Diff 超过材料上限', AGENT_MR_WORKTREE_MISMATCH: '工作树与历史提交不一致'
-  };
   const modeLabels = {
     SINGLE_GROUP: '单组审查',
     SMALL_CHANGE: '小变更合组',
@@ -5289,7 +5301,7 @@ function AgentGroupedProgress({ progress, review }) {
   const hasPassDetails = row => passesByGroup[row.groupId]?.length || (canLoadPasses && row.passNo > 0);
   const hasPlanningDetails = row => row.fileRuleSummary || Number.isSafeInteger(row.initialContextTokens);
   const hasExpandableGroups = progress.groups.some(row => hasPlanningDetails(row) || hasPassDetails(row));
-  const endReason = row => [reasonLabels[row.reason] || row.reason, row.filePath].filter(Boolean).join(' · ') || '—';
+  const endReason = row => [groupReviewReasons[row.reason] || row.reason, row.filePath].filter(Boolean).join(' · ') || '—';
   const fileTags = row => (
     <>
       {row.diffMode === 'TOOL_PAGED' && <Tag>Diff 分页</Tag>}
@@ -6673,12 +6685,12 @@ function CodeQualityReviewView({
           title={`审查覆盖不完整 · 已审查 ${partialCoverage.reviewedFileCount}/${partialCoverage.requiredFileCount} 个文件`}
           description={
             <>
-              <div>还有 {partialCoverage.missingFileCount} 个必审文件未审查。本结果仅适用于已完成审查的文件。</div>
+              <div>还有 {partialCoverage.missingFileCount} 个必审文件未完成审查。本结果仅适用于已完成审查的文件。</div>
               {partialCoverage.missingFiles?.length > 0 && (
                 <ul>
                   {partialCoverage.missingFiles.map(({ filePath, reason }) => (
                     <li key={filePath}>
-                      {filePath} · {reason === 'AGENT_MR_DIFF_TOO_LARGE' ? '历史 Diff 超过材料上限' : '历史 Diff 不可用'}
+                      {filePath} · {groupReviewReasons[reason] || reason}
                     </li>
                   ))}
                 </ul>

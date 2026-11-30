@@ -3353,9 +3353,10 @@ def _sync_task_status_after_review(db: Session, task_id: int, result: dict[str, 
         select(ReviewResult.id).where(ReviewResult.task_id == task_id).limit(1)
     ) is not None:
         mark_task_success(task, task.risk_level or "LOW")
-    if status == "SUCCESS" and (
-        task.trigger_type in {"CODE_QUALITY_MANUAL", AUTO_FIX_REVIEW_TRIGGER}
-        or task.status == "FAILED"
+    if (
+        status in {"SUCCESS", "PARTIAL"} and task.trigger_type in {"CODE_QUALITY_MANUAL", AUTO_FIX_REVIEW_TRIGGER}
+    ) or (
+        status == "SUCCESS" and task.status == "FAILED"
     ):
         mark_task_success(task, result.get("overallLevel") or task.risk_level or "LOW")
         refresh_review_status(db, task_id)

@@ -874,14 +874,13 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         if job.cancel_requested_at is not None:
             return fail_job(db, job_id, {**request, "failureCode": "AGENT_CANCELLED"})
     try:
-        if partial and (
-            run.runner_version != PARTIAL_DIFF_REVIEW_RUNNER_VERSION or not run.comparison_mode
-            or not (input_payload.get("case") or {}).get("fixedMrDiff")
-        ):
-            raise ValueError("Partial review requires a compatible fixed-commit retry")
+        if partial and run.runner_version not in CONTEXT_REVIEW_RUNNER_VERSIONS:
+            raise ValueError("Partial review requires a compatible grouped runner")
         if run.runner_version in GROUPED_RUNNER_CAPABILITIES:
             covered_paths, missing = validate_group_coverage(
                 run_summary.get("groupCoverage"), changed_files, partial=partial,
+                allow_missing_diff=bool(run.runner_version == PARTIAL_DIFF_REVIEW_RUNNER_VERSION
+                                        and run.comparison_mode and (input_payload.get("case") or {}).get("fixedMrDiff")),
             )
             if partial:
                 coverage = _partial_review_coverage(len(covered_paths), missing)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+import logging
 from pathlib import Path
 from threading import Event, Lock
 from time import monotonic, time
@@ -39,6 +40,17 @@ GROUP_MAX_FILES = 10
 EFFORT_PASSES = {"low": 1, "medium": 2, "high": 3}
 GroupedRunner = OpenAIChatCompletionsAgentRunner | OpenAIResponsesAgentRunner
 _LEVELS = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
+PASS_FAILURE_REASONS = frozenset({
+    "AGENT_CUSTOM_NETWORK_ERROR", "AGENT_CUSTOM_RATE_LIMITED", "AGENT_TIMEOUT",
+    "AGENT_CONTEXT_LIMIT_EXCEEDED", "AGENT_MAX_TURNS_EXCEEDED", "AGENT_SUBMIT_DEADLINE_EXCEEDED",
+    "AGENT_REVIEW_NOT_SUBMITTED", "AGENT_REVIEW_SCHEMA_RETRY_EXHAUSTED", "AGENT_CUSTOM_TOOL_CALL_INVALID",
+    "AGENT_RESPONSES_PROTOCOL_INVALID", "AGENT_CHAT_COMPLETIONS_PROTOCOL_INVALID", "AGENT_GROUP_CARD_INVALID",
+    "AGENT_GROUP_EXECUTION_ERROR",
+})
+GROUP_FAILURE_REASONS = PASS_FAILURE_REASONS | {
+    "AGENT_CUSTOM_AUTH_FAILED", "AGENT_CUSTOM_MODEL_UNAVAILABLE", "AGENT_CUSTOM_CONFIG_INCOMPLETE",
+    "AGENT_RESPONSES_UNSUPPORTED", "AGENT_CHAT_COMPLETIONS_UNSUPPORTED",
+}
 _GROUP_SYSTEM = (
     "Partition the supplied changed files into semantically related groups. Keep interfaces, "
     "implementations, and their directly related configuration together when possible. "
@@ -237,7 +249,7 @@ def _combine_cards(cards: list[dict[str, Any]], paths: list[str], *, three_tier:
 
 
 def validate_group_coverage(
-    value: Any, paths: list[str], *, partial: bool = False,
+    value: Any, paths: list[str], *, partial: bool = False, allow_missing_diff: bool = True,
 ) -> tuple[list[str], dict[str, str]]:
     if not isinstance(value, list) or not value:
         raise ValueError("Grouped review requires completed group coverage")
@@ -256,11 +268,13 @@ def validate_group_coverage(
             raise ValueError("Grouped review contains an invalid group identifier")
         if not isinstance(group_paths, list) or not group_paths:
             raise ValueError("Grouped review contains an empty required group")
-        if entry["status"] == "FAILED" and (
-            len(group_paths) != 1 or not isinstance(entry.get("reason"), str)
-            or entry["reason"] not in MISSING_DIFF_REASONS
-        ):
-            raise ValueError("Partial review requires a missing Diff reason for each incomplete file")
+        if entry["status"] == "FAILED":
+            reason = entry.get("reason")
+            if not isinstance(reason, str) or not (
+                reason in GROUP_FAILURE_REASONS or
+                (allow_missing_diff and len(group_paths) == 1 and reason in MISSING_DIFF_REASONS)
+            ):
+                raise ValueError("Partial review requires an eligible reason for each incomplete group")
         group_ids.add(group_id)
         for path in group_paths:
             if not isinstance(path, str) or path not in remaining:
@@ -423,6 +437,7 @@ def run_grouped_review(
         )
         cards = []
         known = {}
+        pending_candidates = []
         tokens = 0
         reason = "EFFORT_LIMIT"
         error = None
@@ -461,23 +476,30 @@ def run_grouped_review(
                 publish_pass()
 
             publish_pass()
-            pass_case = group_case
+            pass_case = {**group_case, "interruptedCandidates": pending_candidates}
             if known:
                 pass_case = {
-                    **group_case,
+                    **pass_case,
                     "existingGroupFindings": [
                         {key: finding[key] for key in ("filePath", "startLine", "endLine", "title", "category")}
                         for finding in known.values()
                     ],
                 }
-            result = runner.run(
-                pass_case, worktree, cancel_event=cancel_event,
-                diff_context=patches if unified or mode != "WHOLE_TASK" else None,
-                group_deadline=deadline,
-                **({"context_soft_limit": options.contextSoftLimit} if context_review else {}),
-                **({"on_model_turn": update_turn} if on_pass_progress is not None else {}),
-                **({"candidates": candidates} if candidates is not None else {}),
-            )
+            try:
+                result = runner.run(
+                    pass_case, worktree, cancel_event=cancel_event,
+                    diff_context=patches if unified or mode != "WHOLE_TASK" else None,
+                    group_deadline=deadline,
+                    **({"context_soft_limit": options.contextSoftLimit} if context_review else {}),
+                    **({"on_model_turn": update_turn} if on_pass_progress is not None else {}),
+                    **({"candidates": candidates} if candidates is not None else {}),
+                )
+            except Exception as exception:
+                if not context_review:
+                    raise
+                logging.getLogger(__name__).warning("Review group %d pass %d failed (%s)",
+                                                    index + 1, pass_no, type(exception).__name__)
+                result = {"status": "FAILED", "errorCode": "AGENT_GROUP_EXECUTION_ERROR"}
             session = result.get("session", {})
             audit = result.get("toolAudit", {})
             pass_usage = session.get("usage", {})
@@ -488,7 +510,9 @@ def run_grouped_review(
                     totals[key] += audit.get(key, 0)
             tokens += _total_tokens(pass_usage)
             pass_progress["reviewDurationMs"] = int((monotonic() - pass_started) * 1000)
-            if result["status"] != "SUCCESS":
+            completed_pass = result["status"] == "SUCCESS"
+            added = {}
+            if not completed_pass:
                 if candidates is not None:
                     candidates.discard()
                 reason = error = result.get("errorCode") or "AGENT_RUN_FAILED"
@@ -499,22 +523,36 @@ def run_grouped_review(
                 if pass_progress["turns"] and pass_progress["turns"][-1]["status"] == "RUNNING":
                     pass_progress["turns"][-1]["status"] = pass_progress["reviewStatus"]
                 publish_pass()
-                break
-            card = result["card"]
-            cards.append(card)
-            added = {}
-            for finding in card["findings"]:
-                identity = finding_identity(finding)
-                if identity not in known:
-                    added[identity] = finding
-                    known[identity] = finding
-            update(index, findingCount=len(known), lastPassFindingCount=len(added), tokens=tokens)
-            pass_progress["reviewStatus"] = "COMPLETED"
+                if not context_review or reason not in PASS_FAILURE_REASONS or cancel_event.is_set():
+                    break
+                if candidates is not None:
+                    added = {
+                        key: {"filePath": candidate.path, "title": candidate.title, "body": candidate.body}
+                        for key, candidate in candidates.candidates.items()
+                    }
+                    candidates = None
+            else:
+                error = None
+                reason = "EFFORT_LIMIT"
+                card = result["card"]
+                cards.append(card)
+                pending_candidates = []
+                for finding in card["findings"]:
+                    identity = finding_identity(finding)
+                    if identity not in known:
+                        added[identity] = finding
+                        known[identity] = finding
+                update(index, findingCount=len(known), lastPassFindingCount=len(added), tokens=tokens)
+                pass_progress["reviewStatus"] = "COMPLETED"
             if not added:
                 if candidates is not None:
                     candidates.discard()
-                pass_progress["factCheck"] = {"status": "SKIPPED", "reason": "NO_NEW_FINDINGS"}
+                pass_progress["factCheck"] = {
+                    "status": "SKIPPED", "reason": "NO_NEW_FINDINGS" if completed_pass else "NO_SUBMITTED_CANDIDATES",
+                }
                 publish_pass()
+                if not completed_pass:
+                    continue
                 reason = "NO_NEW_FINDINGS"
                 break
             if (mode == "WHOLE_TASK" and not unified) or cancel_event.is_set():
@@ -572,7 +610,7 @@ def run_grouped_review(
                 verdicts, check_usage = check_findings(
                     runner, list(added.values()),
                     [diff_sections[path] for path in group if path in diff_sections], deadline=deadline,
-                    context_review=context_review,
+                    context_review=context_review, cancel_event=cancel_event,
                     **({"on_request": fact_request} if on_pass_progress is not None else {}),
                 )
                 if check_usage:
@@ -591,10 +629,14 @@ def run_grouped_review(
                 publish_pass()
                 reason = error = "AGENT_CANCELLED"
                 break
-            for identity, verdict in zip(added, verdicts, strict=True):
-                fact_checks[index][identity] = {
-                    **verdict.model_dump(exclude_none=True), "groupId": index + 1, "passNo": pass_no,
-                }
+            if completed_pass:
+                for identity, verdict in zip(added, verdicts, strict=True):
+                    fact_checks[index][identity] = {
+                        **verdict.model_dump(exclude_none=True), "groupId": index + 1, "passNo": pass_no,
+                    }
+            else:
+                pending_candidates = [candidate for candidate, verdict in zip(added.values(), verdicts, strict=True)
+                                      if verdict.verdict != "CONTRADICTED"]
             for finding, verdict in zip(pass_progress["findings"], verdicts, strict=True):
                 finding.update(status=verdict.status, verdict=verdict.verdict, reason=verdict.reasonCode)
             statuses = {verdict.status for verdict in verdicts}
@@ -623,7 +665,16 @@ def run_grouped_review(
         with ThreadPoolExecutor(max_workers=parallel_groups) as pool:
             futures = [pool.submit(run_group, index, group, group_case)
                        for index, (group, group_case) in enumerate(group_cases)]
-            results = [future.result() for future in futures]
+            results = []
+            for index, future in enumerate(futures):
+                try:
+                    results.append(future.result())
+                except Exception as exception:
+                    if not context_review:
+                        raise
+                    logging.getLogger(__name__).warning("Review group %d failed (%s)", index + 1, type(exception).__name__)
+                    update(index, status="FAILED", reason="AGENT_GROUP_EXECUTION_ERROR")
+                    results.append((None, "AGENT_GROUP_EXECUTION_ERROR"))
     finally:
         if anchor_pool is not None:
             anchor_pool.close()
@@ -635,14 +686,27 @@ def run_grouped_review(
     }
     if cancel_event.is_set():
         return {**result, "status": "FAILED", "errorCode": "AGENT_CANCELLED"}
-    partial = allow_partial and bool(missing) and all(
-        reason in MISSING_DIFF_REASONS for reason in missing.values()
-    ) and bool(reviewable_paths) and all(card is not None for card, _ in results[:len(grouped_paths) - len(missing)])
-    if not partial and any(card is None for card, _ in results):
-        error = next(error for card, error in results if card is None)
-        return {**result, "status": "FAILED", "errorCode": error or "AGENT_GROUP_INCOMPLETE"}
+    coverage = []
+    covered_paths = []
+    failed_reasons = []
+    for index, (group, (group_card, error)) in enumerate(zip(grouped_paths, results, strict=True), 1):
+        entry = {"groupId": index, "paths": group}
+        if group_card is None:
+            error = error or "AGENT_GROUP_INCOMPLETE"
+            failed_reasons.append(error)
+            entry.update(status="FAILED", reason=error)
+        else:
+            covered_paths.extend(group)
+            entry["status"] = "SUCCESS"
+        coverage.append(entry)
+    partial = bool(failed_reasons)
+    for error in failed_reasons:
+        if not covered_paths or not (
+            (context_review and error in GROUP_FAILURE_REASONS) or (allow_partial and error in MISSING_DIFF_REASONS)
+        ):
+            return {**result, "status": "FAILED", "errorCode": error}
     try:
-        card = _combine_cards([card for card, _ in results if card is not None], reviewable_paths, three_tier=bool(case.get("severityPolicy")))
+        card = _combine_cards([card for card, _ in results if card is not None], covered_paths, three_tier=bool(case.get("severityPolicy")))
     except ReviewSchemaError:
         return {**result, "status": "FAILED", "errorCode": "AGENT_GROUP_CARD_INVALID"}
     checks = {identity: data for group_checks in fact_checks for identity, data in group_checks.items()}
@@ -663,11 +727,5 @@ def run_grouped_review(
         "card": card,
         **({"factCheckResults": fact_check_results} if fact_check_results else {}),
         **({"anchorResults": anchor_results} if anchor_results else {}),
-        "groupCoverage": [
-            {
-                "groupId": index, "paths": group, "status": "SUCCESS" if group_case is not None else "FAILED",
-                **({"reason": missing[group[0]]} if group_case is None else {}),
-            }
-            for index, (group, group_case) in enumerate(group_cases, 1)
-        ],
+        "groupCoverage": coverage,
     }

@@ -495,6 +495,7 @@ def _severity_in(finding: dict, *severities: str) -> bool:
 
 def _review_status_label(status: str) -> str:
     return {
+        "PARTIAL": "部分完成",
         "FAILED": "执行失败",
         "SKIPPED": "已跳过或已中断",
         "RUNNING": "仍在执行中",

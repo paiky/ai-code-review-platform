@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 import json
 import re
+from threading import Event
 from typing import Any, Callable, Literal
 
 import httpx
@@ -215,6 +216,7 @@ def check_findings(
     *,
     deadline: float | None = None,
     context_review: bool = False,
+    cancel_event: Event | None = None,
     on_request: Callable[[int], None] | None = None,
 ) -> tuple[list[FactCheckOutcome], dict[str, int]]:
     ids = range(1, len(findings) + 1)
@@ -260,7 +262,13 @@ def check_findings(
     if on_request is not None:
         on_request(context_tokens)
     try:
-        response = runner.transport.create({"model": runner.config.model, **payload}, timeout)
+        request = {"model": runner.config.model, **payload}
+        if context_review:
+            response = runner.request_with_retry(
+                request, cancel_event, deadline if deadline is not None else float("inf"), request_timeout=timeout,
+            )
+        else:
+            response = runner.transport.create(request, timeout)
         usage = normalized_openai_usage(response.get("usage"))
         if deadline is not None and runner.clock() >= deadline:
             raise TimeoutError("Fact check exceeded the group deadline")
@@ -286,7 +294,17 @@ def check_findings(
             isinstance(error, (TimeoutError, httpx.TimeoutException))
             or isinstance(error.__cause__, (TimeoutError, httpx.TimeoutException))
         ) else "PROVIDER_ERROR"
-    except (ChatCompletionsAgentError, ResponsesAgentError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (ChatCompletionsAgentError, ResponsesAgentError) as error:
+        cause = error.__cause__
+        if error.code == "AGENT_TIMEOUT" or isinstance(cause, (TimeoutError, httpx.TimeoutException)) or isinstance(
+            getattr(cause, "__cause__", None), (TimeoutError, httpx.TimeoutException)
+        ):
+            reason = "TIMEOUT"
+        elif error.code in {"AGENT_CHAT_COMPLETIONS_PROTOCOL_INVALID", "AGENT_RESPONSES_PROTOCOL_INVALID"}:
+            reason = "INVALID_RESPONSE"
+        else:
+            reason = "PROVIDER_ERROR"
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         reason = "INVALID_RESPONSE"
     fallback = FactCheckOutcome(status="FAILED", reasonCode=reason)
     return [fallback if index in included_ids else missing for index in ids], usage

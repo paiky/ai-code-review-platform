@@ -47,7 +47,13 @@ Backend 通过现有 Agent Job 输入下发审查范围、分组执行配置和�
 
 组并发、每组审几遍和任务成本各自控制。验收记录实际峰值并发、Token、时长、限流和收敛结果。旧单 Runner 任务继续按现有 Runtime 参数执行。 [OCR 并发、超时、Token 和 effort](https://github.com/alibaba/open-code-review/blob/d4f568f/pages/src/content/docs/zh/cli-reference.md#L122) · [B1 预算对照](71-review-engine-improvement-plan.md#b1--预算对照)
 
-组提交先经现有 Review Card 校验，汇总按稳定组序去重，沿用现有严重度和卡片上限。Worker 在原 `/complete` 请求附上当次各必审组的路径和完成状态。Backend 校验当前领取代次，以及成功首审组的路径能否完整且无重复地覆盖 Job 的纳入文件，再走现有完成与通知链路。必审组失败、缺组或合并卡片超限时，记录原因并走现有失败或适用的降级。零 Finding 的成功组计为已覆盖。
+组提交先经现有 Review Card 校验，汇总按稳定组序去重，沿用现有严重度和卡片上限。Worker 在原 `/complete` 请求附上当次各必审组的路径和完成状态。Backend 校验当前领取代次、全量文件分区和成功组的正式卡片，再走完成与通知链路。零 Finding 的成功组计为已覆盖。
+
+**#2575 运行 1136 后的组内故障处理。** 网络断开、读写超时及可重试 HTTP 状态按协议预算重试同一请求。当前上下文分组引擎在一遍耗尽重试后结束本遍；已有候选使用独立复核请求，有剩余遍次时以新对话继续审查。复核发现明确反证时移除该线索，其余候选仍需由下一遍主审独立取证并正式提交。无候选时记录跳过复核。后续遍失败时保留已提交的有效卡片。网络重试沿用原协议预算（Responses 额外 1 次，Chat Completions 和 Anthropic Messages 额外 2 次）；取消或到达适用的截止时间即停止。语义分组请求失败沿用逐文件分组回退。
+
+当部分组提交了有效卡片，其他组因网络、限流、上下文或轮次预算、局部协议或工具调用异常未完成时，结果为 `PARTIAL`，逐文件标明未审原因。固定提交补取缺失沿用原准入限制。零份有效卡片、取消、工作树不匹配和覆盖校验失败沿用失败或取消流程。部署时先更新 Backend 对部分结果的校验，再更新 Worker。[OCR Responses 请求重试](https://github.com/alibaba/open-code-review/blob/d4f568f/internal/llm/responses_client.go#L53) · [OCR 逐遍错误处理](https://github.com/alibaba/open-code-review/blob/d4f568f/internal/agent/agent.go#L1572)
+
+本地以 Responses 协议替身和固定 Git 提交复现“网络异常组与缺 diff 文件同时存在”，得到部分完成。另以隔离 SQLite 验证：普通上下文分组运行通过 Worker 完成接口保存成功组的 Finding，任务详情显示覆盖 2/4；重复完成幂等，越界 Finding 和伪造的缺 diff 原因被拒绝。生产 Worker 与真实中转链路另行验收。
 
 ## 3. 开发推进与停止点
 

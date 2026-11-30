@@ -64,6 +64,11 @@ def review_input(case: dict[str, Any]) -> str:
             "Other changed files (evidence only; never submit findings against them):\n"
             + json.dumps(other_files, ensure_ascii=True) + "\n\n"
         )
+    if candidates := case.get("interruptedCandidates"):
+        group_context += (
+            "Unconfirmed leads from an interrupted pass. Verify independently before reporting:\n"
+            + json.dumps(candidates, ensure_ascii=True) + "\n\n"
+        )
     if existing := case.get("existingGroupFindings"):
         group_context += (
             "Findings already reported for this group (do not repeat them; look for omissions):\n"

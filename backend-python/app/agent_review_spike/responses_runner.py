@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.agent_review.schemas import AgentConversationSummaryKind
+from app.agent_review_spike.model_request import retryable_transport_status
 from app.agent_review_spike.budgets import DEFAULT_AGENT_BUDGETS, validate_agent_budgets
 from app.agent_review_spike.conversation_capture import (
     AgentReviewProgress,
@@ -31,7 +32,6 @@ from app.agent_review_spike.workspace import ReviewWorkspace, ToolBudget
 
 ALLOWED_RESPONSE_ITEM_TYPES = frozenset({"reasoning", "function_call", "message"})
 ALLOWED_TOOL_NAMES = frozenset(item["name"] for item in tool_definitions())
-RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504, 524})
 _PUBLIC_SUMMARY_KINDS: dict[str, AgentConversationSummaryKind] = {
     "I will check the call sites.": "CHECK_CALL_SITES",
     "I will read the source code.": "READ_SOURCE",
@@ -115,7 +115,7 @@ class HttpxResponsesTransport:
                 timeout=max(float(timeout_seconds), 0.001),
                 verify=self.verify_tls,
             )
-        except (httpx.TimeoutException, httpx.NetworkError) as exception:
+        except httpx.TransportError as exception:
             raise ResponsesTransportError() from exception
         if response.status_code >= 400:
             raise ResponsesTransportError(status_code=response.status_code)
@@ -287,10 +287,9 @@ class OpenAIResponsesAgentRunner:
                         final_submission = action == "SUBMIT"
                         context.turn_starts.append(len(history))
                     requested_at = perf_counter()
-                    response = self._request_with_retry(
+                    response = self.request_with_retry(
                         payload, cancel_event, deadline, conversation,
                         request_timeout=REQUEST_TIMEOUT_SECONDS if context_review else float("inf"),
-                        allow_retry=not final_submission,
                     )
                     request_ms = max(int((perf_counter() - requested_at) * 1000), 0)
                     turn_count += 1
@@ -421,7 +420,7 @@ class OpenAIResponsesAgentRunner:
             "include": ["reasoning.encrypted_content"],
         }
 
-    def _request_with_retry(
+    def request_with_retry(
         self,
         payload: dict[str, Any],
         cancel_event: Any,
@@ -429,7 +428,6 @@ class OpenAIResponsesAgentRunner:
         conversation: ConversationCapture | None = None,
         *,
         request_timeout: float = float("inf"),
-        allow_retry: bool = True,
     ) -> dict[str, Any]:
         if conversation is not None:
             conversation.prepare_request(payload)
@@ -443,9 +441,9 @@ class OpenAIResponsesAgentRunner:
                 return self.transport.create(payload, min(request_timeout, max(remaining, 0.001)))
             except ResponsesAgentError:
                 raise
-            except ResponsesTransportError as exception:
-                status = exception.status_code
-                if allow_retry and status in RETRYABLE_STATUS_CODES and attempts < self.config.max_retries:
+            except (ResponsesTransportError, httpx.TransportError, OSError) as exception:
+                status = exception.status_code if isinstance(exception, ResponsesTransportError) else None
+                if retryable_transport_status(status) and attempts < self.config.max_retries:
                     attempts += 1
                     delay = 0.1 * (2 ** (attempts - 1))
                     if deadline - self.clock() <= delay:
@@ -454,7 +452,7 @@ class OpenAIResponsesAgentRunner:
                     continue
                 raise ResponsesAgentError(_transport_error_code(status), http_status=status) from exception
             except Exception as exception:
-                raise ResponsesAgentError("AGENT_CUSTOM_NETWORK_ERROR") from exception
+                raise ResponsesAgentError("AGENT_RESPONSES_PROTOCOL_INVALID") from exception
 
     def _check_control(self, cancel_event: Any, deadline: float) -> None:
         if cancel_event is not None and cancel_event.is_set():

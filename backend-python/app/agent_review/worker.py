@@ -736,6 +736,8 @@ def _resolve_worker_id() -> str:
 
 
 def _failure_message(error_code: str) -> str:
+    if error_code == "AGENT_CUSTOM_NETWORK_ERROR":
+        return "模型中转请求失败，未能完成分组审查"
     if error_code == "AGENT_INVALID_BUDGET_CONFIG":
         return "Agent Review rejected an invalid runtime budget contract"
     if error_code == "AGENT_MAX_TURNS_EXCEEDED":
