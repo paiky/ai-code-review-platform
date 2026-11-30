@@ -1,4 +1,5 @@
 from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -46,6 +47,8 @@ class CodeQualityReviewSettings(Base):
 
     id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
     review_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    severity_policy_json: Mapped[str | None] = mapped_column(Text)
+    severity_policy_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     standard_review_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
     mr_auto_review_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     dingtalk_notification_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -107,6 +110,7 @@ class CodeQualityReviewResult(Base):
     summary: Mapped[str | None] = mapped_column(String(1024))
     finding_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     findings_json: Mapped[str] = mapped_column(Text, nullable=False)
+    excluded_findings_json: Mapped[str | None] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
     raw_output: Mapped[str | None] = mapped_column(Text)
     exit_code: Mapped[int | None] = mapped_column(Integer)
     error_message: Mapped[str | None] = mapped_column(String(1024))

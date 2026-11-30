@@ -228,6 +228,7 @@ class OpenAIChatCompletionsAgentRunner:
                         unlimited=context_review,
                     ),
                     diff_by_file(effective_case) if diff_context is None else diff_context,
+                    three_tier=bool(effective_case.get("severityPolicy")),
                     diff_paths=None if diff_context is None else set(diff_context),
                     candidates=candidates,
                 )
@@ -237,6 +238,7 @@ class OpenAIChatCompletionsAgentRunner:
                     executor.diff_by_file,
                     conversation_callback,
                     self.config.submit_by_turn,
+                    context_review=context_review, finding_anchors=candidates is not None,
                 )
                 initial_payload = self.initial_request(
                     effective_case, context_review=context_review, finding_anchors=candidates is not None,
@@ -249,6 +251,7 @@ class OpenAIChatCompletionsAgentRunner:
                     self._check_control(cancel_event, deadline)
                     payload = initial_payload if not turn_count else self._request_payload(
                         messages, context_review=context_review, finding_anchors=candidates is not None,
+                        three_tier=bool(effective_case.get("severityPolicy")),
                     )
                     if context is not None:
                         metrics: dict[str, Any] = {}
@@ -378,10 +381,11 @@ class OpenAIChatCompletionsAgentRunner:
             },
             {"role": "user", "content": review_input(case)},
         ]
-        return self._request_payload(messages, context_review=context_review, finding_anchors=finding_anchors)
+        return self._request_payload(messages, context_review=context_review, finding_anchors=finding_anchors,
+                                     three_tier=bool(case.get("severityPolicy")))
 
     def _request_payload(
-        self, messages: list[dict[str, Any]], *,
+        self, messages: list[dict[str, Any]], *, three_tier: bool = False,
         context_review: bool = False, finding_anchors: bool = False,
     ) -> dict[str, Any]:
         return {
@@ -396,7 +400,8 @@ class OpenAIChatCompletionsAgentRunner:
                         "parameters": item["inputSchema"],
                     },
                 }
-                for item in tool_definitions(context_review=context_review, finding_anchors=finding_anchors)
+                for item in tool_definitions(context_review=context_review, finding_anchors=finding_anchors,
+                                             three_tier=three_tier)
             ],
             "tool_choice": "required",
             "parallel_tool_calls": False,

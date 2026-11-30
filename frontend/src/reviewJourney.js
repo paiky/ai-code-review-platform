@@ -389,7 +389,8 @@ export function buildReviewJourney(review, events, options = {}) {
         if (event.phase === 'AGENT_JOB_CLAIMED' || event.phase === 'AGENT_RECLAIMED'
           || event.phase?.startsWith('AGENT_JOB_CREATE_')) stageId = 'scheduling';
         if (originalId === 'preflight') stageId = 'context';
-        if (event.phase === 'AGENT_GROUP_PLAN_READY') stageId = 'group-plan';
+        // The worker emits ANALYZING on claim, before it restores diffs or plans any groups.
+        if (event.phase === 'AGENT_ANALYZING' || event.phase === 'AGENT_GROUP_PLAN_READY') stageId = 'group-plan';
         if (originalId === 'parse-save') stageId = 'terminal';
         if (event.phase === 'AGENT_HEARTBEAT' && !parseDetailObject(event.detail)?.groupProgress) return null;
         if (event.phase === 'AGENT_GROUP_PASS_PROGRESS'
@@ -404,9 +405,15 @@ export function buildReviewJourney(review, events, options = {}) {
     .filter(Boolean);
   const otherEvents = buildOtherReviewJourneyEvents(attemptScopedEvents, nowMs);
   let currentStageId = deriveCurrentStageId(status, mappedEvents, identity.historical);
-  if (groupedAgent && status === 'RUNNING' && latestClaim && !groupProgress) currentStageId = 'group-plan';
-  if (groupedAgent && status === 'RUNNING' && groupProgress?.groups.length
-    && groupProgress.groups.every(row => !['QUEUED', 'RUNNING'].includes(row.status))) currentStageId = 'terminal';
+  if (groupedAgent && status === 'RUNNING') {
+    if (groupProgress?.groups.length) {
+      const allGroupsFinished = !groupProgress.omittedCount
+        && groupProgress.groups.every(row => ['SUCCESS', 'FAILED', 'SKIPPED', 'CANCELLED'].includes(row.status));
+      currentStageId = allGroupsFinished ? 'terminal' : 'model-review';
+    } else if (latestClaim && !mappedEvents.some(item => item.stageId === 'model-review')) {
+      currentStageId = 'group-plan';
+    }
+  }
   const stages = (groupedAgent ? agentGroupedStages : REVIEW_JOURNEY_STAGE_DEFINITIONS).map(definition => {
     const stageEvents = mappedEvents.filter(item => item.stageId === definition.id);
     const statusCandidates = stageEvents.map(item => stageStatusForEvent(item.event));
@@ -698,7 +705,7 @@ const instructionSources = new Map([
   ['AGENT_HTTP', { template: 'AGENT_SYSTEM', label: '已交给 HTTP 传输层的平台系统指令片段' }],
   ['CLAUDE_CLI_APPEND', { template: 'AGENT_SYSTEM', label: '已交给 Claude CLI 的平台附加系统指令' }]
 ]);
-const maxPlatformInstructionBytes = 16 * 1024;
+const maxPlatformInstructionBytes = 40 * 1024;
 const conversationSources = new Set([
   'PLATFORM_INSTRUCTIONS', 'PROFILE', 'PROJECT_POLICY', 'PREFLIGHT', 'MEMORY',
   'BASELINE_CONTEXT', 'CHANGED_FILES', 'DIFF', 'CONTEXT_PACK'
@@ -801,7 +808,7 @@ function selectStandardInstructions(review, events, identity) {
 }
 
 function projectPlatformInstructions(detail, template, key) {
-  if (detail?.schemaVersion !== 1 || ![`${template}_V1`, `${template}_V2`].includes(detail.templateId)) return null;
+  if (detail?.schemaVersion !== 1 || ![`${template}_V1`, `${template}_V2`, `${template}_V3`, `${template}_V4`].includes(detail.templateId)) return null;
   const source = instructionSources.get(detail.source);
   if (source?.template !== template || !conversationProtocols.has(detail.protocol)) return null;
   if ((detail.source === 'CLAUDE_CLI_APPEND') !== (detail.protocol === 'ANTHROPIC_COMPATIBLE')) return null;
@@ -814,7 +821,7 @@ function projectPlatformInstructions(detail, template, key) {
     return null;
   }
   return {
-    key, sourceLabel: source.label, text, templateId: detail.templateId, protocol: detail.protocol,
+    key, sourceLabel: source.label, text, severityVersion: detail.severityPolicy?.version, templateId: detail.templateId, protocol: detail.protocol,
     profile: projectReviewProfile(detail.profile),
     sourceSummaries: projectInputSources(detail.sourceSummaries),
     requestBytes: conversationInteger(detail.requestBytes, maxConversationBytes)

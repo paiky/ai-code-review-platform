@@ -65,6 +65,7 @@ from app.review_record.repository import (
 from app.review_memory.service import select_review_memories
 from app.review_prompt_metadata import PlatformPromptMarker, review_profile_input
 from app.review_rules.input import build_default_file_rule_input, build_file_rule_input
+from app.review_severity import overall_level_from_findings
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -438,6 +439,7 @@ def enqueue_agent_review(
             "diff": diff_text,
             "diffMode": diff_mode,
             "reviewInstructions": review_instructions,
+            "severityPolicy": request.get("severityPolicy"),
             "baselineContext": baseline_context + memory.text,
             "reviewCoverage": {
                 "totalChangedFileCount": len(requested_files),
@@ -565,6 +567,8 @@ def enqueue_agent_review(
             "budgets": budgets,
             "memorySnapshot": memory.snapshot.model_dump(mode="json", by_alias=True),
         }
+        if os.getenv("AGENT_REVIEW_FILTER_CONTRADICTED", "").lower() == "true":
+            input_payload["filterContradicted"] = True
         if file_rules:
             input_payload["fileRules"] = file_rules
         if review_snapshot:
@@ -881,7 +885,8 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
             )
             if partial:
                 coverage = _partial_review_coverage(len(covered_paths), missing)
-        card = validate_review_card(request.get("reviewCard"), covered_paths)
+        card = validate_review_card(request.get("reviewCard"), covered_paths,
+                                    three_tier=bool((input_payload.get("case") or {}).get("severityPolicy")))
     except (ReviewSchemaError, ValueError, TypeError) as exception:
         raise AppError("AGENT_REVIEW_SCHEMA_INVALID", str(exception), 400) from exception
     _persist_agent_trace_safely(
@@ -926,6 +931,8 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
                 )
             ),
         }
+    if policy := (input_payload.get("case") or {}).get("severityPolicy"):
+        result.setdefault("reviewSnapshot", {})["severityPolicy"] = policy
     repository.finish_agent_records(
         db,
         job=job,
@@ -939,7 +946,6 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
     task = db.get(ReviewTask, run.task_id)
     if task is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {run.task_id}", 404)
-    stored_result = result
     successful_groups = [
         group for group in run_summary.get("groupCoverage", []) if group["status"] == "SUCCESS"
     ] if run.runner_version in GROUPED_RUNNER_CAPABILITIES else []
@@ -969,7 +975,9 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
                     workspace_root=Path(get_settings().local_repo_workspace_root).expanduser(),
                 )
             validation_diff = "\n".join(section.text for section in sections.values())
-    if run.runner_version in GROUPED_RUNNER_CAPABILITIES and run_summary.get("factCheckResults"):
+    # A duplicate in the submitted card shifts Worker indices after schema normalization.
+    indices_match = len(card["findings"]) == len(request["reviewCard"]["findings"])
+    if indices_match and run.runner_version in GROUPED_RUNNER_CAPABILITIES and run_summary.get("factCheckResults"):
         findings = attach_fact_checks(
             result["findings"], run_summary["factCheckResults"], successful_groups,
             validation_diff,
@@ -978,13 +986,15 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
             check = finding.get("factCheck")
             if check and "reason" in check:
                 check["reason"] = scrub_sensitive(check["reason"])
-        stored_result = {**result, "findings": findings}
-    if run.runner_version in CONTEXT_REVIEW_RUNNER_VERSIONS and run_summary.get("anchorResults"):
-        stored_result = {**stored_result, "findings": attach_finding_anchors(
-            stored_result["findings"], run_summary["anchorResults"], successful_groups,
+        result["findings"] = findings
+    if indices_match and run.runner_version in CONTEXT_REVIEW_RUNNER_VERSIONS and run_summary.get("anchorResults"):
+        result["findings"] = attach_finding_anchors(
+            result["findings"], run_summary["anchorResults"], successful_groups,
             validation_diff, worktree=worktree, snapshot=anchor_snapshot,
             workspace_root=Path(get_settings().local_repo_workspace_root).expanduser(),
-        )}
+        )
+    if input_payload.get("filterContradicted") is True:
+        _exclude_contradicted_findings(result)
     saved = save_result(
         db,
         task_id=run.task_id,
@@ -995,7 +1005,7 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         model=str(run.model or repository.AGENT_MODEL),
         display_name=f"Agent · {runtime_snapshot.get('displayName') or 'Claude Code + DeepSeek'}",
         sort_order=5,
-        result=stored_result,
+        result=result,
     )
     result.update(
         {
@@ -1041,6 +1051,22 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         idempotency_key=idempotency_key,
     )
     return {"accepted": True, "idempotent": False, "run": result["agentRunSummary"]}
+
+
+def _exclude_contradicted_findings(result: dict[str, Any]) -> None:
+    effective = []
+    excluded = []
+    for index, finding in enumerate(result["findings"]):
+        check = finding.get("factCheck") or {}
+        if check.get("status") == "COMPLETED" and check.get("verdict") == "CONTRADICTED" and check.get("evidence"):
+            excluded.append({**finding, "originalIndex": index})
+        else:
+            effective.append(finding)
+    if excluded:
+        result["findings"] = effective
+        result["excludedFindings"] = excluded
+        result["overallLevel"] = overall_level_from_findings(effective)
+        result["summary"] = f"已审查范围内保留 {len(effective)} 项问题，事实复核排除 {len(excluded)} 项。"
 
 
 def _partial_review_coverage(reviewed: int, missing: dict[str, str]) -> dict[str, Any]:
@@ -1303,8 +1329,9 @@ def _persist_agent_conversation_safely(
                     detail.pop("summaryKind", None)
                 detail["runId"] = run_id
                 detail["claimAttempt"] = claim_attempt
-                encoded = json.dumps(detail, separators=(",", ":"))
-                if len(encoded) > 4000:
+                encoded = json.dumps(detail, ensure_ascii=False, separators=(",", ":"))
+                detail_limit = 60_000 if isinstance(event, PlatformPromptMarker) else 4000
+                if len(encoded) > detail_limit:
                     # Keep the identifying fields even if optional v1 fields grow later.
                     required = ("turn",) if is_turn else ("protocol", "diffMode")
                     detail = {
@@ -1323,6 +1350,7 @@ def _persist_agent_conversation_safely(
                     message,
                     encoded,
                     review_key=run.review_key,
+                    detail_limit=detail_limit,
                 )
                 written.add(turn)
             progress_db.commit()

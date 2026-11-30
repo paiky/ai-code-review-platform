@@ -121,7 +121,7 @@ BEIJING_TIMEZONE = timezone(timedelta(hours=8))
 BEIJING_TIMEZONE_LABEL = "UTC+08:00"
 ACTIVE_TASK_STATUSES = {"RUNNING"}
 ACTIVE_REVIEW_STATUSES = {"REVIEWING"}
-SEVERITY_ORDER = {"CRITICAL": 3, "MAJOR": 2, "MINOR": 1}
+SEVERITY_ORDER = {"CRITICAL": 4, "MAJOR": 3, "MINOR": 2, "LOW": 1}
 STAGE_PRIORITY = {
     "FAILED": 100,
     "FALLBACK": 95,
@@ -948,10 +948,8 @@ def _build_active_flow(
         severity_counts[
             _normalize_severity(finding.get("severity")) or "UNKNOWN"
         ] += 1
-    highest_risk = (
-        _normalize_severity((result or {}).get("overall_level"))
-        or _highest_severity(severity_counts)
-    )
+    overall_risk = _normalize_severity((result or {}).get("overall_level"))
+    highest_risk = overall_risk if overall_risk and overall_risk != "LOW" else _highest_severity(severity_counts)
     queued_at = (job or {}).get("queued_at") or (job or {}).get("created_at")
     started_at = (
         (run or {}).get("started_at")
@@ -1531,7 +1529,7 @@ def _normalize_severity(value: object) -> str | None:
         "MAJOR": "MAJOR",
         "MEDIUM": "MINOR",
         "MINOR": "MINOR",
-        "LOW": "MINOR",
+        "LOW": "LOW",
         "NO_RISK": None,
         "NONE": None,
         "UNKNOWN": None,

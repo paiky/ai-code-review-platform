@@ -221,7 +221,7 @@ def _total_tokens(usage: dict[str, int]) -> int:
     return usage.get("total_tokens", usage.get("input_tokens", 0) + usage.get("output_tokens", 0))
 
 
-def _combine_cards(cards: list[dict[str, Any]], paths: list[str]) -> dict[str, Any]:
+def _combine_cards(cards: list[dict[str, Any]], paths: list[str], *, three_tier: bool = False) -> dict[str, Any]:
     findings = {}
     for card in cards:
         for finding in card["findings"]:
@@ -232,7 +232,7 @@ def _combine_cards(cards: list[dict[str, Any]], paths: list[str]) -> dict[str, A
             "overallLevel": max((card["overallLevel"] for card in cards), key=_LEVELS.index),
             "findings": list(findings.values()),
         },
-        paths,
+        paths, three_tier=three_tier,
     )
 
 
@@ -607,7 +607,7 @@ def run_grouped_review(
         elif reason == "TOKEN_BUDGET" and not cards:
             status = "SKIPPED"
         try:
-            merged = _combine_cards(cards, group) if cards else None
+            merged = _combine_cards(cards, group, three_tier=bool(case.get("severityPolicy"))) if cards else None
         except ReviewSchemaError:
             merged = None
             status = "FAILED"
@@ -642,7 +642,7 @@ def run_grouped_review(
         error = next(error for card, error in results if card is None)
         return {**result, "status": "FAILED", "errorCode": error or "AGENT_GROUP_INCOMPLETE"}
     try:
-        card = _combine_cards([card for card, _ in results if card is not None], reviewable_paths)
+        card = _combine_cards([card for card, _ in results if card is not None], reviewable_paths, three_tier=bool(case.get("severityPolicy")))
     except ReviewSchemaError:
         return {**result, "status": "FAILED", "errorCode": "AGENT_GROUP_CARD_INVALID"}
     checks = {identity: data for group_checks in fact_checks for identity, data in group_checks.items()}

@@ -248,6 +248,7 @@ class OpenAIResponsesAgentRunner:
                         unlimited=context_review,
                     ),
                     diff_by_file(effective_case) if diff_context is None else diff_context,
+                    three_tier=bool(effective_case.get("severityPolicy")),
                     diff_paths=None if diff_context is None else set(diff_context),
                     candidates=candidates,
                 )
@@ -257,6 +258,7 @@ class OpenAIResponsesAgentRunner:
                     executor.diff_by_file,
                     conversation_callback,
                     self.config.submit_by_turn,
+                    context_review=context_review, finding_anchors=candidates is not None,
                 )
                 initial_payload = self.initial_request(
                     effective_case, context_review=context_review, finding_anchors=candidates is not None,
@@ -410,7 +412,8 @@ class OpenAIResponsesAgentRunner:
                     "description": item["description"],
                     "parameters": item["inputSchema"],
                 }
-                for item in tool_definitions(context_review=context_review, finding_anchors=finding_anchors)
+                for item in tool_definitions(context_review=context_review, finding_anchors=finding_anchors,
+                                             three_tier=bool(case.get("severityPolicy")))
             ],
             "tool_choice": "required",
             "parallel_tool_calls": False,

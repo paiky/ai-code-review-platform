@@ -222,6 +222,7 @@ class AnthropicMessagesAgentRunner:
                         converge_at_evidence_calls=self.config.converge_at_calls,
                     ),
                     diff_by_file(effective_case),
+                    three_tier=bool(effective_case.get("severityPolicy")),
                 )
                 conversation = ConversationCapture(
                     "ANTHROPIC_MESSAGES",
@@ -338,7 +339,7 @@ class AnthropicMessagesAgentRunner:
                     "description": item["description"],
                     "input_schema": item["inputSchema"],
                 }
-                for item in tool_definitions()
+                for item in tool_definitions(three_tier=bool(case.get("severityPolicy")))
             ],
             "tool_choice": {"type": "any"},
         }

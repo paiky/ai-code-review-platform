@@ -217,7 +217,7 @@ def _run_baseline(
         with urlopen(request, timeout=config.timeout_seconds) as response:
             body = json.loads(response.read().decode("utf-8"))
         content = body["choices"][0]["message"]["content"]
-        card = validate_review_card(_parse_json_object(content), case["changedFiles"])
+        card = validate_review_card(_parse_json_object(content), case["changedFiles"], three_tier=bool(case.get("severityPolicy")))
         usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
         return execution_summary(
             case,
@@ -274,6 +274,7 @@ def _run_candidate(
             mcp_environment = {
                 "PYTHONPATH": os.environ.get("PYTHONPATH", "/opt/agent-review"),
                 "REVIEW_WORKTREE_ROOT": str(worktree),
+                "REVIEW_THREE_TIER": "1" if case.get("severityPolicy") else "0",
                 "REVIEW_CHANGED_FILES_JSON": json.dumps(case["changedFiles"]),
                 "REVIEW_RESULT_PATH": str(result_path),
                 "REVIEW_AUDIT_PATH": str(audit_path),
@@ -432,7 +433,7 @@ def _run_candidate(
                     session=session,
                 ) | conversation
             card = validate_review_card(
-                json.loads(result_path.read_text(encoding="utf-8")), case["changedFiles"]
+                json.loads(result_path.read_text(encoding="utf-8")), case["changedFiles"], three_tier=bool(case.get("severityPolicy"))
             )
             summary = execution_summary(
                 case,

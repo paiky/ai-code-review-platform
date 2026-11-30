@@ -20,7 +20,7 @@ export const SETTINGS_NAVIGATION_ROUTES = Object.freeze([
   {
     key: '/settings/ai-review/models',
     label: 'AI Review 配置',
-    matchRoutes: ['/settings/ai-review/models', '/settings/ai-review/policies']
+    matchRoutes: ['/settings/ai-review/models', '/settings/ai-review/policies', '/settings/ai-review/severity']
   },
   ...(REVIEW_MEMORY_UI_ENABLED ? [{
     key: '/settings/review-memory',

@@ -6,6 +6,9 @@ import re
 from typing import Any
 
 
+from app.review_severity import DEFAULT_SEVERITY_RULES, overall_level_from_findings
+
+
 OVERALL_LEVELS = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
 SEVERITIES = {"MINOR", "MAJOR", "CRITICAL"}
 CONFIDENCES = {"LOW", "MEDIUM", "HIGH"}
@@ -62,7 +65,7 @@ class _ViolationCollector:
             )
 
 
-def review_card_input_schema() -> dict[str, Any]:
+def review_card_input_schema(*, three_tier: bool = False) -> dict[str, Any]:
     return deepcopy(
         {
             "type": "object",
@@ -72,7 +75,7 @@ def review_card_input_schema() -> dict[str, Any]:
                 "summary": {"type": "string"},
                 "overallLevel": {
                     "type": "string",
-                    "enum": sorted(OVERALL_LEVELS),
+                    "enum": sorted(OVERALL_LEVELS - {"CRITICAL"} if three_tier else OVERALL_LEVELS),
                 },
                 "findings": {
                     "type": "array",
@@ -96,7 +99,7 @@ def review_card_input_schema() -> dict[str, Any]:
                             "contextSummary",
                         ],
                         "properties": {
-                            "severity": {"type": "string", "enum": sorted(SEVERITIES)},
+                            "severity": {"type": "string", "enum": sorted(DEFAULT_SEVERITY_RULES if three_tier else SEVERITIES)},
                             "category": {"type": "string", "maxLength": 128},
                             "filePath": {"type": "string"},
                             "startLine": {"type": "integer", "minimum": 1},
@@ -148,7 +151,7 @@ def finding_identity(finding: dict[str, Any]) -> tuple[Any, ...]:
 
 
 def validate_review_card(
-    card: Any, changed_files: list[str], *, accepted_indices: list[int] | None = None,
+    card: Any, changed_files: list[str], *, accepted_indices: list[int] | None = None, three_tier: bool = False,
 ) -> dict[str, Any]:
     collector = _ViolationCollector()
     if not isinstance(card, dict):
@@ -164,7 +167,7 @@ def validate_review_card(
         collector.add("CARD_SHAPE", "$", "review card contains unsupported fields")
     summary = _collect_text(card.get("summary"), "summary", 4000, collector)
     overall_level = _collect_enum(
-        card.get("overallLevel"), OVERALL_LEVELS, "overallLevel", collector
+        card.get("overallLevel"), OVERALL_LEVELS - {"CRITICAL"} if three_tier else OVERALL_LEVELS, "overallLevel", collector
     )
     raw_findings = card.get("findings")
     if raw_findings is None:
@@ -179,7 +182,7 @@ def validate_review_card(
     findings: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
     for index, raw in enumerate(raw_findings[:50]):
-        finding = _collect_finding(raw, changed, index, collector)
+        finding = _collect_finding(raw, changed, index, collector, three_tier)
         if finding is None:
             continue
         key = finding_identity(finding)
@@ -191,7 +194,9 @@ def validate_review_card(
             accepted_indices.append(index)
 
     collector.raise_if_any()
-    if not findings:
+    if three_tier:
+        overall_level = overall_level_from_findings(findings)
+    elif not findings:
         overall_level = "LOW"
     return {
         "summary": summary,
@@ -205,6 +210,7 @@ def _collect_finding(
     changed: set[str],
     index: int,
     collector: _ViolationCollector,
+    three_tier: bool,
 ) -> dict[str, Any] | None:
     prefix = f"findings[{index}]"
     if not isinstance(raw, dict):
@@ -218,7 +224,7 @@ def _collect_finding(
     if any(key not in allowed_fields for key in raw):
         collector.add("CARD_SHAPE", prefix, f"{prefix} contains unsupported fields")
 
-    severity = _collect_enum(raw.get("severity"), SEVERITIES, f"{prefix}.severity", collector)
+    severity = _collect_enum(raw.get("severity"), set(DEFAULT_SEVERITY_RULES) if three_tier else SEVERITIES, f"{prefix}.severity", collector)
     category = _collect_text(raw.get("category"), f"{prefix}.category", 128, collector)
     if category is not None:
         category = category.upper().replace("-", "_")

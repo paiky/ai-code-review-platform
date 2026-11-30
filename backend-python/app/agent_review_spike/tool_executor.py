@@ -25,7 +25,7 @@ _MAX_REVIEW_SCHEMA_SUBMIT_ATTEMPTS = 3
 _MAX_CONTEXT_DIFF_PAGE_BYTES = 64 * 1024
 
 
-def tool_definitions(*, context_review: bool = False, finding_anchors: bool = False) -> list[dict[str, Any]]:
+def tool_definitions(*, three_tier: bool = False, context_review: bool = False, finding_anchors: bool = False) -> list[dict[str, Any]]:
     tools = [
         {
             "name": "list_files",
@@ -94,7 +94,7 @@ def tool_definitions(*, context_review: bool = False, finding_anchors: bool = Fa
         {
             "name": "submit_review",
             "description": "Validate and submit the final platform Review Card exactly once.",
-            "inputSchema": review_card_input_schema(),
+            "inputSchema": review_card_input_schema(three_tier=three_tier),
         },
     ]
     if finding_anchors:
@@ -150,6 +150,7 @@ class ReviewToolExecutor:
         budget: ToolBudget,
         diff_by_file: dict[str, str] | None = None,
         *,
+        three_tier: bool = False,
         diff_paths: set[str] | None = None,
         candidates: ReviewCandidates | None = None,
     ) -> None:
@@ -160,6 +161,7 @@ class ReviewToolExecutor:
         self.audit_path = audit_path
         self.budget = budget
         self.diff_by_file = diff_by_file or {}
+        self.three_tier = three_tier
         self.candidates = candidates
         self.submitted = False
         self.submit_attempt_count = 0
@@ -391,8 +393,8 @@ class ReviewToolExecutor:
                 )
             self.submit_attempt_count += 1
             card = (
-                self.candidates.validate_submission(args, self.changed_files)
-                if self.candidates is not None else validate_review_card(args, self.changed_files)
+                self.candidates.validate_submission(args, self.changed_files, three_tier=self.three_tier)
+                if self.candidates is not None else validate_review_card(args, self.changed_files, three_tier=self.three_tier)
             )
             _atomic_write_json(self.result_path, card)
             self.submitted = True

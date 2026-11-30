@@ -57,17 +57,17 @@ class ReviewCandidates:
         self.publish()
         return {"candidateId": candidate_id}
 
-    def validate_submission(self, card: dict[str, Any], changed_files: list[str]) -> dict[str, Any]:
+    def validate_submission(self, card: dict[str, Any], changed_files: list[str], *, three_tier: bool = False) -> dict[str, Any]:
         originals = card.get("findings")
         if not isinstance(originals, list):
-            return validate_review_card(card, changed_files)
+            return validate_review_card(card, changed_files, three_tier=three_tier)
         metadata = {"anchorQuote", "candidateId"}
         cleaned = {**card, "findings": [
             {key: value for key, value in raw.items() if key not in metadata} if isinstance(raw, dict) else raw
             for raw in originals[:51]
         ]}
         indices: list[int] = []
-        result = validate_review_card(cleaned, changed_files, accepted_indices=indices)
+        result = validate_review_card(cleaned, changed_files, accepted_indices=indices, three_tier=three_tier)
         self.references = {
             finding_identity(finding): values
             for finding, index in zip(result["findings"], indices, strict=True)

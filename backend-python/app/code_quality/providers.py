@@ -15,6 +15,7 @@ from app.code_quality.repository import append_progress, scrub_sensitive
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.review_prompt_metadata import PlatformPromptMarker, ReviewInputSource, review_profile_input
+from app.review_severity import overall_level_from_findings
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -749,6 +750,7 @@ def _run_json_http_provider(
             result = _success_result(
                 source, output_text, raw, started_at,
                 check_complete=bool(review_request.get("_reviewSnapshot")),
+                three_tier=bool(review_request.get("severityPolicy")),
             )
         except json.JSONDecodeError as exception:
             append_progress(
@@ -794,7 +796,8 @@ def _persist_standard_prompt_marker(
             if value := review_request.get(key):
                 sources.append(ReviewInputSource(source=source, bytes=len(value.encode("utf-8"))))
         marker = PlatformPromptMarker(
-            templateId=prompt.STANDARD_SYSTEM_TEMPLATE,
+            templateId="STANDARD_SYSTEM_V4" if review_request.get("severityPolicy") else prompt.STANDARD_SYSTEM_TEMPLATE,
+            severityPolicy=review_request.get("severityPolicy"),
             source="STANDARD_HTTP",
             protocol=protocol,
             effectiveEngine=engine,
@@ -810,7 +813,8 @@ def _persist_standard_prompt_marker(
                 marker.phase,
                 "INFO",
                 "Standard 平台系统指令已记录",
-                json.dumps(marker.detail(), separators=(",", ":")),
+                json.dumps(marker.detail(), ensure_ascii=False, separators=(",", ":")),
+                detail_limit=60_000,
             )
             progress_db.commit()
     except Exception as exception:
@@ -945,12 +949,15 @@ def _success_result(
     started_at: datetime,
     *,
     check_complete: bool = False,
+    three_tier: bool = False,
 ) -> dict[str, Any]:
     card = json.loads(_strip_json_fence(output_text))
-    findings = []
-    for finding in card.get("findings") or []:
-        findings.append(_normalize_finding(finding, source, card.get("overallLevel")))
-    overall_level = _normalize_overall_level(card.get("overallLevel")) or _overall_level_from_findings(findings)
+    findings = [
+        _normalize_finding(finding, source, card.get("overallLevel"), three_tier=three_tier)
+        for finding in card.get("findings") or []
+    ]
+    reported_level = None if three_tier else _normalize_overall_level(card.get("overallLevel"))
+    overall_level = reported_level or overall_level_from_findings(findings)
     result = {
         "status": "SUCCESS",
         "provider": source,
@@ -1007,7 +1014,9 @@ def _failed_fix_result(provider: str, error_message: str | None, started_at: dat
     }
 
 
-def _normalize_finding(finding: dict[str, Any], source: str, overall_level: Any) -> dict[str, Any]:
+def _normalize_finding(
+    finding: dict[str, Any], source: str, overall_level: Any, *, three_tier: bool = False,
+) -> dict[str, Any]:
     line_range = finding.get("line_range") or finding.get("lineRange") or finding.get("lines")
     start_line = _first_present(
         finding,
@@ -1029,9 +1038,8 @@ def _normalize_finding(finding: dict[str, Any], source: str, overall_level: Any)
     category = _normalize_category(
         _first_present(finding, "category", "type", "kind", "issueType", "issue_type")
     )
-    severity = _normalize_severity(
-        _first_present(finding, "severity", "riskLevel", "risk_level", "level", "priority")
-    ) or _severity_from_overall(overall_level)
+    severity_value = _first_present(finding, "severity", "riskLevel", "risk_level", "level", "priority")
+    severity = _normalize_severity(severity_value, three_tier=three_tier) or _severity_from_overall(overall_level)
     return {
         "severity": severity,
         "category": category,
@@ -1083,8 +1091,10 @@ def _normalize_category(value: Any) -> str:
     }.get(normalized, normalized or "CODE_QUALITY")
 
 
-def _normalize_severity(value: Any) -> str | None:
+def _normalize_severity(value: Any, *, three_tier: bool = False) -> str | None:
     normalized = str(value or "").strip().upper().replace("-", "_")
+    if three_tier and normalized not in {"LOW", "MINOR", "MEDIUM", "MAJOR", "HIGH"}:
+        raise ValueError("Invalid Finding severity for three-tier review")
     return {
         "BLOCKER": "CRITICAL",
         "CRITICAL": "CRITICAL",
@@ -1092,7 +1102,7 @@ def _normalize_severity(value: Any) -> str | None:
         "MAJOR": "MAJOR",
         "MEDIUM": "MINOR",
         "MINOR": "MINOR",
-        "LOW": "MINOR",
+        "LOW": "LOW" if three_tier else "MINOR",
     }.get(normalized)
 
 
@@ -1108,17 +1118,6 @@ def _severity_from_overall(value: Any) -> str:
 def _normalize_overall_level(value: Any) -> str | None:
     normalized = str(value or "").strip().upper()
     return normalized if normalized in {"LOW", "MEDIUM", "HIGH", "CRITICAL"} else None
-
-
-def _overall_level_from_findings(findings: list[dict[str, Any]]) -> str:
-    severities = {finding.get("severity") for finding in findings}
-    if "CRITICAL" in severities:
-        return "CRITICAL"
-    if "MAJOR" in severities:
-        return "HIGH"
-    if "MINOR" in severities:
-        return "MEDIUM"
-    return "LOW"
 
 
 def _normalize_confidence(value: Any) -> str | None:

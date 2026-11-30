@@ -24,6 +24,7 @@ AI_REVIEW_STATUS_VALUES = {
     "NOT_TRIGGERED",
     "REVIEWING",
     "NO_RISK",
+    "LOW",
     "MINOR",
     "MAJOR",
     "CRITICAL",
@@ -146,7 +147,7 @@ def resolve_agent_completion_notification(
     )
 
 
-AI_FINDING_WEIGHT = {"MINOR": 1, "MAJOR": 2, "CRITICAL": 3}
+AI_FINDING_WEIGHT = {"LOW": 1, "MINOR": 2, "MAJOR": 3, "CRITICAL": 4}
 
 
 def _focus_indicators(risk_card_json: str | None) -> list:
@@ -630,7 +631,7 @@ def _derive_review_status(task: ReviewTask, results: list[CodeQualityReviewResul
     successful = [result for result in results if result.status == "SUCCESS"]
     if successful:
         highest = max((_result_risk_weight(result) for result in successful), default=0)
-        return {1: "MINOR", 2: "MAJOR", 3: "CRITICAL"}.get(highest, "NO_RISK")
+        return {1: "LOW", 2: "MINOR", 3: "MAJOR", 4: "CRITICAL"}.get(highest, "NO_RISK")
     if any(result.status == "PARTIAL" for result in results):
         return "REVIEW_PARTIAL"
     if any(result.status == "FAILED" for result in results):
@@ -649,7 +650,7 @@ def _result_risk_weight(result: CodeQualityReviewResult) -> int:
     ] if isinstance(findings, list) else []
     if weights and max(weights) > 0:
         return max(weights)
-    return {"MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}.get(str(result.overall_level or "").upper(), 0)
+    return {"MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}.get(str(result.overall_level or "").upper(), 0)
 
 
 def _normalize_review_statuses(values: list[str] | None) -> list[str]:

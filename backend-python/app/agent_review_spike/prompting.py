@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from app.review_severity import FINDING_SEVERITY_INSTRUCTIONS
+from app.review_severity import apply_severity_policy, FINDING_SEVERITY_INSTRUCTIONS, HIGH_RISK_EVIDENCE_INSTRUCTIONS
 
 
-AGENT_SYSTEM_TEMPLATE = "AGENT_SYSTEM_V2"
+AGENT_SYSTEM_TEMPLATE = "AGENT_SYSTEM_V3"
 _DEFAULT_REVIEW_INSTRUCTIONS_V1 = """你是资深代码审查工程师。
 只报告本次 diff 引入的、可执行的正确性、安全、数据一致性、事务、SQL、缓存、MQ、异常处理和关键测试问题。
 不要报告风格、命名、格式、注释或主观重构建议。不能编造文件、行号、调用方或运行期状态。
@@ -38,13 +38,15 @@ _AGENT_TOOL_INSTRUCTIONS_V1 = _AGENT_TOOL_SCOPE + """
 完成判断后必须且只能成功调用一次 submit_review；不要在最终文本中重复源码或完整 Review。"""
 
 
-DEFAULT_REVIEW_INSTRUCTIONS = _DEFAULT_REVIEW_INSTRUCTIONS_V1 + "\n\n" + FINDING_SEVERITY_INSTRUCTIONS
+DEFAULT_REVIEW_INSTRUCTIONS = "\n\n".join((
+    _DEFAULT_REVIEW_INSTRUCTIONS_V1, FINDING_SEVERITY_INSTRUCTIONS, HIGH_RISK_EVIDENCE_INSTRUCTIONS,
+))
 AGENT_TOOL_INSTRUCTIONS = _AGENT_TOOL_INSTRUCTIONS_V1
 
 
 def review_instructions(case: dict[str, Any]) -> str:
     custom = str(case.get("reviewInstructions") or "").strip()
-    return "\n\n".join(item for item in (custom, DEFAULT_REVIEW_INSTRUCTIONS) if item)
+    return "\n\n".join(item for item in (custom, apply_severity_policy(DEFAULT_REVIEW_INSTRUCTIONS, case.get("severityPolicy"))) if item)
 
 
 def review_input(case: dict[str, Any]) -> str:
@@ -103,13 +105,13 @@ def agent_system_prompt(
                 "保留缩进和空白，勿附 diff 前缀、行号、省略号或围栏。无法提供可信原文时省略引文。"
             )
         return "\n\n".join(part for part in (
-            custom, DEFAULT_REVIEW_INSTRUCTIONS, scope, anchor_instructions,
+            custom, apply_severity_policy(DEFAULT_REVIEW_INSTRUCTIONS, case.get("severityPolicy")), scope, anchor_instructions,
             "只在缺少关键证据时读取源码或搜索。优先复用已获得的证据，避免重复调用。"
             "完成判断后调用 submit_review。没有可信问题时提交空 Finding 列表。"
             "收到最后一轮提示时，使用已获得的证据提交结果。",
         ) if part)
     return "\n\n".join(
-        part for part in (custom, agent_platform_instructions_v2(submit_by_turn)) if part
+        part for part in (custom, apply_severity_policy(agent_platform_instructions_v3(submit_by_turn), case.get("severityPolicy"))) if part
     )
 
 
@@ -122,3 +124,7 @@ def agent_platform_instructions_v1(submit_by_turn: int) -> str:
 
 def agent_platform_instructions_v2(submit_by_turn: int) -> str:
     return agent_platform_instructions_v1(submit_by_turn) + "\n\n" + FINDING_SEVERITY_INSTRUCTIONS
+
+
+def agent_platform_instructions_v3(submit_by_turn: int) -> str:
+    return agent_platform_instructions_v2(submit_by_turn) + "\n\n" + HIGH_RISK_EVIDENCE_INSTRUCTIONS

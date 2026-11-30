@@ -563,14 +563,26 @@ def _migration_statement_already_satisfied(
     optional_text_columns = {
         69: ("code_quality_agent_settings", "grouped_review_config_json"),
         70: ("code_quality_agent_workers", "resource_window_json"),
+        71: ("code_quality_review_results", "excluded_findings_json"),
+        72: ("code_quality_review_settings", "severity_policy_json"),
     }
+    if migration.version == 72 and "ADD COLUMN severity_policy_version" in statement:
+        column = next((c for c in inspect(connection).get_columns("code_quality_review_settings")
+                       if c["name"] == "severity_policy_version"), None)
+        if column is None:
+            return False
+        if (column["nullable"] or not re.fullmatch(r"int(?:eger)?(?:\(\d+\))?", str(column["type"]).lower())
+                or str(column["default"]).strip("()'\"") != "1"):
+            raise MigrationError("Existing severity_policy_version is incompatible with V72")
+        return True
     if migration.version in optional_text_columns:
         table, name = optional_text_columns[migration.version]
         if f"ADD COLUMN {name}" not in statement:
             return False
         for column in inspect(connection).get_columns(table):
             if column["name"] == name:
-                if not column["nullable"] or str(column["type"]).lower() != "text":
+                expected_type = "mediumtext" if migration.version == 71 else "text"
+                if not column["nullable"] or str(column["type"]).lower() != expected_type:
                     raise MigrationError(f"Existing {table}.{name} is incompatible with V{migration.version}")
                 return True
         return False

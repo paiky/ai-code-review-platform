@@ -29,7 +29,8 @@ export function findingSeverityVisual(findingRisk) {
     ? findingRisk.severityCounts
     : {};
   const normalized = Object.entries(counts).reduce((result, [key, value]) => {
-    const token = String(key || '').trim().toUpperCase();
+    const level = String(key || '').trim().toUpperCase();
+    const token = ({ MAJOR: 'HIGH', MINOR: 'MEDIUM' })[level] || level;
     if (!token) return result;
     result[token] = (result[token] || 0) + safeCount(value);
     return result;
@@ -40,7 +41,8 @@ export function findingSeverityVisual(findingRisk) {
     .reduce((total, [, count]) => total + count, 0);
   const bars = [
     ...SEVERITY_ORDER.map(token => ({ token: token.toLowerCase(), label: severityLabel(token), count: normalized[token] || 0 })),
-    { token: 'low-other', label: '低/其他', count: (normalized.LOW || 0) + otherCount }
+    { token: 'low-other', label: '低', count: normalized.LOW || 0 },
+    ...(otherCount ? [{ token: 'other', label: '其他', count: otherCount }] : [])
   ];
   const maximum = Math.max(...bars.map(item => item.count), 0);
   const totalCount = bars.reduce((total, item) => total + item.count, 0);
@@ -63,15 +65,16 @@ export function findingSeverityVisual(findingRisk) {
 export function affectedRiskVisual(findingRisk) {
   const available = Boolean(findingRisk?.available);
   const token = String(findingRisk?.highestRisk || '').trim().toUpperCase();
-  const level = available ? RISK_LEVELS[token] || 0 : 0;
+  const normalized = ({ MAJOR: 'HIGH', MINOR: 'MEDIUM' })[token] || token;
+  const level = available ? RISK_LEVELS[normalized] || 0 : 0;
   return {
     available,
     empty: level === 0,
     level,
-    token: token.toLowerCase() || 'none',
+    token: normalized.toLowerCase() || 'none',
     label: available
       ? level > 0
-        ? `最高风险 ${severityLabel(token)}`
+        ? `最高风险 ${severityLabel(normalized)}`
         : '暂无风险级别记录'
       : '风险级别暂不可用'
   };

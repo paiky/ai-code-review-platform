@@ -19,6 +19,7 @@ class ReviewMcpServer:
         audit_path: Path,
         budget: ToolBudget,
         diff_by_file: dict[str, str] | None = None,
+        three_tier: bool = False,
     ) -> None:
         self.executor = ReviewToolExecutor(
             workspace,
@@ -27,6 +28,7 @@ class ReviewMcpServer:
             audit_path,
             budget,
             diff_by_file,
+            three_tier=three_tier,
         )
         self.workspace = self.executor.workspace
         self.changed_files = self.executor.changed_files
@@ -52,7 +54,7 @@ class ReviewMcpServer:
         if method == "ping":
             return _response(request_id, {})
         if method == "tools/list":
-            return _response(request_id, {"tools": tool_definitions()})
+            return _response(request_id, {"tools": tool_definitions(three_tier=self.executor.three_tier)})
         if method == "tools/call":
             params = message.get("params") or {}
             event_count = len(self.budget.events)
@@ -96,6 +98,7 @@ def main() -> int:
                     os.getenv("REVIEW_CONVERGE_AT_CALLS", "8")
                 ),
             ),
+            three_tier=os.getenv("REVIEW_THREE_TIER") == "1",
             diff_by_file=_load_diff_map(os.getenv("REVIEW_DIFF_MAP_PATH")),
         )
     except Exception as exception:

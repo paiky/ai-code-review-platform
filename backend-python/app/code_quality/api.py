@@ -11,9 +11,11 @@ from app.code_quality.schemas import (
     UpdateReviewProfileRequest,
     UpdateReviewSettingsRequest,
 )
+from app.code_quality.severity_policy import read_policy, save_policy
 from app.core.database import get_db
 from app.core.errors import AppError
 from app.core.response import ok
+from app.review_severity import SeverityPolicy
 
 
 review_router = APIRouter(prefix="/api/code-quality-reviews", tags=["code-quality-reviews"])
@@ -54,6 +56,17 @@ async def create_model_connection(
 @review_router.post("/manual")
 async def manual_review(request: dict, db: Session = Depends(get_db)) -> dict:
     return ok(service.create_manual_review(db, request))
+
+
+@review_router.get("/severity-policy")
+async def get_severity_policy(response: Response, db: Session = Depends(get_db)) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    return ok(read_policy(db))
+
+
+@review_router.put("/severity-policy")
+async def update_severity_policy(request: SeverityPolicy, db: Session = Depends(get_db)) -> dict:
+    return ok(save_policy(db, request))
 
 
 @review_router.get("/settings")

@@ -373,18 +373,18 @@ def _format_code_quality_summary(task_id: int, result: dict | None) -> str:
     if not findings:
         return "- 未发现需要修复的问题。"
     indexed_findings = list(enumerate(findings))
-    urgent = [item for item in indexed_findings if _severity_in(item[1], "CRITICAL", "HIGH")]
-    possible = [item for item in indexed_findings if _severity_in(item[1], "MAJOR", "MEDIUM")]
-    suggestions = [
-        item
-        for item in indexed_findings
-        if not _severity_in(item[1], "CRITICAL", "HIGH", "MAJOR", "MEDIUM")
-    ]
     sections = []
     review_key = result.get("reviewKey")
-    _append_finding_section(sections, task_id, review_key, "紧急需要修复", urgent)
-    _append_finding_section(sections, task_id, review_key, "可能需要修复", possible)
-    _append_finding_section(sections, task_id, review_key, "建议关注", suggestions)
+    if (result.get("reviewSnapshot") or {}).get("severityPolicy"):
+        groups = (("高风险", ("HIGH", "MAJOR")), ("中风险", ("MEDIUM", "MINOR")), ("低风险", ("LOW",)))
+    else:
+        groups = (("紧急需要修复", ("CRITICAL", "HIGH")), ("可能需要修复", ("MAJOR", "MEDIUM")))
+    grouped_levels = {level for _, levels in groups for level in levels}
+    for title, levels in groups:
+        matching = [item for item in indexed_findings if _severity_in(item[1], *levels)]
+        _append_finding_section(sections, task_id, review_key, title, matching)
+    other = [item for item in indexed_findings if not _severity_in(item[1], *grouped_levels)]
+    _append_finding_section(sections, task_id, review_key, "建议关注", other)
     return "\n\n".join(sections) if sections else "- 未发现需要修复的问题。"
 
 

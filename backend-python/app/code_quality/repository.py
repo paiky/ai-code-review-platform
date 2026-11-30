@@ -32,13 +32,13 @@ from app.project_integration.models import (
     ProjectAiReviewModel,
     ProjectTargetConfig,
 )
-from app.review_feedback.service import attach_ai_finding_feedbacks
+from app.review_feedback.service import ai_finding_fingerprint, attach_ai_finding_feedbacks
 from app.review_rules import FILE_REVIEW_PROFILE_CODE
 
 
 DEFAULT_PROFILE_CODE = "backend-default-ai-review"
 DEFAULT_AUTO_FIX_PREVIEW_SEVERITIES = ["CRITICAL"]
-AUTO_FIX_PREVIEW_SEVERITY_OPTIONS = {"CRITICAL", "MAJOR", "MINOR"}
+AUTO_FIX_PREVIEW_SEVERITY_OPTIONS = {"CRITICAL", "MAJOR", "MINOR", "LOW"}
 DEFAULT_REVIEW_KEY = "default"
 _PROGRESS_REVIEW_KEY: ContextVar[str | None] = ContextVar("code_quality_progress_review_key", default=None)
 _REVIEW_SCOPE = "只报告本次变更引入的问题，可结合本次提供或按需取得的上下文核实。审查说明使用简体中文。"
@@ -339,6 +339,8 @@ def ensure_settings_schema(db: Session) -> None:
         CodeQualityReviewSettings.__table__.create(connection, checkfirst=True)
         return
     columns = {column["name"] for column in inspector.get_columns("code_quality_review_settings")}
+    _add_column_if_missing(db, columns, "code_quality_review_settings", "severity_policy_json", "TEXT NULL")
+    _add_column_if_missing(db, columns, "code_quality_review_settings", "severity_policy_version", "INT NOT NULL DEFAULT 1")
     default_review_enabled = "TRUE" if get_settings().code_quality_review_enabled else "FALSE"
     _add_column_if_missing(
         db,
@@ -524,6 +526,7 @@ def ensure_result_schema(db: Session) -> None:
     _add_column_if_missing(db, columns, "code_quality_review_results", "agent_run_id", "BIGINT NULL")
     _add_column_if_missing(db, columns, "code_quality_review_results", "agent_summary_json", "TEXT NULL")
     _add_column_if_missing(db, columns, "code_quality_review_results", "review_snapshot_json", "TEXT NULL")
+    _add_column_if_missing(db, columns, "code_quality_review_results", "excluded_findings_json", "MEDIUMTEXT NULL")
     _drop_index_if_exists(db, "code_quality_review_results", "uk_task")
     _add_index_if_missing(
         db,
@@ -2094,6 +2097,10 @@ def save_result(
         existing.started_at = result.get("startedAt")
         existing.finished_at = result.get("finishedAt")
         existing.updated_at = now
+    excluded = result.get("excludedFindings") or []
+    existing.excluded_findings_json = json.dumps([
+        {**item, "fingerprint": ai_finding_fingerprint(existing, item, item["originalIndex"])} for item in excluded
+    ], ensure_ascii=False) if excluded else None
     db.flush()
     from app.review_record.repository import refresh_review_status
 
@@ -2162,6 +2169,7 @@ def result_to_response(db: Session, result: CodeQualityReviewResult | None) -> d
         "summary": result.summary,
         "findingCount": result.finding_count,
         "findings": findings,
+        "excludedFindings": read_json(result.excluded_findings_json, []),
         "rawOutput": result.raw_output,
         "exitCode": result.exit_code,
         "errorMessage": result.error_message,

@@ -452,8 +452,9 @@ export default function ProjectConfigurationDrawer({
                         value={draft.reviewSettings.autoFixPreviewSeverities}
                         options={[
                           { label: '严重', value: 'CRITICAL' },
-                          { label: '主要', value: 'MAJOR' },
-                          { label: '次要', value: 'MINOR' }
+                          { label: '高风险', value: 'MAJOR' },
+                          { label: '中风险', value: 'MINOR' },
+                          { label: '低风险', value: 'LOW' }
                         ]}
                         onChange={value => updateReviewSettings('autoFixPreviewSeverities', value)}
                       />

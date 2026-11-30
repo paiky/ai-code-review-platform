@@ -1856,7 +1856,7 @@ def _policy_int(value: Any, field: str) -> int:
 
 
 def _normalize_auto_fix_preview_severities(value: Any) -> list[str]:
-    allowed = {"CRITICAL", "MAJOR", "MINOR"}
+    allowed = {"CRITICAL", "MAJOR", "MINOR", "LOW"}
     raw_values = value if isinstance(value, list) else []
     result: list[str] = []
     for item in raw_values:

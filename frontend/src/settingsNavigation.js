@@ -17,6 +17,12 @@ export const AI_REVIEW_SETTINGS_TABS = Object.freeze([
     route: AI_REVIEW_POLICIES_ROUTE,
     label: '策略与 Prompt',
     contentKey: 'profile-settings'
+  },
+  {
+    key: 'severity',
+    route: '/settings/ai-review/severity',
+    label: '评级规则',
+    contentKey: 'severity-settings'
   }
 ]);
 

@@ -19,6 +19,8 @@
 | 第三方向 | A3A · 反证复核对照 | 离线增量，中 | Provider、评估记录和已有 Finding | 无 | [按 74 核对反证命中与真问题误判](74-agent-review-fact-check-rollout-plan.md#3-a3a-反证复核对照)。 |
 | 执行链路 | B2A、B2B、B3 · Agent Review 分组并发 | 离线验证、执行层局部重构、加审增量 | Worker 单 Job 调度、组外取证、预算、终态汇总和整任务重领 | 在执行过程显示组状态和遍次 | 见 [73 的分阶段验收](73-agent-review-grouped-execution-rollout-plan.md)。 |
 | 第三方向 | A3B · 组内自动复核 | 后处理增量，大 | 每遍结果、组预算、Worker 回传和结果读端 | Finding 详情展示复核状态和反证 | [按 74 验收组内复核、结果回传与展示](74-agent-review-fact-check-rollout-plan.md#4-a3b-组内自动复核)。 |
+| 生产误报修正（已实现，待受控对照） | 79 · 高风险 Finding 取证与复核 | 两阶段：中、大 | 先对齐提示词并独立评估首审误报与真问题召回，再过滤已有复核明确证伪的 Finding | 正式风险与审计结果可对账 | 2575 重审时旧 APP 误报消失；首遍高风险中明确误报从 1/8 变为 2/6，两次分组和覆盖不同。 [79 号修复与重审记录](79-high-risk-finding-verification-plan.md) |
+| 评级规则（两阶段本地已实现，待上线验证） | 80 · Finding 三档评级与全局配置 | 两阶段：大、大 | 新 Finding 使用高、中、低三档，原紧急后果并入高档；保留 79 的取证及反证规则。Standard 和 Agent 按当次规则快照定级，历史结果按原协议读取 | 「模型连接与 Review 配置」第三个 tab「评级规则」可编辑全局三档判定条件 | 本地验证保存、跨版本回放与 LOW 结果。已启用紧急自动修复的 MR 自动审查沿用旧协议。#2575 的 23 条人工参照为高 10、中 12、低 1，实模误升、误降待复评。 [80 号评级方案与验收](80-finding-severity-policy-plan.md) |
 | 第四方向 | A1A · 离线原文定位 | 离线增量，小 | 固定 diff 定位与歧义处理 | 无 | [75 阶段一](75-agent-review-finding-anchor-rollout-plan.md#2-阶段一--a1a-离线定位)。 |
 | 第四方向 | A1、C2A · 终态与异步定位 | 工具、回传及页面增量，大 | 逐遍候选、定位、复核和终态 | 每遍正式提交后显示定位，Finding 详情展示核验坐标 | [75 验收与大 diff 对照](75-agent-review-finding-anchor-rollout-plan.md#4-验收步骤与性能对照)。 |
 | 生产验收反馈 | 76 · 大 Diff 与历史 MR、Push 重试 | 原方案大，Push 补充中 | 固定提交补取、分组首轮预算、超大文件分页及覆盖校验 | 执行过程显示补取、缺失和分页 | 2571 和 2570 均已生产复验通过。 [76 验收与补充修复](76-agent-review-large-diff-production-validation-plan.md) |

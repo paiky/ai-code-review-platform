@@ -17,6 +17,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.code_quality.severity_policy import read_policy
 from app.code_quality import prompt
 from app.code_quality.providers import run_fix_provider, run_provider, test_provider_connection
 from app.code_quality.rule_gap_dashboard import get_rule_gap_dashboard
@@ -249,6 +250,7 @@ def _submit_provider_job(
 
 
 def create_manual_review(db: Session, request: dict[str, Any]) -> dict[str, Any]:
+    request = {**request, "severityPolicy": read_policy(db)}
     response = enqueue_manual_review(db, request)
     task_id = response["taskId"]
     preflight_summary = ensure_deterministic_preflight(
@@ -566,10 +568,12 @@ def retry_review_task(db: Session, task_id: int, request: dict[str, Any] | None 
         request.get("reviewEngine"),
         explicit=request.get("reviewEngine") is not None,
     )
+    severity_policy = read_policy(db)
     if requested_engine == "AGENT":
         profile = _resolve_profile(db, task.code_quality_profile_code, project)
         preflight_summary = ensure_deterministic_preflight(db, task_id)
         review_request = _request_from_task_event(db, task, profile)
+        review_request["severityPolicy"] = severity_policy
         review_request["_deterministicPreflightSummary"] = preflight_summary
         response = enqueue_agent_review(
             db,
@@ -591,6 +595,7 @@ def retry_review_task(db: Session, task_id: int, request: dict[str, Any] | None 
             task_id,
             review_key=review_key,
             preflight_summary=preflight_summary,
+            severity_policy=severity_policy,
         )
         db.commit()
         return {
@@ -613,6 +618,7 @@ def retry_review_task(db: Session, task_id: int, request: dict[str, Any] | None 
             review.get("displayName"),
             int(review.get("sortOrder") or 0),
             preflight_summary,
+            severity_policy,
             job_type="AI_REVIEW",
             task_id=task_id,
             project_id=response.get("projectId"),
@@ -722,6 +728,7 @@ def run_retry_review_target_job(
     display_name: str | None,
     sort_order: int,
     preflight_summary: dict[str, Any] | None = None,
+    severity_policy: dict | None = None,
 ) -> dict[str, Any]:
     db = SessionLocal()
     try:
@@ -734,6 +741,7 @@ def run_retry_review_target_job(
         profile = _resolve_profile(db, task.code_quality_profile_code, project)
         provider = get_provider(db, provider_code)
         request = _request_from_task_event(db, task, profile)
+        request["severityPolicy"] = severity_policy
         request["model"] = model
         request["reviewKey"] = review_key
         request["_deterministicPreflightSummary"] = preflight_summary
@@ -769,6 +777,7 @@ def run_retry_review_now(
     task_id: int,
     review_key: str | None = None,
     preflight_summary: dict[str, Any] | None = None,
+    severity_policy: dict | None = None,
 ) -> dict[str, Any]:
     task = db.get(ReviewTask, task_id)
     if task is None:
@@ -785,6 +794,7 @@ def run_retry_review_now(
     results = []
     for target in targets:
         request = _request_from_task_event(db, task, profile)
+        request["severityPolicy"] = severity_policy
         request["model"] = target["model"]
         request["reviewKey"] = target["reviewKey"]
         request["_deterministicPreflightSummary"] = preflight_summary
@@ -1168,6 +1178,7 @@ def trigger_auto_review(
         return False
     targets = _resolve_review_targets(db, project, profile, task.target_type) if standard_enabled else []
     base_request = {
+        "severityPolicy": read_policy(db),
         "mode": "DIFF_TEXT",
         "baseRef": task.target_branch,
         "commitSha": task.commit_sha,
@@ -1176,6 +1187,15 @@ def trigger_auto_review(
         "changedFiles": [file.get("path") for file in changed_files if file.get("path")],
         "changedFileDetails": changed_files,
     }
+    # Existing automatic repair starts only on CRITICAL and measures convergence on that same scale.
+    if trusted_auto_fix_ingress:
+        from app.auto_fix.models import AutoFixSettings
+        from app.auto_fix.service import schema_ready
+        from app.project_integration.repository import project_auto_fix_enabled
+
+        auto_fix = db.get(AutoFixSettings, 1) if schema_ready(db) else None
+        if auto_fix and auto_fix.enabled and project_auto_fix_enabled(db, project.id):
+            base_request.pop("severityPolicy")
     input_snapshot = _review_input_snapshot(task, profile, base_request) if trusted_auto_fix_ingress else None
     if input_snapshot is not None:
         input_snapshot["trustedIngress"] = trusted_auto_fix_ingress
@@ -1399,6 +1419,7 @@ def _trigger_push_auto_review(
 
     request_diff_text = diff_text or _diff_text(changed_files)
     base_request = {
+        "severityPolicy": read_policy(db),
         "mode": "DIFF_TEXT",
         "baseRef": task.source_branch,
         "commitSha": task.commit_sha,
@@ -1890,6 +1911,7 @@ def run_agent_standard_fallback_job(run_id: int) -> dict[str, Any]:
             profile,
             {
                 "mode": "DIFF_TEXT",
+                "severityPolicy": case.get("severityPolicy"),
                 "baseRef": case.get("baseRef") or task.target_branch,
                 "commitSha": case.get("commitSha") or task.commit_sha,
                 "title": case.get("title"),
@@ -2404,6 +2426,7 @@ def rendered_prompt(db: Session, profile_code: str, project_id: int | None = Non
             "mode": "DIFF_TEXT",
             "baseRef": "origin/main",
             "title": "Agent Prompt preview",
+            "severityPolicy": read_policy(db),
             "diffText": (
                 "diff --git a/src/main/java/com/demo/OrderService.java "
                 "b/src/main/java/com/demo/OrderService.java\n+ public void createOrder() {}"
@@ -3266,6 +3289,8 @@ def _run_review(
                 )
             ),
         }
+    if policy := request.get("severityPolicy"):
+        result.setdefault("reviewSnapshot", {})["severityPolicy"] = policy
     saved_result = save_result(
         db,
         task_id=task_id,
@@ -3531,6 +3556,7 @@ def _build_review_request(profile, request: dict[str, Any]) -> dict[str, Any]:
     changed_files = request.get("changedFiles") or []
     changed_file_details = request.get("changedFileDetails") or changed_files
     return {
+        "severityPolicy": request.get("severityPolicy"),
         "repositoryPath": request.get("repositoryPath"),
         "mode": request.get("mode") or "DIFF_TEXT",
         "baseRef": request.get("baseRef"),

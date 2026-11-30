@@ -105,6 +105,7 @@ import 'prismjs/components/prism-sql';
 import 'prismjs/components/prism-tsx';
 import 'prismjs/components/prism-typescript';
 import 'prismjs/components/prism-yaml';
+import SeverityPolicySettings from './SeverityPolicySettings.jsx';
 import { fetchApi, riskColor, statusColor } from './api.js';
 import AutoFixProgress from './AutoFixProgress.jsx';
 import ReviewMemoryPage from './reviewMemory/ReviewMemoryPage.jsx';
@@ -292,12 +293,14 @@ const TASK_TRIGGER_TYPE_OPTIONS = [
 const AUTO_FIX_PREVIEW_SEVERITY_OPTIONS = [
   { label: '紧急 CRITICAL', value: 'CRITICAL' },
   { label: '高风险 MAJOR', value: 'MAJOR' },
-  { label: '中风险 MINOR', value: 'MINOR' }
+  { label: '中风险 MINOR', value: 'MINOR' },
+  { label: '低风险 LOW', value: 'LOW' }
 ];
 const TASK_REVIEW_STATUS_OPTIONS = [
   { label: '未触发审查', value: 'NOT_TRIGGERED' },
   { label: '审查中', value: 'REVIEWING' },
   { label: '无风险', value: 'NO_RISK' },
+  { label: '低风险', value: 'LOW' },
   { label: '中风险', value: 'MINOR' },
   { label: '高风险', value: 'MAJOR' },
   { label: '紧急', value: 'CRITICAL' },
@@ -761,6 +764,7 @@ function taskReviewStatusColor(value) {
     NOT_TRIGGERED: 'default',
     REVIEWING: 'processing',
     NO_RISK: 'green',
+    LOW: 'green',
     MINOR: 'gold',
     MAJOR: 'volcano',
     CRITICAL: 'red',
@@ -827,7 +831,8 @@ function codeQualitySummary(review, findings) {
   if (findings.length > 0) {
     const highCount = findings.filter(item => ['CRITICAL', 'HIGH', 'MAJOR'].includes(item.severity)).length;
     const mediumCount = findings.filter(item => ['MEDIUM', 'MINOR'].includes(item.severity)).length;
-    return `发现 ${findings.length} 个代码质量问题，其中高风险 ${highCount} 个，中风险 ${mediumCount} 个。`;
+    const lowCount = findings.filter(item => item.severity === 'LOW').length;
+    return `发现 ${findings.length} 个代码质量问题，其中高风险 ${highCount} 个，中风险 ${mediumCount} 个${lowCount ? `，低风险 ${lowCount} 个` : ''}。`;
   }
   if (!review?.summary || review.summary === '**Findings**') return '未解析到结构化代码质量问题。';
   return review.summary;
@@ -5026,7 +5031,7 @@ function ReviewInputProfile({ profile }) {
   </Space>;
 }
 
-function AgentInitialRequest({ input, prepared, review, templateId }) {
+function AgentInitialRequest({ input, prepared, review, templateId, severityVersion }) {
   const paged = input.diffMode === 'TOOL_PAGED';
   const sources = [...input.sourceSummaries];
   const policyPrepared = !sources.some(item => item.source === 'PROJECT_POLICY') ? prepared?.policyCount : null;
@@ -5039,6 +5044,7 @@ function AgentInitialRequest({ input, prepared, review, templateId }) {
         <Tag>{agentRequestProtocolLabels[input.protocol]}</Tag>
         {review?.model && review.effectiveEngine === 'AGENT' && <Tag>{review.model}</Tag>}
         {templateId && <Tag>{templateId}</Tag>}
+        {severityVersion && <Tag>评级规则 v{severityVersion}</Tag>}
         {input.changedFileCount !== null && <Tag>变更文件 {input.changedFileCount}</Tag>}
         {input.requestBytes !== null && <Tag>请求体 {input.requestBytes} bytes</Tag>}
         <Tag>{paged ? 'Diff 待按需读取' : 'Diff 已内联'}</Tag>
@@ -5441,7 +5447,7 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
           : <Text type="secondary">暂无可核验的输入准备记录</Text>}
         {agentConversation?.input && (
           <AgentInitialRequest key={conversationKey} input={agentConversation.input} prepared={agentInput}
-            review={review} templateId={agentInstructions?.templateId} />
+            review={review} templateId={agentInstructions?.templateId} severityVersion={agentInstructions?.severityVersion} />
         )}
         {agentInput && !agentConversation?.input && (
           <div className="review-execution-summary">
@@ -5487,6 +5493,7 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
               <Tag>{agentRequestProtocolLabels[standardInstructions.protocol]}</Tag>
               {review?.model && journey.engineKind !== 'AGENT' && <Tag>{review.model}</Tag>}
               <Tag>{standardInstructions.templateId}</Tag>
+              {standardInstructions.severityVersion && <Tag>评级规则 v{standardInstructions.severityVersion}</Tag>}
               {standardInstructions.requestBytes !== null && <Tag>请求体 {standardInstructions.requestBytes} bytes</Tag>}
             </Space>
             <ReviewInputProfile profile={standardInstructions.profile || (journey.engineKind !== 'AGENT' && review?.profileCode ? { code: review.profileCode } : null)} />
@@ -6909,7 +6916,7 @@ function CodeQualityReviewView({
         presentation={resultPresentation}
         leadingFinding={leading?.finding}
         onViewFinding={viewLeadingFinding}
-        groupedSummary={journey?.groupedAgent && Boolean(review.summary) && ['SUCCESS', 'PARTIAL'].includes(resultPresentation.status)}
+        groupedSummary={journey?.groupedAgent && !review.excludedFindings?.length && Boolean(review.summary) && ['SUCCESS', 'PARTIAL'].includes(resultPresentation.status)}
         summaryId={summaryId}
         summaryExpanded={summaryExpanded}
         onToggleSummary={() => setSummaryExpansionByReview(current => ({
@@ -6925,6 +6932,21 @@ function CodeQualityReviewView({
       )}
       {memorySummary}
       {findingsSection}
+      {review.excludedFindings?.length > 0 && (
+        <Collapse items={[{
+          key: 'excluded-findings',
+          label: `事实复核已排除（${review.excludedFindings.length}）`,
+          children: review.excludedFindings.map(finding => (
+            <Card key={finding.originalIndex} size="small" title={finding.title}>
+              <Space direction="vertical" size={4}>
+                <Text type="secondary">{finding.severity} · {finding.filePath} · 第 {finding.startLine} 行</Text>
+                <Text>{finding.body}</Text>
+                <FindingFactCheck check={finding.factCheck} />
+              </Space>
+            </Card>
+          ))
+        }]} />
+      )}
     </>
   ) : null;
   const reviewProcess = (
@@ -9943,6 +9965,10 @@ function TemplateConfig() {
           </Space>
         </div>
       )
+    },
+    {
+      key: 'severity-settings',
+      children: <SeverityPolicySettings onDirty={markSettingsDraftDirty} onClean={clearSettingsDraftDirty} />,
     },
     {
       key: 'profile-settings',

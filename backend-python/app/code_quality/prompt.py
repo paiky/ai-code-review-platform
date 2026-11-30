@@ -2,14 +2,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.review_severity import FINDING_SEVERITY_INSTRUCTIONS
+from app.review_severity import apply_severity_policy, FINDING_SEVERITY_INSTRUCTIONS, HIGH_RISK_EVIDENCE_INSTRUCTIONS
 
 
-STANDARD_SYSTEM_TEMPLATE = "STANDARD_SYSTEM_V2"
+STANDARD_SYSTEM_TEMPLATE = "STANDARD_SYSTEM_V3"
 
-# Keep the V1 text stable for persisted replay markers when adding a later version.
-STANDARD_PLATFORM_INSTRUCTIONS_V1 = (
-    "平台统一输出协议：只审查用户提供的 diff，必须返回严格 JSON，不要 Markdown。\n"
+# V1 and V2 are rendered for persisted replay markers.
+_STANDARD_OUTPUT_PROTOCOL = (
     "JSON 字段名和枚举值保持英文；summary、title、body、suggestion 必须使用简体中文。\n"
     "必须返回这个 JSON 结构："
     '{"summary": string, "overallLevel": "LOW|MEDIUM|HIGH|CRITICAL", '
@@ -36,7 +35,12 @@ STANDARD_PLATFORM_INSTRUCTIONS_V1 = (
     "Context Planner 只提示本次可能缺少的证据和 requestedContexts；它不能作为自动忽略、自动降级或覆盖硬风险的依据。\n"
     "你可以参考上下文，但最终只能报告由 changed files 白名单中的 diff 引入的问题。"
 )
+STANDARD_PLATFORM_INSTRUCTIONS_V1 = "平台统一输出协议：只审查用户提供的 diff，必须返回严格 JSON，不要 Markdown。\n" + _STANDARD_OUTPUT_PROTOCOL
 STANDARD_PLATFORM_INSTRUCTIONS_V2 = STANDARD_PLATFORM_INSTRUCTIONS_V1 + "\n\n" + FINDING_SEVERITY_INSTRUCTIONS
+STANDARD_PLATFORM_INSTRUCTIONS_V3 = (
+    "只报告本次 diff 引入的问题；可用证据限于此请求提供的 diff 与上下文。返回严格 JSON，不要 Markdown。\n"
+    + _STANDARD_OUTPUT_PROTOCOL + "\n\n" + FINDING_SEVERITY_INSTRUCTIONS + "\n\n" + HIGH_RISK_EVIDENCE_INSTRUCTIONS
+)
 
 
 def render_instructions(request: dict[str, Any]) -> str:
@@ -45,7 +49,8 @@ def render_instructions(request: dict[str, Any]) -> str:
     file_rules = request.get("_fileRuleInput") or {}
     parts = [
         item
-        for item in (instructions, policy_text, file_rules.get("text"), STANDARD_PLATFORM_INSTRUCTIONS_V2)
+        for item in (instructions, policy_text, file_rules.get("text"),
+                     apply_severity_policy(STANDARD_PLATFORM_INSTRUCTIONS_V3, request.get("severityPolicy")))
         if item
     ]
     return "\n\n".join(parts)
@@ -115,7 +120,7 @@ def openai_responses_request(
         "model": model,
         "instructions": render_instructions(request),
         "input": render_input(request),
-        "text": {"format": json_schema_format()},
+        "text": {"format": json_schema_format(three_tier=bool(request.get("severityPolicy")))},
         "store": False,
     }
     if reasoning_effort:
@@ -178,7 +183,7 @@ def openai_chat_compatible_fix_request(model: str, request: dict[str, Any]) -> d
     }
 
 
-def json_schema_format() -> dict[str, Any]:
+def json_schema_format(*, three_tier: bool = False) -> dict[str, Any]:
     return {
         "type": "json_schema",
         "name": "code_quality_review_card",
@@ -191,7 +196,7 @@ def json_schema_format() -> dict[str, Any]:
                 "summary": {"type": "string"},
                 "overallLevel": {
                     "type": "string",
-                    "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"],
+                    "enum": ["LOW", "MEDIUM", "HIGH"] if three_tier else ["LOW", "MEDIUM", "HIGH", "CRITICAL"],
                 },
                 "findings": {
                     "type": "array",
@@ -216,7 +221,7 @@ def json_schema_format() -> dict[str, Any]:
                         "properties": {
                             "severity": {
                                 "type": "string",
-                                "enum": ["MINOR", "MAJOR", "CRITICAL"],
+                                "enum": ["LOW", "MINOR", "MAJOR"] if three_tier else ["MINOR", "MAJOR", "CRITICAL"],
                             },
                             "category": {"type": "string"},
                             "filePath": {"type": "string"},

@@ -133,10 +133,10 @@ def attach_fact_checks(
         if check.evidence is not None:
             if sections is None:
                 sections = split_diff_sections(diff, unheaded_path=unheaded_path)
-            if not any(
-                section.changed_path(paths) for section in sections
-                if check.evidence.filePath in (section.old_path, section.new_path)
-            ) or not evidence_matches(check.evidence, sections):
+            matches = [section for section in sections if (
+                section.old_path if check.evidence.side == "OLD" else section.new_path
+            ) == check.evidence.filePath]
+            if len(matches) != 1 or not matches[0].changed_path(paths) or not evidence_matches(check.evidence, matches):
                 overlay = {
                     "groupId": check.groupId, "passNo": check.passNo,
                     "status": "FAILED", "reasonCode": "INVALID_EVIDENCE",

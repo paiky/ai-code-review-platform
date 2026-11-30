@@ -7,8 +7,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from app.agent_review_spike.budgets import AGENT_BUDGET_LIMITS
-from app.agent_review_spike.prompting import agent_platform_instructions_v1, agent_platform_instructions_v2
-from app.code_quality.prompt import STANDARD_PLATFORM_INSTRUCTIONS_V1, STANDARD_PLATFORM_INSTRUCTIONS_V2
+from app.agent_review_spike.prompting import (
+    agent_platform_instructions_v1, agent_platform_instructions_v2, agent_system_prompt,
+)
+from app.code_quality.prompt import (
+    STANDARD_PLATFORM_INSTRUCTIONS_V1, STANDARD_PLATFORM_INSTRUCTIONS_V2, STANDARD_PLATFORM_INSTRUCTIONS_V3,
+)
+from app.review_severity import SeverityPolicy, apply_severity_policy
 
 
 REVIEW_PLATFORM_PROMPT = "REVIEW_PLATFORM_PROMPT"
@@ -54,7 +59,12 @@ class PlatformPromptMarker(BaseModel):
 
     phase: Literal["REVIEW_PLATFORM_PROMPT"] = REVIEW_PLATFORM_PROMPT
     schemaVersion: Literal[1] = 1
-    templateId: Literal["STANDARD_SYSTEM_V1", "STANDARD_SYSTEM_V2", "AGENT_SYSTEM_V1", "AGENT_SYSTEM_V2"]
+    templateId: Literal[
+        "STANDARD_SYSTEM_V1", "STANDARD_SYSTEM_V2", "STANDARD_SYSTEM_V3",
+        "AGENT_SYSTEM_V1", "AGENT_SYSTEM_V2", "AGENT_SYSTEM_V3", "AGENT_SYSTEM_V4", "STANDARD_SYSTEM_V4",
+    ]
+    severityPolicy: SeverityPolicy | None = None
+    agentPromptMode: Literal["CONTEXT", "CONTEXT_ANCHORS"] | None = None
     source: Literal["STANDARD_HTTP", "AGENT_HTTP", "CLAUDE_CLI_APPEND"]
     protocol: Literal[
         "OPENAI_RESPONSES", "OPENAI_CHAT_COMPLETIONS", "ANTHROPIC_MESSAGES",
@@ -74,6 +84,12 @@ class PlatformPromptMarker(BaseModel):
 
     @model_validator(mode="after")
     def validate_source(self) -> PlatformPromptMarker:
+        if self.templateId.endswith("_V4") != (self.severityPolicy is not None):
+            raise ValueError("Severity policy and template version must match")
+        if self.agentPromptMode and (
+            self.templateId not in {"AGENT_SYSTEM_V3", "AGENT_SYSTEM_V4"} or self.protocol not in {"OPENAI_RESPONSES", "OPENAI_CHAT_COMPLETIONS"}
+        ):
+            raise ValueError("Invalid context review prompt marker")
         if self.source == "STANDARD_HTTP":
             if (
                 not self.templateId.startswith("STANDARD_SYSTEM_")
@@ -107,13 +123,25 @@ def public_platform_prompt_detail(raw_detail: str | None) -> str | None:
     except (ValidationError, ValueError, RecursionError):
         return None
     if marker.source == "STANDARD_HTTP":
-        instructions = (STANDARD_PLATFORM_INSTRUCTIONS_V2 if marker.templateId == "STANDARD_SYSTEM_V2"
-                        else STANDARD_PLATFORM_INSTRUCTIONS_V1)
+        instructions = {
+            "STANDARD_SYSTEM_V1": STANDARD_PLATFORM_INSTRUCTIONS_V1,
+            "STANDARD_SYSTEM_V2": STANDARD_PLATFORM_INSTRUCTIONS_V2,
+            "STANDARD_SYSTEM_V3": STANDARD_PLATFORM_INSTRUCTIONS_V3,
+            "STANDARD_SYSTEM_V4": STANDARD_PLATFORM_INSTRUCTIONS_V3,
+        }[marker.templateId]
     else:
         if marker.runId is None or marker.submitByTurn is None:
             return None
-        render = agent_platform_instructions_v2 if marker.templateId == "AGENT_SYSTEM_V2" else agent_platform_instructions_v1
-        instructions = render(marker.submitByTurn)
+        if marker.templateId in {"AGENT_SYSTEM_V3", "AGENT_SYSTEM_V4"}:
+            instructions = agent_system_prompt(
+                {}, marker.submitByTurn, context_review=bool(marker.agentPromptMode),
+                finding_anchors=marker.agentPromptMode == "CONTEXT_ANCHORS",
+            )
+        else:
+            render = agent_platform_instructions_v2 if marker.templateId == "AGENT_SYSTEM_V2" else agent_platform_instructions_v1
+            instructions = render(marker.submitByTurn)
+    if marker.severityPolicy:
+        instructions = apply_severity_policy(instructions, marker.severityPolicy.model_dump())
     return json.dumps(
         {**marker.detail(), "platformInstructions": instructions},
         ensure_ascii=False,

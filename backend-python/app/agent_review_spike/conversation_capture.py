@@ -49,12 +49,14 @@ class ConversationCapture:
         diff_by_file: dict[str, str],
         callback: ConversationCallback | None,
         submit_by_turn: int,
+        *, context_review: bool = False, finding_anchors: bool = False,
     ) -> None:
         self.protocol = protocol
         self.case = case
         self.diff_by_file = diff_by_file
         self.callback = callback
         self.submit_by_turn = submit_by_turn
+        self.prompt_mode = ("CONTEXT_ANCHORS" if finding_anchors else "CONTEXT") if context_review else None
         self.diff_mode = (
             "TOOL_PAGED" if str(case.get("diffMode")).upper() == "TOOL_PAGED" else "INLINE"
         )
@@ -113,7 +115,9 @@ class ConversationCapture:
             self.events.append(event)
             try:
                 self.events.append(PlatformPromptMarker(
-                    templateId=AGENT_SYSTEM_TEMPLATE,
+                    templateId="AGENT_SYSTEM_V4" if self.case.get("severityPolicy") else AGENT_SYSTEM_TEMPLATE,
+                    severityPolicy=self.case.get("severityPolicy"),
+                    agentPromptMode=self.prompt_mode,
                     source="CLAUDE_CLI_APPEND" if self.protocol == "ANTHROPIC_COMPATIBLE" else "AGENT_HTTP",
                     protocol=self.protocol,
                     submitByTurn=self.submit_by_turn,

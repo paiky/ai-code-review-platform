@@ -23,7 +23,7 @@ class ProjectReviewSettingsUpdateRequest(BaseModel):
     )
     auto_fix_enabled: StrictBool | None = Field(default=None, alias="autoFixEnabled")
     auto_fix_preview_enabled: bool | None = Field(default=None, alias="autoFixPreviewEnabled")
-    auto_fix_preview_severities: list[Literal["CRITICAL", "MAJOR", "MINOR"]] | None = Field(
+    auto_fix_preview_severities: list[Literal["CRITICAL", "MAJOR", "MINOR", "LOW"]] | None = Field(
         default=None,
         alias="autoFixPreviewSeverities",
     )
