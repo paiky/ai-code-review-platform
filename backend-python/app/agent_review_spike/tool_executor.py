@@ -158,6 +158,7 @@ class ReviewToolExecutor:
         diff_paths: set[str] | None = None,
         candidates: ReviewCandidates | None = None,
         rule_keys: dict[str, str] | None = None,
+        conflict_profile: str = "",
     ) -> None:
         self.workspace = workspace
         self.changed_files = changed_files
@@ -169,6 +170,7 @@ class ReviewToolExecutor:
         self.three_tier = three_tier
         self.candidates = candidates
         self.rule_keys = rule_keys
+        self.conflict_profile = conflict_profile
         self.submitted = False
         self.submit_attempt_count = 0
         self.schema_failure_count = 0
@@ -408,7 +410,7 @@ class ReviewToolExecutor:
             )
             if notes_supplied:
                 card["ruleConflicts"] = submission_conflicts(notes, self.rule_keys, args["findings"],
-                                                             card["findings"], self.three_tier)
+                                                             card["findings"], self.three_tier, profile=self.conflict_profile)
             _atomic_write_json(self.result_path, card)
             self.submitted = True
             self.budget.finish(tool, started, item_count=len(card["findings"]))

@@ -252,6 +252,7 @@ class OpenAIResponsesAgentRunner:
                     diff_paths=None if diff_context is None else set(diff_context),
                     candidates=candidates,
                     rule_keys=effective_case.get("groupConflictRules"),
+                    conflict_profile=effective_case.get("conflictProfile", ""),
                 )
                 conversation = ConversationCapture(
                     "OPENAI_RESPONSES",

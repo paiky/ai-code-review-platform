@@ -31,7 +31,7 @@ from app.agent_review_spike.review_context import (
     estimate_context_tokens,
     normalized_openai_usage,
 )
-from app.agent_review_spike.rule_conflicts import MAX_RUN_CONFLICTS
+from app.agent_review_spike.rule_conflicts import MAX_RUN_CONFLICTS, frozen_profile_text
 from app.agent_review_spike.schema import ReviewSchemaError, finding_identity, validate_review_card
 from app.review_rules.catalog import built_in_catalog
 from app.review_rules.input import build_file_rule_input
@@ -336,6 +336,7 @@ def run_grouped_review(
         return {"status": "FAILED", "errorCode": "AGENT_CANCELLED"}
     changes = []
     match_file_rules = case.get("groupRuleCatalogVersion") == built_in_catalog().version
+    profile_text = frozen_profile_text(case) if match_file_rules and case.get("ruleConflictRules") else ""
     if missing and not reviewable_paths:
         grouped_paths, usage, mode = [], {}, "PER_FILE"
     elif unified and complete_diff and (len(reviewable_paths) == 1 or (not context_review and not options.enabled)):
@@ -374,6 +375,20 @@ def run_grouped_review(
             if context_review and match_file_rules and (frozen := case.get("ruleConflictRules")):
                 group_case["groupConflictRules"] = {p: default_rule["ruleKey"] for p in group
                                                     if frozen.get(p) == default_rule["ruleKey"]}
+        if group_case.get("groupConflictRules"):
+            instructions = group_case["reviewInstructions"]
+            if profile_text and instructions.startswith(profile_text):
+                group_case["conflictProfile"] = profile_text
+                group_case["reviewInstructions"] = (
+                    f"【项目 Profile 原文】\n{profile_text}\n【项目 Profile 原文结束】"
+                    + instructions[len(profile_text):]
+                    + "\n\n提交前对每个 Finding 及已略过事项核对：若项目 Profile 明确要求报告清单允许放宽的事项，"
+                      "填写 REPORT 并关联 Finding；若项目 Profile 明确允许略过清单要求报告的事项，填写 SKIP。"
+                      "两项要求分别引用项目 Profile 和本文件清单的原文。通用审查范围、平台口径与项目策略"
+                      "不能充当具体的 Profile 业务约定。报告当前变更有证据支持的问题，勿把假设的未来需求当成故障。"
+                )
+            else:
+                del group_case["groupConflictRules"]
         if context_review and mode != "WHOLE_TASK":
             tokens = estimate_context_tokens(runner.initial_request(
                 group_case, context_review=True, finding_anchors=True,
