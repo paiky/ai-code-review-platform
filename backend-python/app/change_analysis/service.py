@@ -109,7 +109,9 @@ def analyze_changes(changed_files: list[dict[str, Any]] | None, diff_text: str |
     }
 
 
-def summarize_changes_without_rule_matching(changed_files: list[dict[str, Any]] | None, diff_text: str | None = None) -> dict:
+def summarize_changes_without_rule_matching(
+    changed_files: list[dict[str, Any]] | None, diff_text: str | None = None, *, card_retired: bool = False,
+) -> dict:
     files = _normalize_files(changed_files, diff_text)
     analyzed_files = [
         {
@@ -120,7 +122,10 @@ def summarize_changes_without_rule_matching(changed_files: list[dict[str, Any]] 
         for changed_file in files
     ]
     return {
-        "summary": f"本次分析 {len(files)} 个变更文件；当前端类型未启用提醒卡片规则扫描。",
+        "summary": (
+            f"本次分析 {len(files)} 个变更文件。"
+            if card_retired else f"本次分析 {len(files)} 个变更文件；当前端类型未启用提醒卡片规则扫描。"
+        ),
         "changedFileCount": len(files),
         "changeTypes": [],
         "changedFiles": analyzed_files,

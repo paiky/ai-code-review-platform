@@ -20,6 +20,7 @@ from app.project_review_policy.models import ProjectReviewPolicy
 from app.review_feedback.models import ReviewItemFeedback
 from app.review_quality_acceptance.models import ReviewQualityAcceptanceGate
 from app.review_record.models import (
+    RETIRED_RULE_RISK_LEVEL,
     NotificationRecord,
     ReviewResult as RuleReviewResult,
     ReviewTask,
@@ -561,7 +562,7 @@ def load_governance_projection(
                 "risk_item_count"
             ),
         )
-        .where(RuleReviewResult.created_at >= window_from)
+        .where(RuleReviewResult.created_at >= window_from, RuleReviewResult.risk_level != RETIRED_RULE_RISK_LEVEL)
         .group_by(RuleReviewResult.risk_level)
     )
     rule_statement = _apply_project_filters(
@@ -767,7 +768,7 @@ def _load_rule_results(db: Session, task_ids: list[int]) -> list[dict[str, Any]]
             RuleReviewResult.risk_item_count.label("risk_item_count"),
             RuleReviewResult.created_at.label("created_at"),
             RuleReviewResult.updated_at.label("updated_at"),
-        ).where(RuleReviewResult.task_id.in_(task_ids)),
+        ).where(RuleReviewResult.task_id.in_(task_ids), RuleReviewResult.risk_level != RETIRED_RULE_RISK_LEVEL),
     )
 
 

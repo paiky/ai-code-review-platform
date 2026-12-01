@@ -9,7 +9,6 @@ from urllib.parse import urlparse, urlunparse
 
 from sqlalchemy.orm import Session
 
-from app.change_analysis.service import analyze_changes, summarize_changes_without_rule_matching
 from app.code_quality.service import trigger_auto_review
 from app.code_quality.repository import get_settings_record
 from app.core.config import get_settings
@@ -32,8 +31,8 @@ from app.review_record.repository import (
     save_notification_records,
     save_review_result,
 )
-from app.risk_engine.service import generate_risk_card
-from app.rule_template.repository import get_enabled_template
+from app.risk_engine.service import analyze_task_changes
+from app.rule_template.repository import get_task_rule_template
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -175,7 +174,7 @@ def handle_merge_request_webhook(
             "gitProjectId": event["gitProjectId"],
             "projectName": event["projectName"],
             "mrId": event["mrId"],
-            "riskLevel": result["riskCard"]["riskLevel"],
+            "riskLevel": result["riskLevel"],
         }
     except Exception as exception:
         if task is not None:
@@ -304,7 +303,7 @@ def handle_push_webhook(db: Session, payload: dict[str, Any]) -> dict:
             "gitProjectId": git_project_id,
             "projectName": project_name,
             "mrId": None,
-            "riskLevel": result["riskCard"]["riskLevel"],
+            "riskLevel": result["riskLevel"],
         }
     except Exception as exception:
         if task is not None:
@@ -327,19 +326,9 @@ def _process_task(
     task.target_types_json = json.dumps(target_config["targetTypes"], ensure_ascii=False)
     task.template_code = target_config["templateCode"]
     task.code_quality_profile_code = target_config["profileCode"]
-    template = get_enabled_template(db, task.template_code)
+    template = get_task_rule_template(db, task.template_code)
     reminder_card_enabled = target_config["reminderCardEnabled"]
-    rule_codes = template.get("focusRuleCodes") or template.get("enabledRuleCodes", [])
-    analysis = (
-        analyze_changes(changed_files, diff_text)
-        if reminder_card_enabled
-        else summarize_changes_without_rule_matching(changed_files, diff_text)
-    )
-    risk_card = generate_risk_card(
-        analysis,
-        rule_codes if reminder_card_enabled else [],
-        template.get("recommendedChecks", []),
-    )
+    analysis, risk_card = analyze_task_changes(changed_files, diff_text, template, reminder_card_enabled)
     result = save_review_result(
         db,
         task=task,
@@ -347,7 +336,9 @@ def _process_task(
         risk_card=risk_card,
         reminder_card_enabled=reminder_card_enabled,
     )
-    mark_task_success(task, risk_card["riskLevel"])
+    mark_task_success(task, result.rule_risk_level)
+    focus_change_types = (template or {}).get("focusChangeTypes", [])
+    focus_rule_codes = (template or {}).get("focusRuleCodes", [])
     notification_context = {
         "title": f"{task.trigger_type} {task.external_source_id or ''}".strip(),
         "projectName": project.name,
@@ -363,26 +354,26 @@ def _process_task(
         project=project,
         changed_files=changed_files,
         diff_text=diff_text,
-        rule_result_id=result.id,
+        rule_result_id=result.id if risk_card is not None else None,
         risk_card=risk_card,
-        focus_change_types=template.get("focusChangeTypes", []),
-        focus_rule_codes=template.get("focusRuleCodes", []),
+        focus_change_types=focus_change_types,
+        focus_rule_codes=focus_rule_codes,
         notification_context=notification_context,
-        reminder_card_enabled=reminder_card_enabled,
+        reminder_card_enabled=result.reminder_card_enabled,
         trusted_auto_fix_ingress=trusted_auto_fix_ingress,
     )
-    if not ai_review_scheduled:
+    if not ai_review_scheduled and risk_card is not None:
         settings = get_settings_record(db)
         if task.trigger_type == "GITLAB_PUSH_WEBHOOK":
             notification = send_review_summary(
                 db,
                 task.id,
                 risk_card,
-                template.get("focusChangeTypes", []),
+                focus_change_types,
                 None,
                 notification_context,
                 settings.dingtalk_notification_enabled,
-                focus_rule_codes=template.get("focusRuleCodes", []),
+                focus_rule_codes=focus_rule_codes,
                 reminder_card_enabled=reminder_card_enabled,
             )
         else:
@@ -390,10 +381,10 @@ def _process_task(
                 db,
                 task.id,
                 risk_card,
-                template.get("focusChangeTypes", []),
+                focus_change_types,
                 notification_context,
                 settings.dingtalk_notification_enabled,
-                focus_rule_codes=template.get("focusRuleCodes", []),
+                focus_rule_codes=focus_rule_codes,
                 reminder_card_enabled=reminder_card_enabled,
             )
         save_notification_records(
@@ -402,7 +393,7 @@ def _process_task(
             result_id=result.id,
             notifications=notification["records"],
         )
-    return {"analysis": analysis, "riskCard": risk_card, "resultId": result.id}
+    return {"analysis": analysis, "riskCard": risk_card, "riskLevel": result.rule_risk_level, "resultId": result.id}
 
 
 def process_existing_review_task(

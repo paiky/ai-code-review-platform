@@ -4,6 +4,7 @@ import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.json_utils import page_response, read_json, read_json_array
 from app.risk_engine.service import RISK_RULES
@@ -156,6 +157,12 @@ def list_enabled_templates(db: Session) -> dict:
 
 def get_enabled_template(db: Session, template_code: str) -> dict:
     return template_to_dict(_get_enabled_template_record(db, template_code))
+
+
+def get_task_rule_template(db: Session, template_code: str) -> dict | None:
+    if get_settings().rule_card_retirement_enabled:
+        return None
+    return get_enabled_template(db, template_code)
 
 
 def get_notification_rules(db: Session, template_code: str) -> dict:

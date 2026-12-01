@@ -1951,6 +1951,29 @@ function ReviewFeedbackControl({
   );
 }
 
+function TaskRuleResult({ taskId, updatedAt }) {
+  const [result, setResult] = useState();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    setError('');
+    fetchApi(`/api/review-tasks/${taskId}/result`).then(value => {
+      if (active) setResult(value);
+    }).catch(err => {
+      if (!active) return;
+      if (err.status === 404) setResult(null);
+      else setError(err.message);
+    });
+    return () => { active = false; };
+  }, [taskId, updatedAt]);
+
+  if (error) return <Alert type="error" message={error} />;
+  if (result === undefined) return <Spin size="small" />;
+  if (!result) return <Text type="secondary">暂无规则分析结果</Text>;
+  if (result.riskCard) return <RiskCardView taskId={taskId} riskCard={result.riskCard} />;
+  return <Text type="secondary">已保存变更分析，本次未生成规则提醒卡。</Text>;
+}
+
 function RiskCardView({ taskId, riskCard }) {
   const location = useLocation();
   const [activeReminderItemKeys, setActiveReminderItemKeys] = useState([]);
@@ -7336,6 +7359,7 @@ function TaskDetail({ taskId, onBack, onOpen }) {
             <Descriptions.Item label="Profile">{detail.codeQualityProfileCode || '-'}</Descriptions.Item>
             <Descriptions.Item label="底层任务状态">{detail.status || '-'}</Descriptions.Item>
           </Descriptions>
+          {taskDetailsOpen && <TaskRuleResult key={taskId} taskId={taskId} updatedAt={detail.updatedAt} />}
         </Drawer>
       )}
     </TaskWorkspaceShell>

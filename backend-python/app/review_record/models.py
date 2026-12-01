@@ -6,6 +6,7 @@ from app.core.database import Base
 
 ID_TYPE = BigInteger().with_variant(Integer, "sqlite")
 AUTO_FIX_REVIEW_TRIGGER = "AUTO_FIX_REVIEW"
+RETIRED_RULE_RISK_LEVEL = "RETIRED"
 
 
 class ReviewTask(Base):
@@ -56,6 +57,10 @@ class ReviewResult(Base):
     summary: Mapped[str | None] = mapped_column(String(1024))
     created_at: Mapped[object | None] = mapped_column(DateTime)
     updated_at: Mapped[object | None] = mapped_column(DateTime)
+
+    @property
+    def rule_risk_level(self) -> str | None:
+        return None if self.risk_level == RETIRED_RULE_RISK_LEVEL else self.risk_level
 
 
 class NotificationRecord(Base):

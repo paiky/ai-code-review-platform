@@ -803,16 +803,16 @@ def _build_flow_rows(
 
     keys_by_task: dict[int, list[dict[str, Any]]] = defaultdict(list)
     result_key_by_id = {
-        int(result["id"]): (
+        (int(result["task_id"]), int(result["id"])): (
             int(result["task_id"]),
             str(result.get("review_key") or DEFAULT_REVIEW_KEY),
         )
         for result in data.ai_results
     }
     for notification in data.notifications:
-        key = result_key_by_id.get(_int_or_none(notification.get("result_id")) or -1)
+        task_id = int(notification["task_id"])
+        key = result_key_by_id.get((task_id, _int_or_none(notification.get("result_id"))))
         if key is None:
-            task_id = int(notification["task_id"])
             task_keys = [item for item in groups if item[0] == task_id]
             key = task_keys[0] if len(task_keys) == 1 else (task_id, DEFAULT_REVIEW_KEY)
         group(*key)["notifications"].append(notification)

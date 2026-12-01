@@ -80,7 +80,7 @@ from app.project_integration.repository import (
 )
 from app.review_context.service import build_review_context_pack
 from app.notification.service import send_review_summary
-from app.review_record.models import AUTO_FIX_REVIEW_TRIGGER, ReviewResult, ReviewTask
+from app.review_record.models import AUTO_FIX_REVIEW_TRIGGER, RETIRED_RULE_RISK_LEVEL, ReviewResult, ReviewTask
 from app.review_record.repository import (
     create_review_task,
     mark_task_failed,
@@ -960,7 +960,7 @@ def finish_unsuccessful_agent_review(db: Session, task: ReviewTask, run) -> dict
         return result
     if (existing or {}).get("reviewSnapshot"):
         result["reviewSnapshot"] = {**existing["reviewSnapshot"], "complete": False}
-    save_result(
+    saved = save_result(
         db,
         task_id=task.id,
         review_key=run.review_key,
@@ -973,7 +973,7 @@ def finish_unsuccessful_agent_review(db: Session, task: ReviewTask, run) -> dict
         result=result,
     )
     result.update(reviewKey=run.review_key, provider=run.provider, model=run.model)
-    _finish_existing_review_flow(db, run, result)
+    _finish_existing_review_flow(db, run, {**result, "_resultId": saved.id})
     return result
 
 
@@ -1929,10 +1929,14 @@ def _sync_task_status_after_review(db: Session, task_id: int, result: dict[str, 
             mark_task_failed(task, result.get("errorMessage") or "AI Review failed")
             refresh_review_status(db, task_id)
         return
-    if status == "PARTIAL" and task.status == "FAILED" and db.scalar(
-        select(ReviewResult.id).where(ReviewResult.task_id == task_id).limit(1)
-    ) is not None:
-        mark_task_success(task, task.risk_level or "LOW")
+    if status in {"PARTIAL", "SUCCESS"} and task.status == "FAILED":
+        rule_level = db.scalar(select(ReviewResult.risk_level).where(ReviewResult.task_id == task_id).limit(1))
+        if rule_level == RETIRED_RULE_RISK_LEVEL:
+            mark_task_success(task, None)
+            refresh_review_status(db, task_id)
+            return
+        if status == "PARTIAL" and rule_level is not None:
+            mark_task_success(task, task.risk_level or "LOW")
     if (
         status in {"SUCCESS", "PARTIAL"} and task.trigger_type in {"CODE_QUALITY_MANUAL", AUTO_FIX_REVIEW_TRIGGER}
     ) or (

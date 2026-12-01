@@ -1,7 +1,7 @@
 import json
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, TypedDict
 
 from sqlalchemy import and_, case, func, inspect, or_, select, text
 from sqlalchemy.orm import Session
@@ -13,7 +13,7 @@ from app.core.json_utils import format_datetime, page_response, read_json
 from app.project_integration.models import GitLabMergeRequestEvent, GitLabPushEvent, Project
 from app.project_integration.repository import ensure_project_config_schema
 from app.review_feedback.service import attach_rule_feedbacks
-from app.review_record.models import AUTO_FIX_REVIEW_TRIGGER, NotificationRecord, ReviewResult, ReviewTask
+from app.review_record.models import AUTO_FIX_REVIEW_TRIGGER, RETIRED_RULE_RISK_LEVEL, NotificationRecord, ReviewResult, ReviewTask
 from app.risk_engine.service import generate_risk_card
 from app.rule_template.models import RuleTemplate
 from app.rule_template.repository import normalize_rule_codes
@@ -385,7 +385,18 @@ def auto_fix_review_files(db: Session, task_id: int) -> dict[str, Any] | None:
     return {"count": len(files), "files": files} if isinstance(files, list) else None
 
 
-def get_review_task_result(db: Session, task_id: int) -> dict:
+class TaskAnalysisResult(TypedDict):
+    taskId: int
+    targetType: str | None
+    reminderCardEnabled: bool
+    riskLevel: str | None
+    riskItemCount: int
+    summary: str | None
+    changeAnalysis: dict | None
+    riskCard: dict | None
+
+
+def get_review_task_result(db: Session, task_id: int) -> TaskAnalysisResult:
     result = db.scalars(select(ReviewResult).where(ReviewResult.task_id == task_id)).first()
     if result is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Review result not found: {task_id}", 404)
@@ -401,7 +412,7 @@ def get_review_task_result(db: Session, task_id: int) -> dict:
         "taskId": result.task_id,
         "targetType": result.target_type,
         "reminderCardEnabled": bool(result.reminder_card_enabled) if result.reminder_card_enabled is not None else True,
-        "riskLevel": risk_card.get("riskLevel") if isinstance(risk_card, dict) else result.risk_level,
+        "riskLevel": risk_card.get("riskLevel") if isinstance(risk_card, dict) else result.rule_risk_level,
         "riskItemCount": len(risk_card.get("riskItems", [])) if isinstance(risk_card, dict) else result.risk_item_count,
         "summary": risk_card.get("summary") if isinstance(risk_card, dict) else result.summary,
         "changeAnalysis": change_analysis,
@@ -569,7 +580,7 @@ def create_review_task(
     return task
 
 
-def mark_task_success(task: ReviewTask, risk_level: str) -> None:
+def mark_task_success(task: ReviewTask, risk_level: str | None) -> None:
     now = datetime.now()
     task.status = "SUCCESS"
     if not task.review_status or task.review_status == "TASK_FAILED":
@@ -666,7 +677,7 @@ def save_review_result(
     *,
     task: ReviewTask,
     analysis: dict,
-    risk_card: dict,
+    risk_card: dict | None,
     reminder_card_enabled: bool = True,
 ) -> ReviewResult:
     now = datetime.now()
@@ -675,12 +686,12 @@ def save_review_result(
         project_id=task.project_id,
         template_code=task.template_code,
         target_type=task.target_type,
-        reminder_card_enabled=reminder_card_enabled,
-        risk_level=risk_card["riskLevel"],
-        risk_item_count=len(risk_card["riskItems"]),
+        reminder_card_enabled=risk_card is not None and reminder_card_enabled,
+        risk_level=risk_card["riskLevel"] if risk_card is not None else RETIRED_RULE_RISK_LEVEL,
+        risk_item_count=len(risk_card["riskItems"]) if risk_card is not None else 0,
         change_analysis_json=json.dumps(analysis, ensure_ascii=False),
         risk_card_json=json.dumps(risk_card, ensure_ascii=False),
-        summary=risk_card["summary"],
+        summary=risk_card["summary"] if risk_card is not None else None,
         created_at=now,
         updated_at=now,
     )
