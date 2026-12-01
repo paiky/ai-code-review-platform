@@ -3,11 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable
-from contextlib import contextmanager
-from contextvars import ContextVar
 from datetime import datetime, timedelta
 from typing import Any
-from uuid import uuid4
 
 from sqlalchemy import Integer, Select, case, delete, func, inspect, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
@@ -40,7 +37,6 @@ DEFAULT_PROFILE_CODE = "backend-default-ai-review"
 DEFAULT_AUTO_FIX_PREVIEW_SEVERITIES = ["CRITICAL"]
 AUTO_FIX_PREVIEW_SEVERITY_OPTIONS = {"CRITICAL", "MAJOR", "MINOR", "LOW"}
 DEFAULT_REVIEW_KEY = "default"
-_PROGRESS_REVIEW_KEY: ContextVar[str | None] = ContextVar("code_quality_progress_review_key", default=None)
 _REVIEW_SCOPE = "只报告本次变更引入的问题，可结合本次提供或按需取得的上下文核实。审查说明使用简体中文。"
 DEFAULT_REVIEW_INSTRUCTIONS = f"""你是资深后端代码质量审核助手。{_REVIEW_SCOPE}
 
@@ -835,7 +831,6 @@ def get_settings_record(db: Session) -> CodeQualityReviewSettings:
 def settings_to_dict(record: CodeQualityReviewSettings) -> dict[str, Any]:
     return {
         "reviewEnabled": record.review_enabled,
-        "standardReviewEnabled": False,
         "mrAutoReviewEnabled": record.mr_auto_review_enabled,
         "dingtalkNotificationEnabled": record.dingtalk_notification_enabled,
         "autoFixPreviewEnabled": record.auto_fix_preview_enabled,
@@ -1090,137 +1085,6 @@ def create_provider(db: Session, request: dict[str, Any]) -> dict[str, Any]:
             409,
         ) from exception
     return provider_to_response(provider, get_settings_record(db).default_provider_code)
-
-
-def create_standard_model_connection(
-    db: Session,
-    request: dict[str, Any],
-) -> dict[str, Any]:
-    from app.agent_review.runtime import normalize_custom_base_url
-    from app.code_quality.model_presets import list_review_model_presets
-
-    preset_code = str(request.get("presetCode") or "").strip().upper()
-    preset = next(
-        (
-            item
-            for item in list_review_model_presets("STANDARD")
-            if item["presetCode"] == preset_code
-        ),
-        None,
-    )
-    if preset is None:
-        raise AppError(
-            "REVIEW_MODEL_PRESET_NOT_FOUND",
-            f"Standard Review model preset does not exist: {preset_code}",
-            400,
-        )
-    protocol = str(request.get("protocol") or "").strip().upper()
-    matching_variant = next(
-        (
-            item
-            for item in preset["variants"]
-            if str(item.get("protocol") or "").upper() == protocol
-        ),
-        None,
-    )
-    if not preset["custom"] and matching_variant is None:
-        raise AppError(
-            "REVIEW_MODEL_PRESET_PROTOCOL_MISMATCH",
-            f"Protocol {protocol} does not belong to preset {preset_code}",
-            400,
-        )
-    provider_type = {
-        "OPENAI_RESPONSES": "OPENAI_RESPONSES",
-        "ANTHROPIC_MESSAGES": "ANTHROPIC_MESSAGES",
-        "OPENAI_CHAT_COMPATIBLE": "OPENAI_CHAT_COMPATIBLE",
-    }.get(protocol)
-    if provider_type is None:
-        raise AppError(
-            "VALIDATION_ERROR",
-            f"Protocol {protocol} is not supported by Standard Review",
-            400,
-        )
-    reasoning_effort = request.get("reasoningEffort")
-    supported_efforts = (
-        list(matching_variant.get("reasoningEfforts") or [])
-        if matching_variant is not None
-        else (["low", "medium", "high"] if protocol == "OPENAI_RESPONSES" else [])
-    )
-    if reasoning_effort is None and matching_variant is not None:
-        reasoning_effort = matching_variant.get("defaultReasoningEffort")
-    if reasoning_effort is not None and reasoning_effort not in supported_efforts:
-        raise AppError(
-            "VALIDATION_ERROR",
-            f"reasoningEffort is not supported by protocol {protocol}",
-            400,
-        )
-    try:
-        endpoint_url = normalize_custom_base_url(request.get("baseUrl"), require_https=True)
-    except AppError as exception:
-        raise AppError(
-            "VALIDATION_ERROR",
-            "baseUrl must be an HTTPS URL without credentials, query, or fragment; IP and custom ports are supported",
-            400,
-        ) from exception
-    model_name = str(request.get("model") or "").strip()
-    api_key = str(request.get("apiKey") or "").strip()
-    if not api_key:
-        raise AppError("VALIDATION_ERROR", "apiKey is required", 400)
-    if len(api_key) > 1024:
-        raise AppError("VALIDATION_ERROR", "apiKey must not exceed 1024 characters", 400)
-    provider_code = _generated_provider_code(db, str(preset["vendorCode"]))
-    provider_name = _generated_provider_display_name(
-        db,
-        str(preset["vendorName"]),
-        model_name,
-    )
-    return create_provider(
-        db,
-        {
-            "providerCode": provider_code,
-            "providerName": provider_name,
-            "providerType": provider_type,
-            "endpointUrl": endpoint_url,
-            "modelName": model_name,
-            "reasoningEffort": reasoning_effort,
-            "tlsVerify": request.get("tlsVerify") is not False,
-            "apiKey": api_key,
-            "enabled": True,
-        },
-    )
-
-
-def _generated_provider_code(db: Session, vendor_code: str) -> str:
-    prefix = f"STANDARD_{str(vendor_code or 'CUSTOM').strip().upper()}"[:47].rstrip("_")
-    for _ in range(10):
-        provider_code = f"{prefix}_{uuid4().hex[:12].upper()}"
-        exists = db.scalar(
-            select(CodeQualityModelProvider.id).where(
-                CodeQualityModelProvider.provider_code == provider_code
-            )
-        )
-        if exists is None:
-            return provider_code
-    raise AppError("PROVIDER_CODE_GENERATION_FAILED", "Could not generate provider code", 409)
-
-
-def _generated_provider_display_name(
-    db: Session,
-    vendor_name: str,
-    model_name: str,
-) -> str:
-    base_name = f"{vendor_name.strip()} · {model_name.strip()}"[:128]
-    existing = set(db.scalars(select(CodeQualityModelProvider.provider_name)).all())
-    if base_name not in existing:
-        return base_name
-    index = 2
-    suffix = f"（{index}）"
-    candidate = f"{base_name[: 128 - len(suffix)]}{suffix}"
-    while candidate in existing:
-        index += 1
-        suffix = f"（{index}）"
-        candidate = f"{base_name[: 128 - len(suffix)]}{suffix}"
-    return candidate
 
 
 def delete_provider(db: Session, provider_code: str) -> dict[str, Any]:
@@ -2361,11 +2225,10 @@ def append_progress(
     *,
     detail_limit: int = 4000,
 ) -> None:
-    normalized_review_key = review_key if review_key is not None else _PROGRESS_REVIEW_KEY.get()
     db.add(
         CodeQualityReviewProgressEvent(
             task_id=task_id,
-            review_key=normalized_review_key,
+            review_key=review_key,
             phase=_truncate(phase, 64) or phase,
             level=_truncate(level, 32) or level,
             message=_truncate(message, 512) or message,
@@ -2522,15 +2385,6 @@ def _serialize_progress(records: Iterable[CodeQualityReviewProgressEvent]) -> li
         }
         for record in records
     ]
-
-
-@contextmanager
-def progress_review_key(review_key: str | None):
-    token = _PROGRESS_REVIEW_KEY.set(review_key)
-    try:
-        yield
-    finally:
-        _PROGRESS_REVIEW_KEY.reset(token)
 
 
 def settle_retired_standard_jobs(db: Session) -> None:

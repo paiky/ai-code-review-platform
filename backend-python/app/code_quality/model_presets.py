@@ -8,141 +8,65 @@ from app.core.config import get_settings
 REASONING_EFFORTS = ["low", "medium", "high"]
 
 
-def list_review_model_presets(review_type: str) -> list[dict]:
+def list_agent_model_presets() -> list[dict]:
     settings = get_settings()
-    normalized_type = review_type.strip().upper()
-    if normalized_type == "AGENT":
-        presets = [
-            _preset(
-                "AGENT_CLAUDE_CODE_DEEPSEEK",
-                "AGENT",
-                "DEEPSEEK",
-                "Claude Code + DeepSeek",
-                [
-                    _variant(
-                        "ANTHROPIC_COMPATIBLE",
-                        "https://api.deepseek.com/anthropic",
-                        DEFAULT_MODEL,
-                        reasoning_efforts=REASONING_EFFORTS,
-                        default_reasoning_effort="high",
-                    )
-                ],
-            ),
-            _preset(
-                "AGENT_OPENAI",
-                "AGENT",
-                "OPENAI",
-                "OpenAI",
-                [
-                    _variant(
-                        "OPENAI_RESPONSES",
-                        _remove_endpoint_suffix(
-                            settings.openai_responses_url,
-                            "/responses",
-                        ),
-                        CUSTOM_DEFAULT_MODEL,
-                        reasoning_efforts=REASONING_EFFORTS,
-                        default_reasoning_effort="high",
-                    ),
-                    _variant(
-                        "OPENAI_CHAT_COMPLETIONS",
-                        _remove_endpoint_suffix(
-                            settings.openai_responses_url,
-                            "/responses",
-                        ),
-                        CUSTOM_DEFAULT_MODEL,
-                    ),
-                ],
-            ),
-            _preset(
-                "AGENT_ANTHROPIC",
-                "AGENT",
-                "ANTHROPIC",
-                "Anthropic / Claude",
-                [
-                    _variant(
-                        "ANTHROPIC_MESSAGES",
-                        _remove_endpoint_suffix(
-                            settings.anthropic_messages_url,
-                            "/messages",
-                        ),
-                        settings.anthropic_code_review_model,
-                    )
-                ],
-            ),
-            _preset("AGENT_CUSTOM", "AGENT", "CUSTOM", "自定义", [], custom=True),
-        ]
-    else:
-        presets = [
-            _preset(
-                "STANDARD_OPENAI",
-                "STANDARD",
-                "OPENAI",
-                "OpenAI",
-                [
-                    _variant(
-                        "OPENAI_RESPONSES",
+    presets = [
+        _preset(
+            "AGENT_CLAUDE_CODE_DEEPSEEK",
+            "DEEPSEEK",
+            "Claude Code + DeepSeek",
+            [
+                _variant(
+                    "ANTHROPIC_COMPATIBLE",
+                    "https://api.deepseek.com/anthropic",
+                    DEFAULT_MODEL,
+                    reasoning_efforts=REASONING_EFFORTS,
+                    default_reasoning_effort="high",
+                )
+            ],
+        ),
+        _preset(
+            "AGENT_OPENAI",
+            "OPENAI",
+            "OpenAI",
+            [
+                _variant(
+                    "OPENAI_RESPONSES",
+                    _remove_endpoint_suffix(
                         settings.openai_responses_url,
-                        settings.openai_code_review_model,
-                        reasoning_efforts=REASONING_EFFORTS,
-                        default_reasoning_effort="high",
-                    )
-                ],
-            ),
-            _preset(
-                "STANDARD_ANTHROPIC",
-                "STANDARD",
-                "ANTHROPIC",
-                "Anthropic / Claude",
-                [
-                    _variant(
-                        "ANTHROPIC_MESSAGES",
+                        "/responses",
+                    ),
+                    CUSTOM_DEFAULT_MODEL,
+                    reasoning_efforts=REASONING_EFFORTS,
+                    default_reasoning_effort="high",
+                ),
+                _variant(
+                    "OPENAI_CHAT_COMPLETIONS",
+                    _remove_endpoint_suffix(
+                        settings.openai_responses_url,
+                        "/responses",
+                    ),
+                    CUSTOM_DEFAULT_MODEL,
+                ),
+            ],
+        ),
+        _preset(
+            "AGENT_ANTHROPIC",
+            "ANTHROPIC",
+            "Anthropic / Claude",
+            [
+                _variant(
+                    "ANTHROPIC_MESSAGES",
+                    _remove_endpoint_suffix(
                         settings.anthropic_messages_url,
-                        settings.anthropic_code_review_model,
-                    )
-                ],
-            ),
-            _preset(
-                "STANDARD_DEEPSEEK",
-                "STANDARD",
-                "DEEPSEEK",
-                "DeepSeek",
-                [
-                    _variant(
-                        "OPENAI_CHAT_COMPATIBLE",
-                        settings.deepseek_base_url,
-                        settings.deepseek_code_review_model,
-                    )
-                ],
-            ),
-            _preset(
-                "STANDARD_XIAOMIMO",
-                "STANDARD",
-                "XIAOMIMO",
-                "XiaoMIMO / Xiaomi MiMo",
-                [
-                    _variant(
-                        "OPENAI_CHAT_COMPATIBLE",
-                        settings.xiaomimo_base_url,
-                        settings.xiaomimo_code_review_model,
-                    )
-                ],
-            ),
-            _preset(
-                "STANDARD_GLM",
-                "STANDARD",
-                "GLM",
-                "智谱 GLM",
-                [
-                    _variant(
-                        "OPENAI_CHAT_COMPATIBLE",
-                        settings.glm_base_url,
-                        settings.glm_code_review_model,
-                    )
-                ],
-            ),
-            _preset("STANDARD_CUSTOM", "STANDARD", "CUSTOM", "自定义", [], custom=True),
-        ]
+                        "/messages",
+                    ),
+                    settings.anthropic_code_review_model,
+                )
+            ],
+        ),
+        _preset("AGENT_CUSTOM", "CUSTOM", "自定义", [], custom=True),
+    ]
     return [
         ReviewModelPreset.model_validate(item).model_dump(by_alias=True)
         for item in presets
@@ -151,7 +75,6 @@ def list_review_model_presets(review_type: str) -> list[dict]:
 
 def _preset(
     preset_code: str,
-    review_type: str,
     vendor_code: str,
     vendor_name: str,
     variants: list[dict],
@@ -160,7 +83,7 @@ def _preset(
 ) -> dict:
     return {
         "presetCode": preset_code,
-        "reviewType": review_type,
+        "reviewType": "AGENT",
         "vendorCode": vendor_code,
         "vendorName": vendor_name,
         "custom": custom,

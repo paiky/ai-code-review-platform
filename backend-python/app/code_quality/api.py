@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app.code_quality import service
-from app.code_quality.model_presets import list_review_model_presets
+from app.code_quality.model_presets import list_agent_model_presets
 from app.code_quality.schemas import (
     CreateProviderRequest,
     CreateReviewProfileRequest,
@@ -37,7 +37,7 @@ model_connection_router = APIRouter(
 async def list_model_presets(
     review_type: ReviewType = Query(alias="reviewType"),
 ) -> dict:
-    return ok(list_review_model_presets(review_type))
+    return ok(list_agent_model_presets())
 
 
 @model_connection_router.post("")
@@ -46,8 +46,6 @@ async def create_model_connection(
     db: Session = Depends(get_db),
 ) -> dict:
     payload = request.model_dump(by_alias=True)
-    if request.review_type == "STANDARD":
-        raise AppError("STANDARD_REVIEW_RETIRED", "Standard Review 已退役，修复连接请使用 Provider 接口", 409)
     from app.agent_review.service import create_model_connection as create_agent_connection
 
     return ok(create_agent_connection(db, payload))
@@ -178,15 +176,6 @@ async def update_profile(
             db, profile_code, request.model_dump(by_alias=True, exclude_unset=True)
         )
     )
-
-
-@profile_router.get("/{profile_code}/rendered-prompt")
-async def rendered_prompt(
-    profile_code: str,
-    project_id: int | None = Query(default=None, alias="projectId"),
-    db: Session = Depends(get_db),
-) -> dict:
-    return ok(service.rendered_prompt(db, profile_code, project_id=project_id))
 
 
 @profile_router.post("/{profile_code}/reset-default-prompt")

@@ -17,8 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.code_quality.severity_policy import read_policy
-from app.code_quality import prompt
-from app.code_quality.providers import run_fix_provider, run_provider, test_provider_connection
+from app.code_quality.providers import run_fix_provider, test_provider_connection
 from app.code_quality.rule_gap_dashboard import get_rule_gap_dashboard
 from app.code_quality.refinement_repository import (
     find_refinement,
@@ -32,7 +31,6 @@ from app.code_quality.repository import (
     cancel_scheduler_job,
     create_profile,
     create_provider,
-    create_standard_model_connection,
     create_scheduler_job,
     delete_provider,
     delete_progress,
@@ -56,8 +54,6 @@ from app.code_quality.repository import (
     mark_scheduler_job_running,
     push_gate_to_dict,
     settle_retired_standard_jobs,
-    normalize_auto_fix_preview_severities,
-    progress_review_key,
     protect_historical_review,
     reset_default_prompt,
     save_fix_preview,
@@ -75,7 +71,6 @@ from app.core.errors import AppError
 from app.core.json_utils import read_json, utc_now
 from app.deterministic_checks.service import ensure_deterministic_preflight
 from app.code_quality.models import (
-    CodeQualityModelProvider,
     CodeQualityReviewResult,
 )
 from app.project_integration.models import GitLabMergeRequestEvent, GitLabPushEvent, Project
@@ -83,10 +78,8 @@ from app.project_integration.repository import (
     find_project_by_id,
     get_project_review_policy,
     list_project_ai_review_models,
-    make_ai_review_model_key,
     resolve_project_target_config,
 )
-from app.project_review_policy.service import build_project_review_policy_prompt_context
 from app.review_context.service import build_review_context_pack
 from app.notification.service import send_review_summary
 from app.review_record.models import AUTO_FIX_REVIEW_TRIGGER, ReviewResult, ReviewTask
@@ -99,7 +92,6 @@ from app.review_record.repository import (
 )
 from app.review_feedback.service import ai_finding_fingerprint
 from app.review_rules.catalog import built_in_catalog
-from app.review_rules.input import build_file_rule_input
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -295,7 +287,6 @@ def create_manual_review(
             project=project,
             profile=profile,
             request=_build_review_request(profile, request),
-            comparison_mode=bool(request.get("comparisonMode")),
         )
         return {**agent_response, "reviews": list_result_responses(db, task.id)}
     except AppError as exception:
@@ -362,6 +353,8 @@ def retry_review_task(db: Session, task_id: int, request: dict[str, Any] | None 
 def _validate_review_target(request: dict[str, Any], *, allow_review_key: bool = False) -> None:
     if str(request.get("reviewEngine") or "").strip().upper() in {"STANDARD", "STANDARD_FALLBACK"}:
         raise AppError("STANDARD_REVIEW_RETIRED", "Standard Review 已退役", 409)
+    if request.get("comparisonMode"):
+        raise AppError("VALIDATION_ERROR", "新审查不支持引擎对照模式", 400)
     if (request.get("reviewKey") and not allow_review_key) or any(
         request.get(name) for name in ("providerCode", "provider", "model")
     ):
@@ -459,17 +452,6 @@ def _review_config_digest(*values: Any) -> str:
 
 def review_profile_digest(profile: Any) -> str:
     return _review_config_digest(profile.profile_code, profile.enabled, profile.review_instructions)
-
-
-def review_provider_digest(provider: CodeQualityModelProvider) -> str:
-    return _review_config_digest(
-        provider.provider_code,
-        provider.provider_type,
-        provider.endpoint_url,
-        provider.reasoning_effort,
-        provider.tls_verify,
-        provider.updated_at,
-    )
 
 
 def review_runtime_digest(runtime: dict[str, Any]) -> str:
@@ -970,7 +952,7 @@ def finish_unsuccessful_agent_review(db: Session, task: ReviewTask, run) -> dict
         "requestedEngine": "AGENT",
         "effectiveEngine": "AGENT",
         "agentRunId": run.id,
-        "agentRunSummary": run_to_summary(run, fallback_triggered=False),
+        "agentRunSummary": run_to_summary(run),
         "errorMessage": run.failure_message or run.failure_code or "Agent Review failed",
         "startedAt": run.started_at,
         "finishedAt": run.finished_at,
@@ -1439,42 +1421,6 @@ def reset_default_prompt_response(db: Session, profile_code: str) -> dict[str, A
     return response
 
 
-def rendered_prompt(db: Session, profile_code: str, project_id: int | None = None) -> dict[str, Any]:
-    profile = get_profile(db, profile_code)
-    provider_code = profile.provider_code or get_settings_record(db).default_provider_code
-    provider = get_provider(db, provider_code)
-    request = _build_review_request(
-        profile,
-        {
-            "mode": "DIFF_TEXT",
-            "baseRef": "origin/main",
-            "title": "Agent Prompt preview",
-            "severityPolicy": read_policy(db),
-            "diffText": (
-                "diff --git a/src/main/java/com/demo/OrderService.java "
-                "b/src/main/java/com/demo/OrderService.java\n+ public void createOrder() {}"
-            ),
-            "changedFiles": ["src/main/java/com/demo/OrderService.java"],
-        },
-    )
-    project = find_project_by_id(db, project_id) if project_id is not None else None
-    if project_id is not None and project is None:
-        raise AppError("RESOURCE_NOT_FOUND", f"Project not found: {project_id}", 404)
-    policy_context = _attach_project_review_policies(db, project, request) if project is not None else None
-    rendered = prompt.render_instructions(request)
-    return {
-        "profileCode": profile.profile_code,
-        "projectId": project_id,
-        "provider": provider.provider_code,
-        "model": request.get("model") or provider.model_name,
-        "projectPolicyCount": (policy_context or {}).get("meta", {}).get("injectedCount", 0),
-        "projectReviewPolicies": (policy_context or {}).get("summaries", []),
-        "prompt": rendered,
-        "promptHash": hashlib.sha256(rendered.encode("utf-8")).hexdigest(),
-        "promptLength": len(rendered),
-    }
-
-
 def list_provider_response(db: Session) -> list[dict[str, Any]]:
     return list_provider_responses(db)
 
@@ -1483,19 +1429,6 @@ def create_provider_response(db: Session, request: dict[str, Any]) -> dict[str, 
     response = create_provider(db, request)
     db.commit()
     return response
-
-
-def create_standard_model_connection_response(
-    db: Session,
-    request: dict[str, Any],
-) -> dict[str, Any]:
-    try:
-        response = create_standard_model_connection(db, request)
-        db.commit()
-        return response
-    except Exception:
-        db.rollback()
-        raise
 
 
 def delete_provider_response(db: Session, provider_code: str) -> dict[str, Any]:
@@ -1976,134 +1909,6 @@ def _save_fix_preview_status(
     return fix_preview_to_dict(saved)
 
 
-def _enqueue_auto_fix_previews(
-    db: Session,
-    task_id: int,
-    project: Project,
-    provider,
-    model: str | None,
-    result: dict[str, Any],
-) -> None:
-    review_key = result.get("reviewKey") or "default"
-    ai_policy = get_project_review_policy(db, project)
-    if not ai_policy.get("autoFixPreviewEnabled"):
-        return
-    enabled_severities = set(
-        normalize_auto_fix_preview_severities(ai_policy.get("autoFixPreviewSeverities"))
-    )
-    findings = result.get("findings") or []
-    if result.get("status") != "SUCCESS" or not findings:
-        return
-    if _inline_enabled() and not _fix_preview_inline_enabled():
-        return
-    task = db.get(ReviewTask, task_id)
-    if task is None:
-        return
-    changed_files = _changed_files_from_task_event(db, task)
-    queued_indexes: list[int] = []
-    for index, finding in enumerate(findings):
-        if not isinstance(finding, dict):
-            continue
-        if not _should_auto_generate_fix_preview(finding, enabled_severities):
-            continue
-        existing = find_fix_preview_response(db, task_id=task_id, finding_index=index, review_key=review_key)
-        if existing and existing.get("status") == "SUCCESS":
-            continue
-        file_node = _find_changed_file_for_finding(changed_files, finding)
-        if file_node is None:
-            _save_fix_preview_status(
-                db,
-                task,
-                project,
-                index,
-                review_key,
-                finding.get("filePath") or "",
-                provider.provider_code,
-                model,
-                "SKIPPED",
-                "Changed file for finding was not found",
-            )
-            continue
-        file_path = file_node.get("path") or file_node.get("newPath") or finding.get("filePath") or ""
-        if not _single_file_diff_text(file_node).strip():
-            _save_fix_preview_status(
-                db,
-                task,
-                project,
-                index,
-                review_key,
-                file_path,
-                provider.provider_code,
-                model,
-                "SKIPPED",
-                "Current task did not save diff text for this file",
-            )
-            continue
-        _save_fix_preview_status(
-            db,
-            task,
-            project,
-            index,
-            review_key,
-            file_path,
-            provider.provider_code,
-            model,
-            "QUEUED",
-            "AI 修复预览已进入后台队列",
-        )
-        queued_indexes.append(index)
-    if not queued_indexes:
-        return
-    append_progress(
-        db,
-        task_id,
-        "FIX_PREVIEW_AUTO_QUEUED",
-        "INFO",
-        "AI 修复预览已进入后台队列",
-        f"findingIndexes={queued_indexes}",
-        review_key=review_key,
-    )
-    db.commit()
-    if _fix_preview_inline_enabled():
-        for index in queued_indexes:
-            _generate_fix_preview(db, task_id, index, True, review_key)
-        db.commit()
-    else:
-        for index in queued_indexes:
-            finding = findings[index]
-            file_node = _find_changed_file_for_finding(changed_files, finding)
-            file_path = (
-                file_node.get("path")
-                or file_node.get("newPath")
-                or finding.get("filePath")
-                or ""
-                if file_node
-                else finding.get("filePath") or ""
-            )
-            _submit_provider_job(
-                db,
-                run_auto_fix_preview_job,
-                task_id,
-                index,
-                review_key,
-                job_type="FIX_PREVIEW",
-                task_id=task_id,
-                project_id=project.id,
-                finding_index=index,
-                priority=FIX_PREVIEW_JOB_PRIORITY,
-                label="AI 修复预览",
-                file_path=file_path,
-                review_key=review_key,
-            )
-
-
-def _should_auto_generate_fix_preview(
-    finding: dict[str, Any],
-    enabled_severities: set[str],
-) -> bool:
-    return str(finding.get("severity") or "").strip().upper() in enabled_severities
-
-
 def run_auto_fix_preview_job(task_id: int, finding_index: int, review_key: str | None = None) -> dict[str, Any]:
     db = SessionLocal()
     try:
@@ -2133,217 +1938,6 @@ def recover_stale_running_reviews_on_startup() -> None:
         ensure_review_task_status_schema(db)
         settle_retired_standard_jobs(db)
         db.commit()
-
-
-def _run_review(
-    db: Session,
-    task_id: int,
-    project: Project,
-    profile,
-    provider,
-    request: dict[str, Any],
-    target: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    review_key = request.get("reviewKey") or (target or {}).get("reviewKey")
-    task = db.get(ReviewTask, task_id)
-    is_fix_review = task is not None and task.trigger_type == AUTO_FIX_REVIEW_TRIGGER
-    input_snapshot = request.get("_reviewSnapshot")
-    config_matches = bool(
-        not input_snapshot or (
-            profile.enabled
-            and provider.enabled
-            and input_snapshot.get("profileDigest") == review_profile_digest(profile)
-            and input_snapshot.get("providerDigest") == review_provider_digest(provider)
-        )
-    )
-    preflight_summary = request.get("_deterministicPreflightSummary")
-    if preflight_summary:
-        append_progress(
-            db,
-            task_id,
-            "DETERMINISTIC_PRECHECK_REUSED",
-            "WARN" if preflight_summary.get("status") in {"FAILED", "UNAVAILABLE"} else "INFO",
-            "当前模型复用本次调度的确定性检查摘要",
-            json.dumps(
-                {
-                    "runId": preflight_summary.get("runId"),
-                    "status": preflight_summary.get("status"),
-                    "trigger": preflight_summary.get("trigger"),
-                    "freshness": preflight_summary.get("freshness"),
-                    "failureReason": preflight_summary.get("failureReason"),
-                },
-                ensure_ascii=False,
-                separators=(",", ":"),
-            ),
-            review_key=review_key,
-        )
-    policy_context = _attach_project_review_policies(db, project, request)
-    review_context = _attach_review_context_pack(db, task_id, project, request)
-    if "_fileRuleInput" not in request and not request.get("_skipFileRules"):
-        request["_fileRuleInput"] = build_file_rule_input(
-            request.get("changedFiles") or [],
-            str(request.get("diffText") or ""),
-            file_details=request.get("changedFileDetails"),
-        )
-    file_rules = request.get("_fileRuleInput")
-    if file_rules:
-        summary = file_rules["summary"]
-        if input_snapshot and not is_fix_review:
-            input_snapshot = {**input_snapshot, "fileRuleCatalogVersion": summary["catalogVersion"]}
-        append_progress(
-            db,
-            task_id,
-            "FILE_RULES_RESOLVED",
-            "WARN" if summary["errorCount"] or summary["promptTruncated"] else "INFO",
-            "文件审查规则已匹配",
-            json.dumps(summary, ensure_ascii=True, separators=(",", ":")),
-            review_key=review_key,
-        )
-    request["_profileCode"] = profile.profile_code
-    profile_text = str(profile.review_instructions or "").strip()
-    request["_profileText"] = profile_text if str(request.get("instructions") or "").strip() == profile_text else None
-    request["_policyCount"] = policy_context["meta"]["injectedCount"]
-    append_progress(
-        db,
-        task_id,
-        "REQUEST_BUILT",
-        "INFO",
-        "AI Review 请求已构建",
-        f"profileCode={profile.profile_code}, provider={provider.provider_code}, model={request.get('model') or provider.model_name}, mode={request.get('mode')}",
-        review_key=review_key,
-    )
-    append_progress(
-        db,
-        task_id,
-        "CONTEXT_PACK_BUILT",
-        "INFO",
-        "AI Review Context Pack 已构建",
-        _review_context_progress_detail(review_context),
-        review_key=review_key,
-    )
-    _append_local_repo_progress(db, task_id, review_context, review_key)
-    _append_local_context_progress(db, task_id, review_context, review_key)
-    append_progress(
-        db,
-        task_id,
-        "PROJECT_POLICIES_INJECTED",
-        "INFO",
-        "项目 Review 策略已注入 Prompt",
-        _project_policy_progress_detail(policy_context),
-        review_key=review_key,
-    )
-    db.commit()
-    try:
-        if is_fix_review:
-            file_rule_version = (input_snapshot or {}).get("fileRuleCatalogVersion")
-            resolved_version = file_rules["summary"]["catalogVersion"] if file_rules else None
-            if not config_matches or resolved_version != file_rule_version:
-                raise AppError("AUTO_FIX_REVIEW_CONFIG_CHANGED", "Review configuration changed while queued", 409)
-        with progress_review_key(review_key):
-            result = run_provider(db, task_id, provider, request)
-    except Exception as exception:
-        append_progress(
-            db,
-            task_id,
-            "PROVIDER_FAILED",
-            "ERROR",
-            "代码质量 Review Provider 调用失败",
-            str(exception),
-            review_key=review_key,
-        )
-        result = {
-            "status": "FAILED",
-            "provider": provider.provider_code,
-            "overallLevel": None,
-            "summary": None,
-            "findings": [],
-            "rawOutput": None,
-            "exitCode": None,
-            "errorMessage": str(exception) or "Code quality review failed",
-            "startedAt": datetime.now(),
-            "finishedAt": datetime.now(),
-        }
-    interrupted = find_result_response_by_key(db, task_id, review_key)
-    if interrupted and interrupted.get("status") == "SKIPPED":
-        return interrupted
-    append_progress(
-        db,
-        task_id,
-        "SAVE_RESULT",
-        "INFO",
-        "Provider 执行完成，开始保存结果",
-        f"status={result['status']}, findingCount={len(result.get('findings') or [])}",
-        review_key=review_key,
-    )
-    result["reviewKey"] = review_key
-    result["requestedEngine"] = request.get("requestedEngine") or "STANDARD"
-    result["effectiveEngine"] = request.get("effectiveEngine") or result["requestedEngine"]
-    result["agentRunId"] = request.get("agentRunId")
-    result["agentRunSummary"] = request.get("agentRunSummary")
-    if input_snapshot:
-        meta = review_context.get("meta") or {}
-        result["reviewSnapshot"] = {
-            **input_snapshot,
-            "complete": bool(
-                input_snapshot.get("complete")
-                and config_matches
-                and result.pop("_reviewOutputComplete", False)
-                and not meta.get("plannerUnavailableContextCount")
-                and all(
-                    finding.get("filePath") in input_snapshot.get("changedPaths", [])
-                    and finding.get("contextStatus") == "SUFFICIENT"
-                    and not finding.get("missingContext")
-                    for finding in result.get("findings", [])
-                )
-            ),
-        }
-    if policy := request.get("severityPolicy"):
-        result.setdefault("reviewSnapshot", {})["severityPolicy"] = policy
-    saved_result = save_result(
-        db,
-        task_id=task_id,
-        review_key=review_key,
-        project_id=project.id,
-        profile_code=profile.profile_code,
-        provider=provider.provider_code,
-        model=request.get("model") or provider.model_name,
-        display_name=(target or {}).get("displayName"),
-        sort_order=int((target or {}).get("sortOrder") or 0),
-        result=result,
-    )
-    result["_resultId"] = saved_result.id
-    _sync_task_status_after_review(db, task_id, result)
-    append_progress(
-        db,
-        task_id,
-        "RESULT_SAVED",
-        "INFO" if result["status"] == "SUCCESS" else "ERROR",
-        "AI Review 结果已保存",
-        f"status={result['status']}, resultId={saved_result.id}",
-        review_key=review_key,
-    )
-    append_progress(
-        db,
-        task_id,
-        "FINISHED",
-        "INFO" if result["status"] == "SUCCESS" else "ERROR",
-        "AI Review 已完成" if result["status"] == "SUCCESS" else "AI Review 执行失败",
-        f"status={result['status']}, overallLevel={result.get('overallLevel') or '-'}",
-        review_key=review_key,
-    )
-    if not is_fix_review:
-        record_auto_fix_candidate(db, saved_result)
-    db.commit()
-    if not is_fix_review:
-        _enqueue_auto_fix_previews(
-            db,
-            task_id,
-            project,
-            provider,
-            request.get("model") or provider.model_name,
-            result,
-        )
-    return result
 
 
 def _sync_task_status_after_review(db: Session, task_id: int, result: dict[str, Any]) -> None:
@@ -2486,87 +2080,6 @@ def _resolve_provider(db: Session, project: Project, profile, target_type: str |
     return get_provider(db, provider_code)
 
 
-def _resolve_review_targets(db: Session, project: Project, profile, target_type: str | None = None) -> list[dict[str, Any]]:
-    provider_override = None
-    if target_type:
-        from app.project_integration.repository import find_target_config
-
-        target_config = find_target_config(db, project.id, target_type)
-        provider_override = (
-            target_config.provider_code
-            if target_config is not None and target_config.enabled
-            else None
-        )
-    if provider_override:
-        provider = get_provider(db, provider_override)
-        model = profile.model or provider.model_name
-        return [
-            _review_target(
-                provider,
-                make_ai_review_model_key(provider.provider_code, model),
-                model,
-                None,
-                10,
-            )
-        ]
-
-    project_models = list_project_ai_review_models(db, int(project.id), enabled_only=True)
-    if project_models:
-        targets: list[dict[str, Any]] = []
-        for index, item in enumerate(project_models):
-            provider = get_provider(db, item["providerCode"])
-            model = item.get("modelName") or profile.model or provider.model_name
-            targets.append(
-                _review_target(
-                    provider,
-                    item.get("reviewKey")
-                    or make_ai_review_model_key(provider.provider_code, model, index),
-                    model,
-                    item.get("displayName"),
-                    int(item.get("sortOrder") or (index + 1) * 10),
-                )
-            )
-        return targets
-
-    provider = _resolve_provider(db, project, profile, target_type)
-    model = profile.model or provider.model_name
-    return [
-        _review_target(
-            provider,
-            make_ai_review_model_key(provider.provider_code, model),
-            model,
-            None,
-            10,
-        )
-    ]
-
-
-def _review_target(provider: CodeQualityModelProvider, review_key: str, model: str | None, display_name: str | None, sort_order: int) -> dict[str, Any]:
-    return {
-        "provider": provider,
-        "reviewKey": review_key,
-        "model": model,
-        "displayName": _review_display_name(provider.provider_code, display_name or provider.provider_name),
-        "sortOrder": sort_order,
-    }
-
-
-def _review_display_name(provider_code: str | None, display_name: str | None) -> str:
-    short_names = {
-        "OPENAI": "OpenAI",
-        "ANTHROPIC": "Claude",
-        "DEEPSEEK": "DeepSeek",
-        "XIAOMIMO": "XiaoMIMO",
-        "GLM": "GLM",
-        "CUSTOM": "自定义",
-    }
-    provider_key = str(provider_code or "").strip().upper()
-    raw_name = str(display_name or "").strip()
-    if not raw_name or "Xiaomi MiMo" in raw_name or raw_name == provider_code:
-        return short_names.get(provider_key, provider_code or "-")
-    return raw_name
-
-
 def _build_review_request(profile, request: dict[str, Any]) -> dict[str, Any]:
     instructions = _join_instructions(profile.review_instructions, request.get("instructions"))
     changed_files = request.get("changedFiles") or []
@@ -2592,377 +2105,6 @@ def _build_review_request(profile, request: dict[str, Any]) -> dict[str, Any]:
         "reviewContextSummary": request.get("reviewContextSummary"),
         "_deterministicPreflightSummary": request.get("_deterministicPreflightSummary"),
     }
-
-
-def _attach_project_review_policies(
-    db: Session,
-    project: Project | None,
-    request: dict[str, Any],
-) -> dict[str, Any]:
-    if project is None:
-        context = {
-            "items": [],
-            "summaries": [],
-            "promptText": "",
-            "meta": {"projectId": None, "totalAvailable": 0, "injectedCount": 0, "promptLength": 0},
-        }
-    else:
-        context = build_project_review_policy_prompt_context(db, int(project.id))
-    request["projectReviewPolicies"] = context["items"]
-    request["projectReviewPoliciesText"] = context["promptText"]
-    request["projectReviewPolicyMeta"] = context["meta"]
-    request["projectReviewPolicySummaries"] = context["summaries"]
-    return context
-
-
-def _attach_review_context_pack(
-    db: Session,
-    task_id: int,
-    project: Project | None,
-    request: dict[str, Any],
-) -> dict[str, Any]:
-    task = db.get(ReviewTask, task_id)
-    head_ref = None
-    if task is not None:
-        head_ref = task.after_sha or task.commit_sha
-    input_snapshot = request.get("_reviewSnapshot") or {}
-    context = build_review_context_pack(
-        db,
-        task_id=task_id,
-        project_id=int(project.id) if project is not None else None,
-        changed_files=request.get("changedFileDetails") or request.get("changedFiles") or [],
-        diff_text=request.get("diffText"),
-        mode=request.get("mode"),
-        repository_url=project.repository_url if project is not None else None,
-        git_project_id=project.git_project_id if project is not None else None,
-        head_ref=input_snapshot.get("headSha") or head_ref or request.get("commitSha"),
-        deterministic_security_summary=request.get("_deterministicPreflightSummary"),
-        target_type=task.target_type if task is not None else None,
-    )
-    request["reviewContext"] = context["reviewContext"]
-    request["contextPack"] = context["contextPack"]
-    request["reviewContextText"] = context["promptText"]
-    request["reviewContextMeta"] = context["meta"]
-    request["reviewContextSummary"] = context["summary"]
-    return context
-
-
-def _project_policy_progress_detail(context: dict[str, Any]) -> str:
-    meta = context.get("meta") or {}
-    summaries = []
-    for item in context.get("summaries") or []:
-        summaries.append(
-            {
-                "id": item.get("id"),
-                "policyType": item.get("policyType"),
-                "riskType": item.get("riskType"),
-                "title": str(item.get("title") or "")[:120],
-                "sourceFeedbackId": item.get("sourceFeedbackId"),
-            }
-        )
-    return json.dumps(
-        {
-            "projectId": meta.get("projectId"),
-            "totalAvailable": meta.get("totalAvailable", 0),
-            "injectedCount": meta.get("injectedCount", 0),
-            "promptLength": meta.get("promptLength", 0),
-            "truncated": bool(meta.get("truncated", False)),
-            "policies": summaries,
-        },
-        ensure_ascii=False,
-    )
-
-
-def _review_context_progress_detail(context: dict[str, Any]) -> str:
-    payload = {
-        "meta": context.get("meta") or {},
-        "summary": _bounded_review_context_summary(context.get("summary") or {}),
-    }
-    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if len(text) <= 3800:
-        return text
-    summary = dict(payload["summary"])
-    requested_availability = dict(summary.get("requestedContextAvailability") or {})
-    requested_availability["items"] = (requested_availability.get("items") or [])[:6]
-    summary["requestedContextAvailability"] = requested_availability
-    summary["ruleGapItems"] = (summary.get("ruleGapItems") or [])[:3]
-    summary["sourceWorkspaceSummary"] = _bounded_source_workspace_summary(
-        summary.get("sourceWorkspaceSummary") or {},
-        include_cleanup_errors=False,
-    )
-    payload["summary"] = summary
-    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if len(text) <= 3800:
-        return text
-    requested_availability.pop("items", None)
-    summary["requestedContextAvailability"] = requested_availability
-    summary["ruleGapItems"] = (summary.get("ruleGapItems") or [])[:1]
-    summary["progressSummaryTruncated"] = True
-    payload["summary"] = summary
-    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if len(text) <= 3800:
-        return text
-    payload["summary"] = _minimal_review_context_progress_summary(summary)
-    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if len(text) <= 3800:
-        return text
-    payload["meta"] = _minimal_review_context_progress_meta(payload.get("meta") or {})
-    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if len(text) <= 3800:
-        return text
-    return json.dumps(
-        {
-            "meta": _minimal_review_context_progress_meta(payload.get("meta") or {}),
-            "summary": {"progressSummaryTruncated": True},
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-
-
-def _bounded_review_context_summary(summary: dict[str, Any]) -> dict[str, Any]:
-    result = dict(summary)
-    local_repository = dict(result.get("localRepository") or {})
-    local_repository.pop("sourceWorkspaceSummary", None)
-    result["localRepository"] = local_repository
-    local_repository_source = summary.get("localRepository") if isinstance(summary.get("localRepository"), dict) else {}
-    source_workspace_summary = _bounded_source_workspace_summary(
-        summary.get("sourceWorkspaceSummary") or local_repository_source.get("sourceWorkspaceSummary") or {}
-    )
-    if source_workspace_summary:
-        result["sourceWorkspaceSummary"] = source_workspace_summary
-    else:
-        result.pop("sourceWorkspaceSummary", None)
-    result["plannerSignalTypeCounts"] = (summary.get("plannerSignalTypeCounts") or [])[:8]
-    result["retrieverUnsupportedSignalTypeCounts"] = (summary.get("retrieverUnsupportedSignalTypeCounts") or [])[:8]
-    availability = dict(summary.get("requestedContextAvailability") or {})
-    availability["items"] = (availability.get("items") or [])[:10]
-    availability["unavailableReasonCounts"] = (availability.get("unavailableReasonCounts") or [])[:8]
-    result["requestedContextAvailability"] = availability
-    rule_gap_summary = dict(summary.get("ruleGapSummary") or {})
-    rule_gap_summary["topSignals"] = (rule_gap_summary.get("topSignals") or [])[:5]
-    rule_gap_summary["byGapType"] = (rule_gap_summary.get("byGapType") or [])[:6]
-    result["ruleGapSummary"] = rule_gap_summary
-    result["ruleGapItems"] = (summary.get("ruleGapItems") or [])[:6]
-    return result
-
-
-def _bounded_source_workspace_summary(
-    summary: dict[str, Any],
-    *,
-    include_cleanup_errors: bool = True,
-) -> dict[str, Any]:
-    if not isinstance(summary, dict) or not summary:
-        return {}
-    result = _pick_dict(
-        summary,
-        (
-            "enabled",
-            "status",
-            "mode",
-            "failurePhase",
-            "remoteUrl",
-            "lastPreparedAt",
-        ),
-    )
-    mirror = _pick_dict(
-        summary.get("mirror") if isinstance(summary.get("mirror"), dict) else {},
-        (
-            "exists",
-            "status",
-            "lastFetchedAt",
-            "lastModifiedAt",
-        ),
-    )
-    if mirror:
-        result["mirror"] = mirror
-    worktree = _pick_dict(
-        summary.get("worktree") if isinstance(summary.get("worktree"), dict) else {},
-        (
-            "exists",
-            "status",
-            "lastCheckedOutAt",
-            "lastModifiedAt",
-        ),
-    )
-    if worktree:
-        result["worktree"] = worktree
-    cleanup_policy = _pick_dict(
-        summary.get("cleanupPolicy") if isinstance(summary.get("cleanupPolicy"), dict) else {},
-        (
-            "enabled",
-            "worktreeRetentionHours",
-            "mirrorRetentionDays",
-        ),
-    )
-    if cleanup_policy:
-        result["cleanupPolicy"] = cleanup_policy
-    cleanup = _pick_dict(
-        summary.get("cleanup") if isinstance(summary.get("cleanup"), dict) else {},
-        (
-            "enabled",
-            "status",
-            "deletedWorktreeCount",
-            "deletedMirrorCount",
-            "errorCount",
-            "durationMs",
-        ),
-    )
-    if include_cleanup_errors and cleanup and int(cleanup.get("errorCount") or 0) > 0:
-        errors = summary.get("cleanup", {}).get("errors") if isinstance(summary.get("cleanup"), dict) else []
-        cleanup["errors"] = [str(item)[:160] for item in (errors or [])[:2]]
-    if cleanup:
-        result["cleanup"] = cleanup
-    return result
-
-
-def _pick_dict(source: Any, keys: tuple[str, ...]) -> dict[str, Any]:
-    if not isinstance(source, dict):
-        return {}
-    return {key: source[key] for key in keys if key in source and source.get(key) is not None}
-
-
-def _minimal_review_context_progress_summary(summary: dict[str, Any]) -> dict[str, Any]:
-    local_repository = dict(summary.get("localRepository") or {})
-    if local_repository:
-        local_repository = _pick_dict(
-            local_repository,
-            (
-                "enabled",
-                "status",
-                "projectId",
-                "taskId",
-                "mirrorStatus",
-                "worktreeStatus",
-                "failurePhase",
-                "sourceIncluded",
-            ),
-        )
-    availability = dict(summary.get("requestedContextAvailability") or {})
-    availability = _pick_dict(
-        availability,
-        (
-            "total",
-            "available",
-            "unavailable",
-            "unknown",
-        ),
-    )
-    return {
-        "version": summary.get("version"),
-        "projectId": summary.get("projectId"),
-        "changedFileCount": summary.get("changedFileCount"),
-        "includedChangedFileCount": summary.get("includedChangedFileCount"),
-        "sameFileSourceSnippetCount": summary.get("sameFileSourceSnippetCount"),
-        "sameFileSourceFileCount": summary.get("sameFileSourceFileCount"),
-        "deterministicChecks": summary.get("deterministicChecks") or {},
-        "contextMissingFeedbackTotal": summary.get("contextMissingFeedbackTotal"),
-        "plannerSignalCount": summary.get("plannerSignalCount"),
-        "plannerTargetType": summary.get("plannerTargetType"),
-        "detectedLanguages": (summary.get("detectedLanguages") or [])[:12],
-        "extractorVersions": (summary.get("extractorVersions") or [])[:12],
-        "plannerCoverageSummary": summary.get("plannerCoverageSummary") or {},
-        "plannerSignalTypeCounts": (summary.get("plannerSignalTypeCounts") or [])[:4],
-        "requestedContextTypeCounts": (summary.get("requestedContextTypeCounts") or [])[:4],
-        "retrieverSupportedSignalTypes": (summary.get("retrieverSupportedSignalTypes") or [])[:12],
-        "requestedContextAvailability": availability,
-        "unavailableContextCount": summary.get("unavailableContextCount"),
-        "localRepository": local_repository,
-        "sourceWorkspaceSummary": _bounded_source_workspace_summary(
-            summary.get("sourceWorkspaceSummary") or {},
-            include_cleanup_errors=False,
-        ),
-        "localReferenceSearch": summary.get("localReferenceSearch") or {},
-        "budgetCutSummary": summary.get("budgetCutSummary") or {},
-        "ruleGapSummary": summary.get("ruleGapSummary") or {},
-        "ruleGapItems": (summary.get("ruleGapItems") or [])[:1],
-        "promptLength": summary.get("promptLength"),
-        "truncated": bool(summary.get("truncated", False)),
-        "progressSummaryTruncated": True,
-    }
-
-
-def _minimal_review_context_progress_meta(meta: dict[str, Any]) -> dict[str, Any]:
-    return _pick_dict(
-        meta,
-        (
-            "version",
-            "projectId",
-            "mode",
-            "promptLength",
-            "truncated",
-            "localRepositoryEnabled",
-            "localRepositoryStatus",
-            "localReferenceSnippetCount",
-        ),
-    )
-
-
-def _append_local_repo_progress(
-    db: Session,
-    task_id: int,
-    context: dict[str, Any],
-    review_key: str | None,
-) -> None:
-    progress_summary = context.get("summary") or {}
-    local_repository = dict(progress_summary.get("localRepository") or {})
-    if not local_repository.get("enabled"):
-        return
-    source_workspace_summary = _bounded_source_workspace_summary(
-        progress_summary.get("sourceWorkspaceSummary") or {}
-    )
-    if source_workspace_summary:
-        local_repository["sourceWorkspaceSummary"] = source_workspace_summary
-    prepared = str(local_repository.get("status") or "").upper() == "PREPARED"
-    append_progress(
-        db,
-        task_id,
-        "LOCAL_REPO_PREPARED" if prepared else "LOCAL_REPO_PREPARE_FAILED",
-        "INFO" if prepared else "WARN",
-        "本地仓库工作区已准备" if prepared else "本地仓库工作区不可用",
-        json.dumps(local_repository, ensure_ascii=False),
-        review_key=review_key,
-    )
-
-
-def _append_local_context_progress(
-    db: Session,
-    task_id: int,
-    context: dict[str, Any],
-    review_key: str | None,
-) -> None:
-    retrieval = context.get("localReferenceRetrieval") or {}
-    status = str(retrieval.get("status") or "").upper()
-    if status in {"", "SKIPPED"}:
-        return
-    summary = retrieval.get("summary") or {}
-    unavailable_contexts = [
-        item
-        for item in (retrieval.get("unavailableContexts") or [])
-        if isinstance(item, dict)
-    ]
-    detail = json.dumps(
-        {
-            "status": status,
-            "queryCount": int(summary.get("queryCount") or 0),
-            "matchedFileCount": int(summary.get("matchedFileCount") or 0),
-            "includedSnippetCount": int(summary.get("includedSnippetCount") or 0),
-            "evidenceCandidateCount": int(summary.get("evidenceCandidateCount") or 0),
-            "truncated": bool(summary.get("truncated", False)),
-            "unavailableContexts": unavailable_contexts[:3],
-        },
-        ensure_ascii=False,
-    )
-    failed = status == "UNAVAILABLE"
-    append_progress(
-        db,
-        task_id,
-        "LOCAL_CONTEXT_RETRIEVE_FAILED" if failed else "LOCAL_CONTEXT_RETRIEVED",
-        "WARN" if failed else "INFO",
-        "本地引用检索不可用" if failed else "本地引用检索已完成",
-        detail,
-        review_key=review_key,
-    )
 
 
 def _resolve_refinement_target(db: Session, task_id: int, request: dict[str, Any]) -> dict[str, Any]:
@@ -3343,13 +2485,6 @@ def _enabled(db: Session | None = None) -> bool:
 
         return get_settings().code_quality_review_enabled
     return bool(get_settings_record(db).review_enabled)
-
-
-def _inline_enabled() -> bool:
-    return (
-        os.getenv("CODE_QUALITY_REVIEW_INLINE", "false").lower() == "true"
-        or os.getenv("CODE_QUALITY_RETRY_INLINE", "false").lower() == "true"
-    )
 
 
 def _fix_preview_inline_enabled() -> bool:

@@ -86,13 +86,10 @@ Invoke-RestMethod `
   -Body $payload
 ```
 
-转换成功后可用下面的命令确认项目策略和 Prompt 注入预览：
+转换成功后可用下面的命令确认项目策略：
 
 ```powershell
 Invoke-RestMethod "http://localhost:8090/api/projects/{projectId}/review-policies" |
-  ConvertTo-Json -Depth 20
-
-Invoke-RestMethod "http://localhost:8090/api/code-quality-review-profiles/backend-default-ai-review/rendered-prompt?projectId={projectId}" |
   ConvertTo-Json -Depth 20
 ```
 

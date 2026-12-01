@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.errors import AppError
+
 
 ProviderType = Literal[
     "OPENAI_CHAT_COMPATIBLE",
@@ -9,12 +11,11 @@ ProviderType = Literal[
     "ANTHROPIC_MESSAGES",
 ]
 ReasoningEffort = Literal["low", "medium", "high"]
-ReviewType = Literal["AGENT", "STANDARD"]
+ReviewType = Literal["AGENT"]
 ReviewModelConnectionProtocol = Literal[
     "ANTHROPIC_COMPATIBLE",
     "OPENAI_RESPONSES",
     "OPENAI_CHAT_COMPLETIONS",
-    "OPENAI_CHAT_COMPATIBLE",
     "ANTHROPIC_MESSAGES",
 ]
 
@@ -103,6 +104,13 @@ class CreateReviewModelConnectionRequest(BaseModel):
     api_key: str = Field(alias="apiKey", min_length=1, max_length=4096)
     tls_verify: bool = Field(default=True, alias="tlsVerify")
 
+    @field_validator("review_type", mode="before")
+    @classmethod
+    def reject_retired_engine(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip().upper() == "STANDARD":
+            raise AppError("STANDARD_REVIEW_RETIRED", "Standard Review 已退役，修复连接请使用 Provider 接口", 409)
+        return value
+
     @field_validator("review_type", "preset_code", "protocol", mode="before")
     @classmethod
     def normalize_uppercase(cls, value: object) -> object:
@@ -135,7 +143,7 @@ class CreateProviderRequest(BaseModel):
     reasoning_effort: ReasoningEffort | None = Field(default=None, alias="reasoningEffort")
     tls_verify: bool = Field(default=True, alias="tlsVerify")
     api_key: str | None = Field(default=None, alias="apiKey", max_length=1024)
-    # Compatibility-only. Standard Providers are available by configuration completeness.
+    # Compatibility-only. Repair Providers are available by configuration completeness.
     enabled: bool = True
 
     @field_validator("provider_code", mode="before")

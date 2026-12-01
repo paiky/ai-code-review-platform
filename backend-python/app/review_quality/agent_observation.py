@@ -625,27 +625,25 @@ def _assert_export_scope(request: dict[str, Any]) -> None:
 
 
 def _synthetic_demo_snapshot() -> dict[str, list[dict[str, Any]]]:
-    def result(task: int, key: str, requested: str, effective: str, findings: int, at: str) -> dict[str, Any]:
+    def result(task: int, key: str, status: str, findings: int, at: str) -> dict[str, Any]:
         return {
             "taskId": task,
             "projectId": 99001,
             "projectName": "Stage 3A Synthetic Project",
             "profile": "stage3a-synthetic-profile",
             "reviewKey": key,
-            "requestedEngine": requested,
-            "effectiveEngine": effective,
-            "status": "SUCCESS",
+            "requestedEngine": "AGENT",
+            "effectiveEngine": "AGENT",
+            "status": status,
             "findingCount": findings,
             "observedAt": at,
             "synthetic": True,
         }
 
     results = [
-        result(990001, "standard-demo-1", "STANDARD", "STANDARD", 2, "2026-07-18T09:00:00"),
-        result(990001, "agent-demo-1", "AGENT", "AGENT", 1, "2026-07-18T09:05:00"),
-        result(990002, "standard-demo-2", "STANDARD", "STANDARD", 1, "2026-07-18T10:00:00"),
-        result(990002, "agent-demo-2", "AGENT", "STANDARD_FALLBACK", 1, "2026-07-18T10:05:00"),
-        result(990003, "agent-demo-3", "AGENT", "AGENT", 0, "2026-07-18T11:00:00"),
+        result(990001, "agent-demo-1", "SUCCESS", 1, "2026-07-18T09:05:00"),
+        result(990002, "agent-demo-2", "FAILED", 0, "2026-07-18T10:05:00"),
+        result(990003, "agent-demo-3", "SUCCESS", 0, "2026-07-18T11:00:00"),
     ]
     runs = [
         {
@@ -667,7 +665,7 @@ def _synthetic_demo_snapshot() -> dict[str, list[dict[str, Any]]]:
             "taskId": 990002,
             "reviewKey": "agent-demo-2",
             "status": "FAILED",
-            "effectiveEngine": "STANDARD_FALLBACK",
+            "effectiveEngine": "AGENT",
             "durationMs": 3000,
             "turnCount": 0,
             "toolCallCount": 1,
@@ -692,10 +690,7 @@ def _synthetic_demo_snapshot() -> dict[str, list[dict[str, Any]]]:
         },
     ]
     cases = [
-        {"id": 992001, "taskId": 990001, "reviewKey": "standard-demo-1", "fingerprint": "std-1", "verdict": "TRUE_POSITIVE", "synthetic": True},
         {"id": 992002, "taskId": 990001, "reviewKey": "agent-demo-1", "fingerprint": "agent-1", "verdict": "FALSE_POSITIVE", "synthetic": True},
-        {"id": 992003, "taskId": 990002, "reviewKey": "standard-demo-2", "fingerprint": "std-2", "verdict": "MISSING_FINDING", "synthetic": True},
-        {"id": 992004, "taskId": 990002, "reviewKey": "agent-demo-2", "fingerprint": "agent-2", "verdict": "CONTEXT_MISSING", "synthetic": True},
     ]
     feedback = [
         {"id": 993001, "taskId": 990001, "reviewKey": "agent-demo-1", "fingerprint": "agent-feedback-1", "feedbackType": "USEFUL", "reasonType": "CONTEXT_MISSING", "synthetic": True},

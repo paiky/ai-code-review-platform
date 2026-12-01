@@ -2,12 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.review_severity import apply_severity_policy, FINDING_SEVERITY_INSTRUCTIONS, HIGH_RISK_EVIDENCE_INSTRUCTIONS
+from app.review_severity import FINDING_SEVERITY_INSTRUCTIONS, HIGH_RISK_EVIDENCE_INSTRUCTIONS
 
 
-STANDARD_SYSTEM_TEMPLATE = "STANDARD_SYSTEM_V3"
-
-# V1 and V2 are rendered for persisted replay markers.
+# These templates reconstruct persisted Standard prompt markers.
 _STANDARD_OUTPUT_PROTOCOL = (
     "JSON 字段名和枚举值保持英文；summary、title、body、suggestion 必须使用简体中文。\n"
     "必须返回这个 JSON 结构："
@@ -41,31 +39,6 @@ STANDARD_PLATFORM_INSTRUCTIONS_V3 = (
     "只报告本次 diff 引入的问题；可用证据限于此请求提供的 diff 与上下文。返回严格 JSON，不要 Markdown。\n"
     + _STANDARD_OUTPUT_PROTOCOL + "\n\n" + FINDING_SEVERITY_INSTRUCTIONS + "\n\n" + HIGH_RISK_EVIDENCE_INSTRUCTIONS
 )
-
-
-def render_instructions(request: dict[str, Any]) -> str:
-    instructions = str(request.get("instructions") or "").strip()
-    policy_text = str(request.get("projectReviewPoliciesText") or "").strip()
-    file_rules = request.get("_fileRuleInput") or {}
-    parts = [
-        item
-        for item in (instructions, policy_text, file_rules.get("text"),
-                     apply_severity_policy(STANDARD_PLATFORM_INSTRUCTIONS_V3, request.get("severityPolicy")))
-        if item
-    ]
-    return "\n\n".join(parts)
-
-
-def render_input(request: dict[str, Any]) -> str:
-    return (
-        f"Review mode: {request.get('mode') or '-'}\n"
-        f"Base ref: {request.get('baseRef') or '-'}\n"
-        f"Commit sha: {request.get('commitSha') or '-'}\n"
-        f"Title: {request.get('title') or '-'}\n"
-        f"Changed files: {request.get('changedFiles') or []}\n\n"
-        f"Review Context Pack:\n{request.get('reviewContextText') or '-'}\n\n"
-        f"Diff:\n{request.get('diffText') or '-'}"
-    )
 
 
 def render_fix_instructions(request: dict[str, Any]) -> str:
@@ -111,23 +84,6 @@ def render_fix_input(request: dict[str, Any]) -> str:
     )
 
 
-def openai_responses_request(
-    model: str,
-    request: dict[str, Any],
-    reasoning_effort: str | None = None,
-) -> dict[str, Any]:
-    body = {
-        "model": model,
-        "instructions": render_instructions(request),
-        "input": render_input(request),
-        "text": {"format": json_schema_format(three_tier=bool(request.get("severityPolicy")))},
-        "store": False,
-    }
-    if reasoning_effort:
-        body["reasoning"] = {"effort": reasoning_effort}
-    return body
-
-
 def openai_responses_fix_request(
     model: str,
     request: dict[str, Any],
@@ -144,32 +100,12 @@ def openai_responses_fix_request(
     return body
 
 
-def anthropic_messages_request(model: str, request: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "model": model,
-        "max_tokens": 4096,
-        "system": render_instructions(request),
-        "messages": [{"role": "user", "content": render_input(request)}],
-    }
-
-
 def anthropic_messages_fix_request(model: str, request: dict[str, Any]) -> dict[str, Any]:
     return {
         "model": model,
         "max_tokens": 4096,
         "system": render_fix_instructions(request),
         "messages": [{"role": "user", "content": render_fix_input(request)}],
-    }
-
-
-def openai_chat_compatible_request(model: str, request: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "model": model,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": render_instructions(request)},
-            {"role": "user", "content": render_input(request)},
-        ],
     }
 
 
@@ -180,76 +116,4 @@ def openai_chat_compatible_fix_request(model: str, request: dict[str, Any]) -> d
             {"role": "system", "content": render_fix_instructions(request)},
             {"role": "user", "content": render_fix_input(request)},
         ],
-    }
-
-
-def json_schema_format(*, three_tier: bool = False) -> dict[str, Any]:
-    return {
-        "type": "json_schema",
-        "name": "code_quality_review_card",
-        "strict": True,
-        "schema": {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["summary", "overallLevel", "findings"],
-            "properties": {
-                "summary": {"type": "string"},
-                "overallLevel": {
-                    "type": "string",
-                    "enum": ["LOW", "MEDIUM", "HIGH"] if three_tier else ["LOW", "MEDIUM", "HIGH", "CRITICAL"],
-                },
-                "findings": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "required": [
-                            "severity",
-                            "category",
-                            "filePath",
-                            "startLine",
-                            "endLine",
-                            "title",
-                            "body",
-                            "suggestion",
-                            "confidence",
-                            "contextStatus",
-                            "evidence",
-                            "missingContext",
-                            "contextSummary",
-                        ],
-                        "properties": {
-                            "severity": {
-                                "type": "string",
-                                "enum": ["LOW", "MINOR", "MAJOR"] if three_tier else ["MINOR", "MAJOR", "CRITICAL"],
-                            },
-                            "category": {"type": "string"},
-                            "filePath": {"type": "string"},
-                            "startLine": {"type": "integer"},
-                            "endLine": {"type": "integer"},
-                            "title": {"type": "string"},
-                            "body": {"type": "string"},
-                            "suggestion": {"type": "string"},
-                            "confidence": {
-                                "type": "string",
-                                "enum": ["LOW", "MEDIUM", "HIGH"],
-                            },
-                            "contextStatus": {
-                                "type": "string",
-                                "enum": ["SUFFICIENT", "PARTIAL", "INSUFFICIENT"],
-                            },
-                            "evidence": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                            },
-                            "missingContext": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                            },
-                            "contextSummary": {"type": "string"},
-                        },
-                    },
-                },
-            },
-        },
     }

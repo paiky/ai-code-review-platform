@@ -46,7 +46,7 @@ README 只提供项目入口和最短运行方式。详细配置、部署、验�
 - `docs/62-agent-review-memory-library-plan.md`：项目记忆库、资料管理和后续 Review 接入；默认显示独立菜单 `/settings/review-memory`（旧 `/settings/ai-review/memory` 链接兼容），可通过 `VITE_REVIEW_MEMORY_UI_ENABLED=false` 隐藏。
 - `docs/63-memory-library-central-management-plan.md`：记忆库独立菜单、集中资料管理与项目关联调整。
 - `docs/65-memory-assets-project-decoupling-plan.md` 和 `docs/66-memory-settings-project-configuration-plan.md`：当前公共资料关联、项目记忆开关与默认值。
-- `docs/ai-review-flow-map.html`：可从浏览器离线打开的 MR、Standard 与 Agent 链路地图。
+- `docs/ai-review-flow-map.html`：退役前的双引擎链路地图（历史版本）。
 
 ### 排障与历史
 
@@ -83,7 +83,7 @@ GitLab MR webhook / GitLab Push webhook / 手动审查
   -> 规则引擎生成提醒卡片
   -> 规则结果落库
   -> 按全局开关和项目策略判断是否调度 AI Review
-     -> 已调度：Standard / Agent 执行，保存 AI 结果与进度，按策略通知
+     -> 已调度：Agent 执行，保存 AI 结果与进度，按策略通知
      -> 未调度：按规则提醒策略处理通知
   -> 任务详情展示结果、进度、确定性证据和通知记录
 ```
@@ -103,27 +103,26 @@ GitLab MR webhook / GitLab Push webhook / 手动审查
 
 ### AI Review
 
-- 支持 OpenAI、Anthropic、DeepSeek、XiaoMIMO、GLM 和 OpenAI-compatible 自定义 Provider。
-- 支持全局开关、Provider、Profile、Prompt、模型、Key、超时和项目级多模型配置。
-- 支持 MR 自动触发、Push 策略触发、manual review、retry 和多模型并行执行。
+- 在模型设置中选择 Agent Runtime；Worker 需在线并支持对应协议。
+- 全局开关、项目触发策略和 Profile 共同控制 MR 和 Push 的自动审查。手工发起及重试使用当前 Runtime。
 - finding 包含风险等级、证据、上下文状态、置信度、缺失上下文和安全摘要。
 - 支持调度队列、失败通知、finding 级补证据和修复 Patch 预览。
-- Standard 的 HTTP Provider 调用为非流式。前端通过结果和 progress API 轮询展示审查进度。
+- 修复 Provider 用于生成补丁和 Finding 修复预览。前端通过结果和 progress API 轮询展示审查进度。
 
 ### 证据与准确率
 
 - Context Planner 识别变更信号、端类型、语言和覆盖状态。
 - Local Retriever 在受控 worktree 内检索方法、字段和 DTO 引用，以及 DB/Mapper、缓存证据。MQ 和配置变更可由 Planner 提出上下文需求。
 - 预算裁剪后通过安全摘要说明未注入证据，避免模型把“未提供”误解为“不存在”。
-- `SECRET_SCAN` 在 MR、Push、manual 和 retry 的 Provider 调用前自动运行；同次多模型调度复用一个 run。
+- `SECRET_SCAN` 在 MR、Push、manual 和 retry 的 Agent 执行前自动运行。
 - 确定性检查失败默认 fail-open，脱敏失败摘要进入 progress 和 Context Pack。
 - 质量治理提供评估样本、回放、质量看板、规则缺口和验收记录。
 
 ### 服务器侧只读 Agent Review
 
-- 自动审查按项目触发策略进入 Agent 路由，实际执行检查运行时和 Worker 可用性。支持引擎覆盖的手动入口可显式选择 `STANDARD` 或 `AGENT`。
+- 自动审查按项目触发策略进入 Agent 路由，实际执行检查运行时和 Worker 可用性。手工入口可省略引擎或指定 `AGENT`。
 - 独立 Worker 使用加密 Key、持久化 Job/Run 和只读 workspace。Claude CLI 通过 MCP 使用项目自定义工具，HTTP Runner 通过模型协议使用同一组函数工具。
-- 符合条件的 Agent 不可用或失败会进入 Standard 降级。主动取消、安全路径跳过和必需记忆失败按各自分支处理。
+- Worker 离线时手工入口拒绝接单，自动入口保留规则结果并记录跳过；领取后的故障由 Agent 结算。主动取消、安全路径跳过和必需记忆失败按各自分支处理。
 - 生产观察支持 STANDARD / AGENT 对照、人工标注、脱敏导出和合成 demo。
 - `docs/41-server-side-readonly-agent-review-plan.md` 记录只读 Agent 专项的安全边界与生产样本门禁。
 

@@ -349,13 +349,13 @@ def create_agent_runtime(db: Session, request: dict[str, Any]) -> dict[str, Any]
 
 
 def create_agent_model_connection(db: Session, request: dict[str, Any]) -> dict[str, Any]:
-    from app.code_quality.model_presets import list_review_model_presets
+    from app.code_quality.model_presets import list_agent_model_presets
 
     preset_code = str(request.get("presetCode") or "").strip().upper()
     preset = next(
         (
             item
-            for item in list_review_model_presets("AGENT")
+            for item in list_agent_model_presets()
             if item["presetCode"] == preset_code
         ),
         None,
@@ -2188,7 +2188,7 @@ def finish_agent_records(
     db.flush()
 
 
-def run_to_summary(run: AgentReviewRun, *, fallback_triggered: bool | None = None) -> dict[str, Any]:
+def run_to_summary(run: AgentReviewRun) -> dict[str, Any]:
     tool_summary = _read_json(run.tool_summary_json, {})
     effective_budgets = _safe_effective_budgets(
         tool_summary.get("effectiveBudgets") if isinstance(tool_summary, dict) else None
@@ -2214,7 +2214,7 @@ def run_to_summary(run: AgentReviewRun, *, fallback_triggered: bool | None = Non
         "sourceBytesReturned": int(run.source_bytes_returned or 0),
         "diffBytesReturned": int(run.diff_bytes_returned or 0),
         "durationMs": run.duration_ms,
-        "fallbackTriggered": bool(fallback_triggered) if fallback_triggered is not None else run.effective_engine == "STANDARD_FALLBACK",
+        "fallbackTriggered": run.effective_engine == "STANDARD_FALLBACK",
         "failureCode": run.failure_code,
     }
     if effective_budgets:

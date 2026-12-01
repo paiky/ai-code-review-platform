@@ -2897,7 +2897,7 @@ body {
   background: #f2efff;
 }
 
-.review-runtime-card-standard .review-runtime-card-icon {
+.review-runtime-card-fix .review-runtime-card-icon {
   color: #1677ff;
   background: #edf5ff;
 }
@@ -3307,20 +3307,6 @@ body {
 .prompt-textarea {
   margin-top: 8px;
   font-family: Consolas, "SFMono-Regular", monospace;
-}
-
-.prompt-preview-block {
-  max-height: 420px;
-  overflow: auto;
-  margin: 0;
-  padding: 14px;
-  background: #111827;
-  color: #f3f4f6;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .notification-rule-tag {

@@ -1,11 +1,11 @@
 import {
   agentReviewConnection,
-  standardReviewConnection
+  fixProviderConnection
 } from './reviewModelConnections.js';
 
 export const reasoningEffortOptions = Object.freeze(['low', 'medium', 'high']);
 
-const standardProtocols = Object.freeze([
+const fixProviderProtocols = Object.freeze([
   { value: 'OPENAI_RESPONSES', label: 'OpenAI Responses' },
   { value: 'ANTHROPIC_MESSAGES', label: 'Anthropic Messages' },
   { value: 'OPENAI_CHAT_COMPATIBLE', label: 'OpenAI Chat Compatible' }
@@ -23,8 +23,8 @@ function text(value) {
 }
 
 export function connectionProtocolOptions(reviewType) {
-  return reviewType === standardReviewConnection
-    ? standardProtocols.map(item => ({ ...item }))
+  return reviewType === fixProviderConnection
+    ? fixProviderProtocols.map(item => ({ ...item }))
     : agentProtocols.map(item => ({ ...item }));
 }
 
@@ -184,8 +184,8 @@ export function validateReviewModelConnectionDraft(draft, presets) {
   if (!efforts.length && reasoningEffort) return '当前协议不支持推理强度';
   const apiKey = text(draft?.apiKey);
   if (!apiKey) return 'API Key 为必填项';
-  if (apiKey.length > (draft?.reviewType === standardReviewConnection ? 1024 : 4096)) {
-    return `API Key 最多 ${draft?.reviewType === standardReviewConnection ? 1024 : 4096} 个字符`;
+  if (apiKey.length > (draft?.reviewType === fixProviderConnection ? 1024 : 4096)) {
+    return `API Key 最多 ${draft?.reviewType === fixProviderConnection ? 1024 : 4096} 个字符`;
   }
   return null;
 }

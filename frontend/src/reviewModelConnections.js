@@ -1,7 +1,7 @@
 import { customAgentRuntime, defaultAgentRuntime } from './agentReviewRuntime.js';
 
 export const agentReviewConnection = 'AGENT';
-export const standardReviewConnection = 'STANDARD';
+export const fixProviderConnection = 'FIX_PROVIDER';
 
 export const connectionConfigurationStatus = Object.freeze({
   READY: 'READY',
@@ -23,8 +23,8 @@ function agentConnectionId(runtimeType) {
   return `${agentReviewConnection}:${runtimeType}`;
 }
 
-function standardConnectionId(providerCode) {
-  return `${standardReviewConnection}:${providerCode}`;
+function fixProviderConnectionId(providerCode) {
+  return `${fixProviderConnection}:${providerCode}`;
 }
 
 function statusFor({ enabled, apiKeyConfigured, configurationComplete, workerSupported }) {
@@ -164,7 +164,7 @@ function effectiveDefaultProviderCode(providers, defaultProviderCode) {
   return text(provider?.providerCode).toUpperCase();
 }
 
-function buildStandardRows(providers, defaultProviderCode) {
+function buildFixProviderRows(providers, defaultProviderCode) {
   const defaultCode = effectiveDefaultProviderCode(providers, defaultProviderCode);
   const seen = new Set();
   const rows = [];
@@ -182,8 +182,8 @@ function buildStandardRows(providers, defaultProviderCode) {
     const isDefault = providerCode === defaultCode;
 
     rows.push({
-      id: standardConnectionId(providerCode),
-      reviewType: standardReviewConnection,
+      id: fixProviderConnectionId(providerCode),
+      reviewType: fixProviderConnection,
       connectionType: 'PROVIDER',
       runtimeType: null,
       providerCode,
@@ -220,7 +220,7 @@ export function buildReviewModelConnectionCatalog({
   const runtimeItems = Array.isArray(agentRuntimes) ? agentRuntimes : null;
   return [
     ...(runtimeItems ? buildDynamicAgentRows(runtimeItems) : buildAgentRows(agentSettings)),
-    ...buildStandardRows(providerItems, defaultProviderCode)
+    ...buildFixProviderRows(providerItems, defaultProviderCode)
   ];
 }
 
@@ -229,7 +229,7 @@ export function resolveReviewModelConnectionSelection(rows, previousSelectedId =
   const previous = text(previousSelectedId);
   if (previous && items.some(item => item?.id === previous)) return previous;
 
-  return items.find(item => item?.reviewType === standardReviewConnection && item?.isDefault)?.id
+  return items.find(item => item?.reviewType === fixProviderConnection && item?.isDefault)?.id
     || items.find(item => item?.reviewType === agentReviewConnection && item?.isCurrent)?.id
     || items[0]?.id
     || null;

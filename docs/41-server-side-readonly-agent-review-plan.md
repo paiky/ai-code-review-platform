@@ -2,7 +2,9 @@
 
 ## 状态
 
-- 文档状态：当前有效，2026-07-18 已完成阶段 2 工程实现和阶段 3A 生产观察能力准备；当前等待用户验证 3A，阶段 3B 未开始。
+本文保留双引擎时期的验证设计。新部署统一使用 Agent，Standard 对照只读历史结果，部署与接口以 [82 号退役方案](82-standard-review-retirement-plan.md) 为准。
+
+- 2026-07-18 的阶段记录： 已完成阶段 2 工程实现和阶段 3A 生产观察能力准备；当前等待用户验证 3A，阶段 3B 未开始。
 - 路线定位：本专项负责 Claude Code + DeepSeek 的服务器侧只读 Agent Review；`docs/40-review-evidence-pipeline-and-multi-target-roadmap.md` 继续负责 STANDARD Review 的 Preflight、Planner、Retriever 和证据流水线，两者互不替代。
 - 已完成：阶段 1 工程 Spike；阶段 2 已实现 Agent 设置、Fernet Key、项目组引擎/授权、Manual/Retry 覆盖、Job/Run、独立 Worker、五个只读 MCP、正式结果、显式降级、任务页面、对照执行、Worker 配置测试和受限出站部署。
 - 未完成：用户尚未使用真实 DeepSeek Key 在授权项目完成生产 Agent Review；真实准确性、至少 30 条人工标注样本、充分的 STANDARD / AGENT 配对覆盖和扩大门禁属于阶段 3B。

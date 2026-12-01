@@ -198,7 +198,7 @@ import {
   buildReviewModelConnectionCatalog,
   connectionConfigurationStatus,
   resolveReviewModelConnectionSelection,
-  standardReviewConnection
+  fixProviderConnection
 } from './reviewModelConnections.js';
 import {
   agentRuntimeDeleteAvailability,
@@ -290,12 +290,6 @@ const TASK_TRIGGER_TYPE_OPTIONS = [
   { label: 'MR', value: 'GITLAB_MR_WEBHOOK' },
   { label: 'Push', value: 'GITLAB_PUSH_WEBHOOK' }
 ];
-const AUTO_FIX_PREVIEW_SEVERITY_OPTIONS = [
-  { label: '紧急 CRITICAL', value: 'CRITICAL' },
-  { label: '高风险 MAJOR', value: 'MAJOR' },
-  { label: '中风险 MINOR', value: 'MINOR' },
-  { label: '低风险 LOW', value: 'LOW' }
-];
 const TASK_REVIEW_STATUS_OPTIONS = [
   { label: '未触发审查', value: 'NOT_TRIGGERED' },
   { label: '审查中', value: 'REVIEWING' },
@@ -343,7 +337,6 @@ const ACCEPTANCE_GATE_RESULT_STATUS_OPTIONS = [
   { label: '退化', value: 'REGRESSED' },
   { label: '不确定', value: 'INCONCLUSIVE' }
 ];
-const DEFAULT_AUTO_FIX_PREVIEW_SEVERITIES = ['CRITICAL'];
 const PROJECT_TARGET_TYPE_OPTIONS = TARGET_TYPE_OPTIONS.filter(item => item.value !== 'APP_CROSS_PLATFORM');
 const TARGET_TYPE_DEFAULT_PATH_PATTERNS = {
   BACKEND: ['src/main/java/**', 'src/main/resources/**', 'src/*.java', 'src/**/*.java', 'pom.xml', 'backend-python/**', 'backend/**'],
@@ -374,8 +367,6 @@ const DEFAULT_PUSH_REVIEW_POLICY = {
   triggerOnMr: true,
   triggerOnPush: true,
   triggerOnlyWhenRiskMatched: false,
-  autoFixPreviewEnabled: true,
-  autoFixPreviewSeverities: ['CRITICAL'],
   pushBranchPatterns: ['master'],
   pushMinChangedFiles: 10,
   pushMinDiffBytes: 30000,
@@ -806,22 +797,6 @@ function taskExecutionStatusColor(value) {
     CANCELLED: 'default',
     SKIPPED: 'gold'
   }[String(value || '').toUpperCase()] || 'default';
-}
-
-function normalizeAutoFixPreviewSeverities(value) {
-  const raw = Array.isArray(value) ? value : [];
-  const allowed = AUTO_FIX_PREVIEW_SEVERITY_OPTIONS.map(item => item.value);
-  const result = raw
-    .map(item => String(item || '').trim().toUpperCase())
-    .filter((item, index, items) => allowed.includes(item) && items.indexOf(item) === index);
-  return result.length ? result : [...DEFAULT_AUTO_FIX_PREVIEW_SEVERITIES];
-}
-
-function autoFixPreviewSeveritySummary(value) {
-  const selected = normalizeAutoFixPreviewSeverities(value);
-  return selected
-    .map(item => severityLabel(item))
-    .join(' / ');
 }
 
 function codeQualitySummary(review, findings) {
@@ -3244,7 +3219,7 @@ function HighAccuracyFlowView({ progress, review }) {
       ? summary.budgetCutSummary.localReferenceCutDetails
       : summary.budgetCutSummary?.notInjectedEvidence
   );
-  const requestedEngine = String(review?.requestedEngine || 'STANDARD').toUpperCase();
+  const requestedEngine = String(review?.requestedEngine || 'UNKNOWN').toUpperCase();
   const effectiveEngine = String(review?.effectiveEngine || requestedEngine).toUpperCase();
   const agentRunSummary = review?.agentRunSummary || null;
   const agentTraceSummary = summarizeAgentTrace(
@@ -6527,7 +6502,7 @@ function CodeQualityReviewView({
     );
   }
 
-  const requestedEngine = String(review.requestedEngine || 'STANDARD').toUpperCase();
+  const requestedEngine = String(review.requestedEngine || 'UNKNOWN').toUpperCase();
   const effectiveEngine = String(review.effectiveEngine || requestedEngine).toUpperCase();
   const agentRunSummary = review.agentRunSummary || null;
   const reviewCoverage = agentReviewCoverage(progress, agentRunSummary);
@@ -7812,7 +7787,6 @@ function TemplateConfig() {
   const [profileCreateDraft, setProfileCreateDraft] = useState({ profileCode: '', profileName: '' });
   const [profileCreateError, setProfileCreateError] = useState(null);
   const [profileCreating, setProfileCreating] = useState(false);
-  const [promptPreview, setPromptPreview] = useState(null);
   const [aiSettings, setAiSettings] = useState(null);
   const [settingsDraft, setSettingsDraft] = useState(null);
   const [agentSettings, setAgentSettings] = useState(null);
@@ -7829,7 +7803,7 @@ function TemplateConfig() {
   const [providerApiKeyDraft, setProviderApiKeyDraft] = useState('');
   const [providerCreateModalOpen, setProviderCreateModalOpen] = useState(false);
   const [connectionCreateReviewType, setConnectionCreateReviewType] = useState(agentReviewConnection);
-  const [reviewModelPresets, setReviewModelPresets] = useState({ AGENT: [], STANDARD: [] });
+  const [reviewModelPresets, setReviewModelPresets] = useState({ AGENT: [], FIX_PROVIDER: [] });
   const [connectionCreateDraft, setConnectionCreateDraft] = useState(
     () => createReviewModelConnectionDraft(agentReviewConnection, [])
   );
@@ -7849,7 +7823,6 @@ function TemplateConfig() {
   const [providerTesting, setProviderTesting] = useState(false);
   const [providerTestResult, setProviderTestResult] = useState(null);
   const [profileSaving, setProfileSaving] = useState(false);
-  const [promptPreviewLoading, setPromptPreviewLoading] = useState(false);
   const [error, setError] = useState(null);
   const [messageApi, contextHolder] = message.useMessage();
   const dirtySettingsRef = useRef(false);
@@ -7914,7 +7887,7 @@ function TemplateConfig() {
         dingtalkNotificationEnabled: settingsData?.dingtalkNotificationEnabled ?? true
       });
       setProviders(providerItems);
-      setReviewModelPresets({ AGENT: agentPresetItems, STANDARD: [{ presetCode: 'CUSTOM', vendorName: '自定义修复 Provider', custom: true, variants: [] }] });
+      setReviewModelPresets({ AGENT: agentPresetItems, FIX_PROVIDER: [{ presetCode: 'CUSTOM', vendorName: '自定义修复 Provider', custom: true, variants: [] }] });
       setConnectionCreateDraft(createReviewModelConnectionDraft(
         agentReviewConnection,
         agentPresetItems
@@ -7927,7 +7900,6 @@ function TemplateConfig() {
       setProfiles(profileItems);
       setSelectedProfileCode(nextSelectedProfileCode);
       setProfileDraft(profileItems.find(item => item.profileCode === nextSelectedProfileCode) || profileItems[0] || null);
-      setPromptPreview(null);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -8428,7 +8400,7 @@ function TemplateConfig() {
       setProviderApiKeyDraft('');
       setProviderTestResult(null);
       setDirtyReviewConnectionId(current => (
-        current === `STANDARD:${providerCode}` ? null : current
+        current === `FIX_PROVIDER:${providerCode}` ? null : current
       ));
       messageApi.success(
         providerDraft.defaultProvider
@@ -8456,7 +8428,7 @@ function TemplateConfig() {
       setProviderApiKeyDraft('');
       setProviderTestResult(null);
       setDirtyReviewConnectionId(current => (
-        current === `STANDARD:${providerDraft.providerCode}` ? null : current
+        current === `FIX_PROVIDER:${providerDraft.providerCode}` ? null : current
       ));
       messageApi.success(`${sourceLabel(providerDraft.providerCode)} Key 已清除`);
     } catch (err) {
@@ -8466,7 +8438,7 @@ function TemplateConfig() {
     }
   };
 
-  const saveStandardDefaultProvider = async provider => {
+  const saveDefaultFixProvider = async provider => {
     const providerCode = provider?.providerCode || selectedProviderCode;
     if (!providerCode || providerSaving || dirtyReviewConnectionId) return;
     setProviderSaving(true);
@@ -8526,7 +8498,6 @@ function TemplateConfig() {
     }
     setSelectedProfileCode(profileCode);
     setProfileDraft(profiles.find(profile => profile.profileCode === profileCode) || null);
-    setPromptPreview(null);
   };
 
   const updateProfileDraft = (field, value) => {
@@ -8549,7 +8520,6 @@ function TemplateConfig() {
       });
       setProfiles(current => current.map(item => item.profileCode === updated.profileCode ? updated : item));
       setProfileDraft(updated);
-      setPromptPreview(null);
       clearSettingsDraftDirty('profile-settings:profile');
       messageApi.success('AI Review 配置已保存');
     } catch (err) {
@@ -8586,26 +8556,12 @@ function TemplateConfig() {
       setProfiles(current => [...current, created]);
       setSelectedProfileCode(created.profileCode);
       setProfileDraft(created);
-      setPromptPreview(null);
       setProfileCreateOpen(false);
       messageApi.success('Profile 已创建，可编辑指令并在项目配置中选择');
     } catch (err) {
       setProfileCreateError(err.message);
     } finally {
       setProfileCreating(false);
-    }
-  };
-
-  const previewRenderedPrompt = async () => {
-    if (!profileDraft) return;
-    setPromptPreviewLoading(true);
-    try {
-      const preview = await fetchApi(`/api/code-quality-review-profiles/${profileDraft.profileCode}/rendered-prompt`);
-      setPromptPreview(preview);
-    } catch (err) {
-      messageApi.error(err.message);
-    } finally {
-      setPromptPreviewLoading(false);
     }
   };
 
@@ -8620,7 +8576,6 @@ function TemplateConfig() {
       setProfiles(current => current.map(item => item.profileCode === updated.profileCode ? updated : item));
       setSelectedProfileCode(updated.profileCode);
       setProfileDraft(updated);
-      setPromptPreview(null);
       clearSettingsDraftDirty('profile-settings:profile');
       messageApi.success(`${updated.profileName || updated.profileCode} 已恢复默认 Prompt`);
     } catch (err) {
@@ -8654,14 +8609,14 @@ function TemplateConfig() {
   ) || null;
   const hasUnsavedConnectionChanges = Boolean(dirtyReviewConnectionId)
     && dirtyReviewConnectionId === selectedReviewConnectionId;
-  const currentStandardProvider = providers.find(
+  const currentFixProvider = providers.find(
     provider => provider.providerCode === aiSettings?.defaultProviderCode
       || provider.defaultProvider === true
   ) || null;
-  const currentStandardProviderAvailable = Boolean(
-    currentStandardProvider?.endpointUrl?.trim()
-      && currentStandardProvider?.modelName?.trim()
-      && currentStandardProvider?.apiKeyConfigured
+  const currentFixProviderAvailable = Boolean(
+    currentFixProvider?.endpointUrl?.trim()
+      && currentFixProvider?.modelName?.trim()
+      && currentFixProvider?.apiKeyConfigured
   );
 
   useEffect(() => {
@@ -8685,8 +8640,8 @@ function TemplateConfig() {
   }, [agentRuntimes, dirtyReviewConnectionId, selectedReviewConnectionId]);
 
   useEffect(() => {
-    if (!selectedReviewConnectionId?.startsWith('STANDARD:')) return;
-    const providerCode = selectedReviewConnectionId.slice('STANDARD:'.length);
+    if (!selectedReviewConnectionId?.startsWith('FIX_PROVIDER:')) return;
+    const providerCode = selectedReviewConnectionId.slice('FIX_PROVIDER:'.length);
     setProviderDraft(providers.find(provider => provider.providerCode === providerCode) || null);
     setProviderApiKeyDraft('');
     setProviderTestResult(null);
@@ -8700,8 +8655,8 @@ function TemplateConfig() {
       ));
       return;
     }
-    if (connectionId?.startsWith('STANDARD:')) {
-      const providerCode = connectionId.slice('STANDARD:'.length);
+    if (connectionId?.startsWith('FIX_PROVIDER:')) {
+      const providerCode = connectionId.slice('FIX_PROVIDER:'.length);
       setProviderDraft(providers.find(provider => provider.providerCode === providerCode) || null);
       setProviderApiKeyDraft('');
       setProviderTestResult(null);
@@ -8883,7 +8838,7 @@ function TemplateConfig() {
           ];
           messageApi.warning('Provider 已创建，但目录刷新失败；当前页面已使用创建响应更新');
         }
-        const connectionId = `STANDARD:${created.providerCode}`;
+        const connectionId = `FIX_PROVIDER:${created.providerCode}`;
         setProviders(providerItems);
         setSelectedReviewConnectionId(connectionId);
         setProviderDraft(providerItems.find(item => item.providerCode === created.providerCode) || created);
@@ -8945,7 +8900,7 @@ function TemplateConfig() {
         );
         messageApi.warning('Provider 已删除，但目录刷新失败；当前页面已移除该连接');
       }
-      const deletedConnectionId = `STANDARD:${providerDeleteTarget.providerCode}`;
+      const deletedConnectionId = `FIX_PROVIDER:${providerDeleteTarget.providerCode}`;
       const nextRows = buildReviewModelConnectionCatalog({
         agentSettings,
         agentRuntimes,
@@ -8966,8 +8921,8 @@ function TemplateConfig() {
       if (selectedProviderCode === providerDeleteTarget.providerCode) {
         setSelectedProviderCode(fallbackProviderCode);
       }
-      if (nextSelection?.startsWith('STANDARD:')) {
-        const nextProviderCode = nextSelection.slice('STANDARD:'.length);
+      if (nextSelection?.startsWith('FIX_PROVIDER:')) {
+        const nextProviderCode = nextSelection.slice('FIX_PROVIDER:'.length);
         setProviderDraft(providerItems.find(item => item.providerCode === nextProviderCode) || null);
       } else {
         setProviderDraft(null);
@@ -9536,7 +9491,7 @@ function TemplateConfig() {
       )}
     </Space>
   ) : providerDraft ? (
-    <Space orientation="vertical" size="middle" className="full-width review-connection-detail-content review-connection-detail-standard">
+    <Space orientation="vertical" size="middle" className="full-width review-connection-detail-content">
       <SettingsCardHeader
         compact
         title={providerDraft.providerName || sourceLabel(providerDraft.providerCode)}
@@ -9618,7 +9573,7 @@ function TemplateConfig() {
               || !providerDraft.apiKeyConfigured
             }
             loading={providerSaving}
-            onClick={() => saveStandardDefaultProvider(providerDraft)}
+            onClick={() => saveDefaultFixProvider(providerDraft)}
           >
             {providerDraft.defaultProvider ? '默认修复连接' : '设为默认修复连接'}
           </Button>
@@ -9803,15 +9758,15 @@ function TemplateConfig() {
                   )}
                 </Space>
               </Card>
-              <Card className="review-runtime-card review-runtime-card-standard">
+              <Card className="review-runtime-card review-runtime-card-fix">
                 <Space orientation="vertical" size="small" className="full-width">
                   <div className="review-runtime-card-heading">
                     <span className="review-runtime-card-icon" aria-hidden="true"><FileTextOutlined /></span>
                     <div className="review-runtime-card-heading-copy">
                       <Text strong>修复 Provider 配置</Text>
                       <Space wrap size={[4, 4]}>
-                        <Tag color={currentStandardProviderAvailable ? 'green' : 'gold'}>
-                          Provider {currentStandardProviderAvailable ? '可用' : '配置不完整'}
+                        <Tag color={currentFixProviderAvailable ? 'green' : 'gold'}>
+                          Provider {currentFixProviderAvailable ? '可用' : '配置不完整'}
                         </Tag>
                       </Space>
                     </div>
@@ -9820,21 +9775,21 @@ function TemplateConfig() {
                     <Descriptions.Item label="当前连接">
                       <Space size={6} wrap>
                         <Text strong>
-                          {currentStandardProvider?.providerName
+                          {currentFixProvider?.providerName
                             || sourceLabel(aiSettings?.defaultProviderCode)
                             || '-'}
                         </Text>
-                        {currentStandardProvider && <Tag color="blue">当前</Tag>}
+                        {currentFixProvider && <Tag color="blue">当前</Tag>}
                       </Space>
                     </Descriptions.Item>
                     <Descriptions.Item label="协议 / 模型">
-                      {reviewConnectionProtocolLabel(currentStandardProvider?.providerType)} / {currentStandardProvider?.modelName || '-'}
+                      {reviewConnectionProtocolLabel(currentFixProvider?.providerType)} / {currentFixProvider?.modelName || '-'}
                     </Descriptions.Item>
                     <Descriptions.Item label="超时">
-                      {currentStandardProvider?.timeoutSeconds ? `${currentStandardProvider.timeoutSeconds} 秒` : '系统默认'}
+                      {currentFixProvider?.timeoutSeconds ? `${currentFixProvider.timeoutSeconds} 秒` : '系统默认'}
                     </Descriptions.Item>
                   </Descriptions>
-                  {currentStandardProvider && !currentStandardProviderAvailable && (
+                  {currentFixProvider && !currentFixProviderAvailable && (
                     <Text type="warning">当前连接不可用，请在下方选择可用连接并设为当前。</Text>
                   )}
                 </Space>
@@ -10031,23 +9986,10 @@ function TemplateConfig() {
                     onChange={value => updateProfileDraft('reviewInstructions', value)}
                     disabled={profileSaving || profileCreating}
                   />
-                  {promptPreview && (
-                    <Modal open title="已保存的 Standard Prompt 预览" footer={null}
-                      width={800} onCancel={() => setPromptPreview(null)}>
-                      <Space wrap>
-                        <Tag>{promptPreview.provider}</Tag>
-                        {promptPreview.model && <Tag>{promptPreview.model}</Tag>}
-                        <Tag>{promptPreview.promptLength} 字符</Tag>
-                        <Tag>{promptPreview.promptHash?.slice(0, 12)}</Tag>
-                      </Space>
-                      <pre className="prompt-preview-block">{promptPreview.prompt}</pre>
-                    </Modal>
-                  )}
                 </section>
               </div>
               <div className="settings-action-row review-profile-action-row">
                 <Space wrap>
-                  <Button loading={promptPreviewLoading} onClick={previewRenderedPrompt} disabled={profileSaving || profileCreating || dirtySettingsDraftTokens.has('profile-settings:profile')}>预览已保存的 Standard Prompt</Button>
                   {profileDraft.builtIn && (
                     <Button loading={profileSaving} onClick={resetProfilePrompt} disabled={profileCreating}>恢复默认审查重点</Button>
                   )}
@@ -10194,7 +10136,7 @@ function TemplateConfig() {
               buttonStyle="solid"
               options={[
                 { value: agentReviewConnection, label: 'Agent Review' },
-                { value: standardReviewConnection, label: '修复 Provider' }
+                { value: fixProviderConnection, label: '修复 Provider' }
               ]}
               onChange={event => switchConnectionCreateReviewType(event.target.value)}
             />
@@ -10277,7 +10219,7 @@ function TemplateConfig() {
               <Input.Password
                 aria-label="API Key"
                 value={connectionCreateDraft.apiKey}
-                maxLength={connectionCreateReviewType === standardReviewConnection ? 1024 : 4096}
+                maxLength={connectionCreateReviewType === fixProviderConnection ? 1024 : 4096}
                 placeholder="请输入 API Key"
                 status={providerCreateError?.includes('API Key') ? 'error' : undefined}
                 onChange={event => updateConnectionCreateDraft('apiKey', event.target.value)}

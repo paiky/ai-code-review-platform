@@ -444,8 +444,8 @@ PUT /api/projects/{projectId}/review-settings
 说明：
 
 - 综合更新同时提交所属端、端配置、模型、触发策略和机器人 ID 列表。`aiReviewModels` 和 `webhookIds` 传空数组可清除对应项目关系。`review-settings` 用于单独查询或更新项目触发策略。
-- 项目模型项要求 `providerCode`，可选 `modelName`、`displayName`、`reviewKey`、`enabled` 和 `sortOrder`。Standard 优先使用端配置的 Provider 覆盖，其次使用启用的项目模型项，最后使用 Profile 或全局默认解析出的 Provider，结果以 `reviewKey` 标识。
-- 项目触发策略支持 `triggerOnMr`、`triggerOnPush`、`triggerOnlyWhenRiskMatched`、Push 分支与阈值、自动修复预览。自动链路默认解析为 Agent，由全局能力、Profile、项目触发条件和运行时可用性决定执行。
+- 项目模型项要求 `providerCode`，可选 `modelName`、`displayName`、`reviewKey`、`enabled` 和 `sortOrder`。历史模型映射随项目保留；新审查使用当前 Agent Runtime。
+- 项目触发策略支持 `triggerOnMr`、`triggerOnPush`、`triggerOnlyWhenRiskMatched`、Push 分支与阈值、自动修复。自动链路默认解析为 Agent，由全局能力、Profile、项目触发条件和运行时可用性决定执行。
 - 综合更新可选传 `memorySettings: {enabled, expectedVersion}`。缺省或 `null` 保留现有设置，版本冲突返回 `409` 并回滚该次配置更新。
 
 ## 5. Rule Template API
@@ -579,7 +579,7 @@ Content-Type: application/json
 | --- | --- |
 | `projectId` | 必填，AI Review 会创建一条 `CODE_QUALITY_MANUAL` 类型任务 |
 | `profileCode` | 可选，为空时使用项目绑定的默认 AI Review profile |
-| `repositoryPath` | 兼容字段；当前 API Provider 只审查传入的 `diffText` |
+| `repositoryPath` | 兼容字段；Agent 使用服务器管理的工作树 |
 | `mode` | `BASE`、`COMMIT`、`UNCOMMITTED`、`DIFF_TEXT` |
 | `baseRef` | `BASE` 模式下传入，例如 `origin/main` |
 | `commitSha` | `COMMIT` 模式下传入 |
@@ -587,30 +587,9 @@ Content-Type: application/json
 | `diffText` | 必填，作为唯一审查变更输入 |
 | `changedFiles` | diff 对应文件列表，作为最终 finding 输出白名单 |
 
-响应 data：
+成功入队返回 `taskId`、`status=RUNNING`、`reviewKey`、`agentRunId`、当前模型和 `reviews`。结果与进度可按任务 ID 和 `reviewKey` 轮询。可省略引擎或传 `reviewEngine=AGENT`；显式 Standard 返回 409 `STANDARD_REVIEW_RETIRED`，指定旧 Provider 或模型返回 400。Worker 离线时返回 409 `AGENT_REVIEW_UNAVAILABLE`。
 
-```json
-{
-  "taskId": 10002,
-  "status": "SUCCESS",
-  "profileCode": "backend-default-ai-review",
-  "provider": "DEEPSEEK",
-  "overallLevel": "HIGH",
-  "findingCount": 1
-}
-```
-
-说明：
-
-- 代码质量 AI Review 全局能力默认关闭。`CODE_QUALITY_REVIEW_ENABLED` 只作为兼容初始化值；已有数据库以设置页 / `reviewEnabled` 为准。
-- `OPENAI` 使用 Provider 配置中的 API Key 调用 OpenAI Responses API，并要求 `diffText`。
-- `ANTHROPIC` 使用 Provider 配置中的 API Key 调用 Anthropic Messages API，并要求 `diffText`。
-- `DEEPSEEK` 与 `CUSTOM` 使用 OpenAI-compatible Chat Completions API，并要求 `diffText`。
-- GitLab MR webhook 保存规则结果后，按全局 `reviewEnabled`、项目 `triggerOnMr` 及已启用的 Profile 等条件判断是否异步调度 AI Review。结果关联同一个 `taskId`。
-- Standard 读取项目级 `aiReviewModels`，为各执行项保存结果并进入调度队列。Agent 使用独立运行时和队列。
-- MR 自动 AI Review 启动后会先保存 `RUNNING` 结果，执行完成后更新为 `SUCCESS` 或 `FAILED`，前端可轮询本接口展示进度。
-- 所有 API Provider 自动触发都直接使用 MR diff 文本。
-- Standard Provider 请求可附带 `reviewContext / contextPack`，包含 changed files 摘要、同文件片段、Planner 的信号和上下文请求、可用的本地引用证据及裁剪信息。同文件片段优先读取对应版本的 GitLab raw file，引用检索在启用时使用任务工作树及支持的信号。
+MR / Push 按全局能力、项目触发条件和启用的 Profile 自动调度，规则结果与 AI 结果关联同一任务。执行失败、取消、部分完成各自记录终态。
 
 ### 7.2 查询代码质量 Review 结果
 
@@ -659,7 +638,7 @@ GET /api/review-tasks/{taskId}/code-quality-result
 - 任务存在但尚未创建 AI Review 结果时，接口返回 `200` 且 `data=null`，避免普通 Push / 被 Gate 拦截的任务在详情页产生 404 噪声。
 - 多模型任务中该兼容接口返回排序第一的结果。新前端应优先调用 `GET /api/review-tasks/{taskId}/code-quality-results` 获取完整结果列表。
 - 历史 `CODEX_CLI` 结果只作为历史 provider 字符串展示；新版本不再执行 Codex CLI，也不再对 Codex Markdown raw output 做运行时兜底解析。
-- 后端启动时会扫描超过超时阈值仍处于 `RUNNING` 的 AI Review，并标记为 `FAILED`，避免后端重启或 Codex 子进程丢失后页面永久卡住。
+- 启动时结算退役的旧普通作业；Agent 的在途作业按 Worker 租约恢复。
 
 ### 7.2.1 查询代码质量 Review 结果列表
 
@@ -876,7 +855,7 @@ Provider 列表响应 data：
 }
 ```
 
-AI Review Provider 当前保持非流式 HTTP 请求；前端通过任务进度与结果接口轮询刷新，不再提供 Provider 维度流式开关。
+修复 Provider 负责 Finding 补丁预览和自动修复。AI 审查通过 Agent Runtime 执行，前端通过任务进度与结果接口轮询刷新。
 
 重试响应 data：
 
@@ -897,42 +876,13 @@ AI Review Provider 当前保持非流式 HTTP 请求；前端通过任务进度�
 GET /api/code-quality-review-profiles
 GET /api/code-quality-review-profiles/{profileCode}
 PUT /api/code-quality-review-profiles/{profileCode}
-GET /api/code-quality-review-profiles/{profileCode}/rendered-prompt
 POST /api/code-quality-review-profiles/{profileCode}/reset-default-prompt
 ```
 
 项目绑定 profile 通过 `PUT /api/projects/{projectId}/target-configs/{targetType}` 维护，见 §4.3。
 
-`GET /api/code-quality-review-profiles/{profileCode}/rendered-prompt` 可追加 `projectId` query，用于预览指定项目会注入的项目策略。
+模型预设入口 `GET /api/review-model-presets?reviewType=AGENT` 返回 Agent 预设。创建 Agent 连接使用 `POST /api/review-model-connections`，修复连接使用 `POST /api/code-quality-review-providers`。旧 Standard 写请求返回 409；设置响应已移除 `standardReviewEnabled`。历史任务可从进度事件查看当时的 Prompt。
 
-`GET /api/code-quality-review-profiles/{profileCode}/rendered-prompt?projectId=1` 响应 data：
-
-```json
-{
-  "profileCode": "backend-default-ai-review",
-  "provider": "DEEPSEEK",
-  "model": "gpt-5.4",
-  "projectId": 1,
-  "projectPolicyCount": 1,
-  "projectReviewPolicies": [
-    {
-      "id": 11,
-      "policyType": "PROJECT_RULE",
-      "riskType": "AUTHORIZATION",
-      "title": "网关统一鉴权",
-      "sourceFeedbackId": 101
-    }
-  ],
-  "prompt": "你是代码质量审核助手...",
-  "promptHash": "e3b0c44298fc1c149afbf4c8996fb924...",
-  "promptLength": 1200
-}
-```
-
-说明：
-
-- `rendered-prompt` 用于前端预览实际传给 provider 的最终 instructions。
-- 有 `projectId` 时只预览该项目 `enabled=true` 且类型为 `PROJECT_RULE / CONTEXT_FACT` 的策略注入结果；`projectReviewPolicies` 只返回摘要，不返回策略正文。
 - `reset-default-prompt` 会把指定 profile 的 `reviewInstructions` 恢复为平台内置默认值，其他 profile 配置保持不变。
 
 ### 7.7 Finding 修复预览与调度队列

@@ -94,10 +94,6 @@ export function normalizeProjectConfiguration(configuration) {
       triggerOnPush: Boolean(reviewSettings.triggerOnPush),
       triggerOnlyWhenRiskMatched: Boolean(reviewSettings.triggerOnlyWhenRiskMatched),
       autoFixEnabled: reviewSettings.autoFixEnabled === true,
-      autoFixPreviewEnabled: Boolean(reviewSettings.autoFixPreviewEnabled),
-      autoFixPreviewSeverities: Array.isArray(reviewSettings.autoFixPreviewSeverities)
-        ? reviewSettings.autoFixPreviewSeverities
-        : ['CRITICAL'],
       pushBranchPatterns: Array.isArray(reviewSettings.pushBranchPatterns)
         ? reviewSettings.pushBranchPatterns
         : ['develop', 'feature/*', 'bugfix/*', 'hotfix/*'],

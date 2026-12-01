@@ -441,26 +441,6 @@ export default function ProjectConfigurationDrawer({
                       onChange={checked => updateReviewSettings('autoFixEnabled', checked)}
                     />
                   </div>
-                  <div className="project-config-switch-field">
-                    <div><Text strong>自动修复预览</Text><Text type="secondary">为指定严重级别生成修复预览</Text></div>
-                    <Switch checked={draft.reviewSettings.autoFixPreviewEnabled} onChange={checked => updateReviewSettings('autoFixPreviewEnabled', checked)} />
-                  </div>
-                  {draft.reviewSettings.autoFixPreviewEnabled && (
-                    <label className="project-config-field">
-                      <Text strong>修复预览严重级别</Text>
-                      <Select
-                        mode="multiple"
-                        value={draft.reviewSettings.autoFixPreviewSeverities}
-                        options={[
-                          { label: '严重', value: 'CRITICAL' },
-                          { label: '高风险', value: 'MAJOR' },
-                          { label: '中风险', value: 'MINOR' },
-                          { label: '低风险', value: 'LOW' }
-                        ]}
-                        onChange={value => updateReviewSettings('autoFixPreviewSeverities', value)}
-                      />
-                    </label>
-                  )}
                   {draft.reviewSettings.triggerOnPush && (
                     <Collapse
                       ghost

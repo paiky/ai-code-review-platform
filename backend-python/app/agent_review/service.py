@@ -923,7 +923,7 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         summary=run_summary,
         coverage=coverage,
     )
-    result["agentRunSummary"] = repository.run_to_summary(run, fallback_triggered=False)
+    result["agentRunSummary"] = repository.run_to_summary(run)
     task = db.get(ReviewTask, run.task_id)
     if task is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {run.task_id}", 404)

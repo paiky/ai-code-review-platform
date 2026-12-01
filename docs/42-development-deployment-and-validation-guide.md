@@ -54,7 +54,7 @@ $env:DATABASE_URL="mysql+pymysql://root:root@localhost:3306/ai_code_review?chars
 | `LOCAL_REPO_MIRROR_RETENTION_DAYS` | `30` | 项目 mirror 保留时间 |
 | `CODE_QUALITY_REVIEW_ENABLED` | `true` | 平台 AI Review 初始化值，后续以数据库设置为准。引擎开关在「全局设置」维护。 |
 | `CODE_QUALITY_REVIEW_PROVIDER` | `DEEPSEEK` | 默认 Provider 初始化值 |
-| `CODE_QUALITY_REVIEW_PROXY` | 空 | 普通 Review / Provider 测试 / 修复预览专用 HTTP 代理；不影响 GitLab、钉钉和数据库 |
+| `CODE_QUALITY_REVIEW_PROXY` | 空 | 修复补丁、修复预览和 Provider 连接测试使用的 HTTP 代理；不影响 GitLab、钉钉和数据库 |
 | `OPENAI_API_KEY` | 空 | OpenAI 初始化 Key |
 | `OPENAI_RESPONSES_URL` | `https://api.openai.com/v1/responses` | OpenAI Responses API |
 | `OPENAI_CODE_REVIEW_MODEL` | `gpt-5.4` | OpenAI 模型 |
@@ -255,7 +255,7 @@ V56 执行前必须确认 `.env` 中的 `DATABASE_URL` 指向目标远程库，�
 dump 文件；连接凭据只写入执行期临时 client option 文件，命令参数和日志不包含密码，结束后立即删除。导入成功后在
 本地事务中执行安全清理：
 
-- 清空普通 Provider Key、Agent 双 Key、Webhook、Worker 注册和 Scheduler Job；
+- 清空修复 Provider Key、Agent 双 Key、Webhook、Worker 注册和 Scheduler Job；
 - 关闭 Agent Review、普通 AI Review、钉钉通知、项目自动触发和自动修复预览；
 - 清除通知目标/响应、Worker 心跳和配置测试状态；
 - 把未完成 Agent Run 标记为本地迁移取消，保留已完成任务、Review 结果和进度用于复现；
@@ -552,7 +552,7 @@ AGENT_REVIEW_UPSTREAM_PROXY=http://192.168.100.133:7897
 CODE_QUALITY_REVIEW_PROXY=http://192.168.100.133:7897
 ```
 
-重新执行 `.\scripts\run-agent-worker.ps1 start` 后，Windows 启动脚本会生成本机专用 Squid 配置。`AGENT_REVIEW_UPSTREAM_PROXY` 供 Agent Worker 使用，`CODE_QUALITY_REVIEW_PROXY` 供 Python backend 的普通 Provider 请求使用；本地未显式配置后者时会兼容复用前者。上游代理只承接模型请求，Linux 生产不会自动继承该本机设置。
+重新执行 `.\scripts\run-agent-worker.ps1 start` 后，Windows 启动脚本会生成本机专用 Squid 配置。`AGENT_REVIEW_UPSTREAM_PROXY` 供 Agent Worker 使用，`CODE_QUALITY_REVIEW_PROXY` 供 Python backend 的修复 Provider 请求使用；本地未显式配置后者时会兼容复用前者。上游代理只承接模型请求，Linux 生产不会自动继承该本机设置。
 
 自定义 Responses Agent 的安全启用顺序：
 
@@ -582,7 +582,7 @@ docker compose logs --tail=100 agent-worker
 
 Linux runtime 会同时向 Worker 注入 `HTTP_PROXY` 和 `HTTPS_PROXY`，两者都指向项目自带的 `agent-egress-proxy`。
 该代理在服务器上直接访问中转站，不读取 Windows 本地专用的 `AGENT_REVIEW_UPSTREAM_PROXY`。因此远程 Agent Runtime
-使用 HTTP 中转站时不需要删除 `.env` 中的 `CODE_QUALITY_REVIEW_PROXY`；该变量只控制 Backend 的普通 Provider 请求。
+使用 HTTP 中转站时不需要删除 `.env` 中的 `CODE_QUALITY_REVIEW_PROXY`；该变量只控制 Backend 的修复 Provider 请求。
 
 升级 HTTP 中转站支持时，先通过离线包的 `load-images.sh` 加载新镜像并更新 runtime Compose/`APP_VERSION`，再执行：
 
@@ -602,7 +602,7 @@ Windows 自动启动配置不会进入远程 runtime，也不会改变原离线�
 - 自动审查受全局能力开关、项目触发策略、Agent 运行时和 Worker 可用性约束。项目策略当前固定返回 `AGENT` 和外发许可兼容值。部署时应按组织要求确认可发送到模型端点的源码范围。
 - Worker 使用受限出站网络，只允许访问已批准模型端点。
 - 脱敏导出不包含源码、完整 diff、Key、Prompt、模型思维过程或 MCP 源码。
-- `docs/41` 保存该专项的样本门禁与 STANDARD 对照要求。Worker 当前扩缩容操作见本手册部署章节。
+- `docs/41` 保存该专项的历史样本门禁与双引擎对照记录。Worker 当前扩缩容操作见本手册部署章节。
 
 无真实 Provider Key 时，可使用阶段 3A 合成观察接口验证：
 

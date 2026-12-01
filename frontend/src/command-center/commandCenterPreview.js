@@ -135,15 +135,13 @@ export function createCommandCenterPreviewController({
 
 function scene({
   activity,
-  fallbackActive = false,
   agent = IDLE_LANE,
-  standard = IDLE_LANE,
   connections = {}
 }) {
   return {
     activity,
-    fallbackActive,
-    lanes: { agent, standard },
+    fallbackActive: false,
+    lanes: { agent, standard: IDLE_LANE },
     connections: Object.fromEntries([
       'queue-engine',
       'engine-agent',
