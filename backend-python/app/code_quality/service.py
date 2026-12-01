@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
 from datetime import datetime
 from fnmatch import fnmatchcase
 import hashlib
@@ -36,7 +35,6 @@ from app.code_quality.repository import (
     create_standard_model_connection,
     create_scheduler_job,
     delete_provider,
-    delete_fix_previews,
     delete_progress,
     find_push_gate_decision,
     find_fix_preview_response,
@@ -57,14 +55,14 @@ from app.code_quality.repository import (
     mark_scheduler_job_finished,
     mark_scheduler_job_running,
     push_gate_to_dict,
-    mark_stale_running_as_failed,
+    settle_retired_standard_jobs,
     normalize_auto_fix_preview_severities,
     progress_review_key,
+    protect_historical_review,
     reset_default_prompt,
     save_fix_preview,
     save_push_gate_decision,
     save_result,
-    scrub_sensitive,
     set_default_provider,
     settings_to_dict,
     update_profile,
@@ -79,7 +77,6 @@ from app.deterministic_checks.service import ensure_deterministic_preflight
 from app.code_quality.models import (
     CodeQualityModelProvider,
     CodeQualityReviewResult,
-    CodeQualitySchedulerJob,
 )
 from app.project_integration.models import GitLabMergeRequestEvent, GitLabPushEvent, Project
 from app.project_integration.repository import (
@@ -97,9 +94,7 @@ from app.review_record.repository import (
     create_review_task,
     mark_task_failed,
     mark_task_success,
-    parse_agent_completion_context,
     refresh_review_status,
-    resolve_agent_completion_notification,
     save_notification_records,
 )
 from app.review_feedback.service import ai_finding_fingerprint
@@ -109,10 +104,6 @@ from app.review_rules.input import build_file_rule_input
 _LOGGER = logging.getLogger(__name__)
 
 
-NO_REVIEW_ENGINE_CODE = "NO_REVIEW_ENGINE_AVAILABLE"
-NO_REVIEW_ENGINE_MESSAGE = "当前没有可用的审查引擎，请检查 Agent Review 和 Standard Review 设置。"
-STANDARD_REVIEW_DISABLED_MESSAGE = "Standard Review 已关闭。"
-REVIEW_JOB_PRIORITY = 10
 FIX_PREVIEW_JOB_PRIORITY = 50
 REFINEMENT_ALLOWED_SEVERITIES = {"CRITICAL", "MAJOR", "HIGH"}
 REFINEMENT_ALLOWED_CONTEXT_STATUSES = {"PARTIAL", "INSUFFICIENT"}
@@ -204,19 +195,6 @@ def _running_result_payload() -> dict[str, Any]:
     }
 
 
-def _aggregate_review_results(results: list[dict[str, Any]]) -> dict[str, Any]:
-    if not results:
-        return {"status": "SKIPPED", "findings": [], "overallLevel": None}
-    if any(result.get("status") == "SUCCESS" for result in results):
-        primary = next(result for result in results if result.get("status") == "SUCCESS")
-        return {
-            **primary,
-            "status": "SUCCESS",
-            "findings": [finding for result in results for finding in (result.get("findings") or [])],
-        }
-    return results[0]
-
-
 def _submit_provider_job(
     db: Session,
     fn: Callable[..., Any],
@@ -249,97 +227,9 @@ def _submit_provider_job(
     return int(job.id)
 
 
-def create_manual_review(db: Session, request: dict[str, Any]) -> dict[str, Any]:
-    request = {**request, "severityPolicy": read_policy(db)}
-    response = enqueue_manual_review(db, request)
-    task_id = response["taskId"]
-    preflight_summary = ensure_deterministic_preflight(
-        db,
-        task_id,
-        changed_files=_manual_preflight_changed_files(request),
-    )
-    request = {**request, "_deterministicPreflightSummary": preflight_summary}
-    if response.get("effectiveEngine") == "AGENT":
-        from app.agent_review.service import enqueue_agent_review
-
-        task = db.get(ReviewTask, task_id)
-        project = find_project_by_id(db, int(response["projectId"]))
-        profile = _resolve_profile(db, response["profileCode"], project)
-        try:
-            agent_response = enqueue_agent_review(
-                db,
-                task=task,
-                project=project,
-                profile=profile,
-                request=_build_review_request(profile, request),
-                comparison_mode=bool(request.get("comparisonMode")),
-            )
-            return {**agent_response, "reviews": list_result_responses(db, task_id)}
-        except AppError as exception:
-            if exception.code not in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE"}:
-                raise
-            _save_agent_sensitive_path_skip(
-                db,
-                task=task,
-                project=project,
-                profile=profile,
-                changed_files=_changed_file_paths(request.get("changedFiles") or []),
-                failure_code=exception.code,
-            )
-            return {
-                "taskId": task.id,
-                "projectId": project.id,
-                "status": "SKIPPED",
-                "profileCode": profile.profile_code,
-                "provider": "DEEPSEEK",
-                "reviewKey": "agent-claude-code-deepseek-v4-pro",
-                "requestedEngine": "AGENT",
-                "effectiveEngine": "AGENT",
-                "overallLevel": None,
-                "findingCount": 0,
-                "reviews": list_result_responses(db, task_id),
-            }
-    if response.get("effectiveEngine") == "STANDARD_FALLBACK":
-        request = {
-            **request,
-            "requestedEngine": "AGENT",
-            "effectiveEngine": "STANDARD_FALLBACK",
-        }
-    if _inline_enabled():
-        result = run_manual_review_now(db, task_id, request)
-        db.commit()
-        return {
-            "taskId": task_id,
-            "status": result["status"],
-            "profileCode": response["profileCode"],
-            "provider": response["provider"],
-            "overallLevel": result.get("overallLevel"),
-            "findingCount": len(result.get("findings") or []),
-            "reviews": list_result_responses(db, task_id),
-        }
-    for review in response.get("reviews") or [response]:
-        _submit_provider_job(
-            db,
-            run_manual_review_target_job,
-            task_id,
-            dict(request),
-            review.get("reviewKey"),
-            review.get("provider"),
-            review.get("model"),
-            review.get("displayName"),
-            int(review.get("sortOrder") or 0),
-            job_type="AI_REVIEW",
-            task_id=task_id,
-            project_id=request.get("projectId"),
-            priority=REVIEW_JOB_PRIORITY,
-            label=f"手动 AI Review - {review.get('displayName') or review.get('provider')}",
-            review_key=review.get("reviewKey"),
-        )
-    db.commit()
-    return response
-
-
-def enqueue_manual_review(db: Session, request: dict[str, Any]) -> dict[str, Any]:
+def create_manual_review(
+    db: Session, request: dict[str, Any], *, confirmed_base_sha: str | None = None,
+) -> dict[str, Any]:
     if not _enabled(db):
         raise AppError("BAD_REQUEST", "Code quality review is disabled", 400)
     project_id = request.get("projectId")
@@ -348,7 +238,7 @@ def enqueue_manual_review(db: Session, request: dict[str, Any]) -> dict[str, Any
     project = find_project_by_id(db, int(project_id))
     if project is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Project not found: {project_id}", 404)
-    standard_enabled = _check_requested_review_engine(db, request.get("reviewEngine"))
+    _validate_review_target(request)
     changed_files = [
         item if isinstance(item, dict) else {"path": item}
         for item in request.get("changedFiles") or []
@@ -367,25 +257,11 @@ def enqueue_manual_review(db: Session, request: dict[str, Any]) -> dict[str, Any
             f"Code quality review profile is disabled: {profile.profile_code}",
             400,
         )
-    from app.agent_review.service import resolve_review_engine
+    from app.agent_review.service import enqueue_agent_review, require_agent_review
 
-    resolved_engine = resolve_review_engine(
-        db,
-        project,
-        request.get("reviewEngine"),
-        explicit="reviewEngine" in request,
-    )
-    if resolved_engine != "AGENT" and not standard_enabled:
-        raise AppError(NO_REVIEW_ENGINE_CODE, NO_REVIEW_ENGINE_MESSAGE, 409)
-    fallback_to_standard = resolved_engine == "AGENT_UNAVAILABLE"
-    requested_engine = "AGENT" if fallback_to_standard else resolved_engine
-    effective_engine = "STANDARD_FALLBACK" if fallback_to_standard else resolved_engine
-    execution_engine = "STANDARD" if fallback_to_standard else resolved_engine
-    targets = (
-        _resolve_review_targets(db, project, profile, target_config["targetType"])
-        if execution_engine == "STANDARD"
-        else []
-    )
+    require_agent_review(db, project, request.get("reviewEngine"))
+    if not _changed_file_paths(request.get("changedFiles") or []):
+        raise AppError("VALIDATION_ERROR", "Agent Review requires changedFiles", 400)
     task = create_review_task(
         db,
         project_id=project.id,
@@ -395,8 +271,8 @@ def enqueue_manual_review(db: Session, request: dict[str, Any]) -> dict[str, Any
         source_branch=None,
         target_branch=None,
         commit_sha=request.get("commitSha"),
-        before_sha=None,
-        after_sha=None,
+        before_sha=confirmed_base_sha,
+        after_sha=request.get("commitSha") if confirmed_base_sha else None,
         author_name=None,
         author_username=None,
         template_code=target_config["templateCode"],
@@ -404,149 +280,40 @@ def enqueue_manual_review(db: Session, request: dict[str, Any]) -> dict[str, Any
         target_types=target_config["targetTypes"],
         code_quality_profile_code=profile.profile_code,
     )
-    delete_progress(db, task.id)
-    append_progress(
-        db,
-        task.id,
-        "QUEUED",
-        "INFO",
-        "手动 AI Review 已创建",
-        f"engine={requested_engine}->{effective_engine}, models={len(targets)}, profile={profile.profile_code}",
-    )
-    queued_reviews = []
-    for target in targets:
-        review_request = _build_review_request(profile, {**request, "model": target["model"]})
-        review_request["reviewKey"] = target["reviewKey"]
-        save_result(
-            db,
-            task_id=task.id,
-            review_key=target["reviewKey"],
-            project_id=project.id,
-            profile_code=profile.profile_code,
-            provider=target["provider"].provider_code,
-            model=review_request.get("model") or target["provider"].model_name,
-            display_name=target["displayName"],
-            sort_order=target["sortOrder"],
-            result=_running_result_payload(),
-        )
-        queued_reviews.append(
-            {
-                "reviewKey": target["reviewKey"],
-                "profileCode": profile.profile_code,
-                "provider": target["provider"].provider_code,
-                "model": review_request.get("model") or target["provider"].model_name,
-                "displayName": target["displayName"],
-                "sortOrder": target["sortOrder"],
-                "status": "RUNNING",
-                "findingCount": 0,
-            }
-        )
-    db.commit()
-    if execution_engine == "AGENT":
-        return {
-            "taskId": task.id,
-            "projectId": project.id,
-            "status": "RUNNING",
-            "profileCode": profile.profile_code,
-            "provider": "DEEPSEEK",
-            "reviewKey": "agent:claude-code:deepseek-v4-pro",
-            "requestedEngine": "AGENT",
-            "effectiveEngine": "AGENT",
-            "overallLevel": None,
-            "findingCount": 0,
-            "reviews": [],
-        }
-    first_review = queued_reviews[0]
-    return {
-        "taskId": task.id,
-        "projectId": project.id,
-        "status": "RUNNING",
-        "profileCode": first_review["profileCode"],
-        "provider": first_review["provider"],
-        "reviewKey": first_review["reviewKey"],
-        "overallLevel": None,
-        "findingCount": 0,
-        "requestedEngine": requested_engine,
-        "effectiveEngine": effective_engine,
-        "reviews": queued_reviews,
+    append_progress(db, task.id, "QUEUED", "INFO", "手动 Agent Review 已创建", profile.profile_code)
+    request = {
+        **request,
+        "severityPolicy": read_policy(db),
+        "_deterministicPreflightSummary": ensure_deterministic_preflight(
+            db, task.id, changed_files=_manual_preflight_changed_files(request),
+        ),
     }
-
-
-def run_manual_review_job(task_id: int, request: dict[str, Any]) -> dict[str, Any]:
-    db = SessionLocal()
     try:
-        result = run_manual_review_now(db, task_id, request)
-        db.commit()
-        return result
-    except Exception as exception:
-        task = db.get(ReviewTask, task_id)
-        if task is not None:
-            mark_task_failed(task, str(exception))
-            append_progress(db, task_id, "FAILED", "ERROR", "手动 AI Review 后台执行失败", str(exception))
-        db.commit()
-        return {"status": "FAILED", "errorMessage": str(exception)}
-    finally:
-        db.close()
-
-
-def run_manual_review_target_job(
-    task_id: int,
-    request: dict[str, Any],
-    review_key: str | None,
-    provider_code: str | None,
-    model: str | None,
-    display_name: str | None,
-    sort_order: int,
-) -> dict[str, Any]:
-    db = SessionLocal()
-    try:
-        task = db.get(ReviewTask, task_id)
-        if task is None:
-            raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {task_id}", 404)
-        project = find_project_by_id(db, task.project_id)
-        if project is None:
-            raise AppError("RESOURCE_NOT_FOUND", f"Project not found: {task.project_id}", 404)
-        profile = _resolve_profile(db, request.get("profileCode") or task.code_quality_profile_code, project)
-        provider = get_provider(db, provider_code)
-        review_request = _build_review_request(profile, {**request, "model": model})
-        review_request["reviewKey"] = review_key
-        result = _run_review(
+        agent_response = enqueue_agent_review(
             db,
-            task.id,
-            project,
-            profile,
-            provider,
-            review_request,
-            {"reviewKey": review_key, "displayName": display_name, "sortOrder": sort_order},
+            task=task,
+            project=project,
+            profile=profile,
+            request=_build_review_request(profile, request),
+            comparison_mode=bool(request.get("comparisonMode")),
         )
-        db.commit()
-        return result
-    except Exception as exception:
-        task = db.get(ReviewTask, task_id)
-        if task is not None:
-            _sync_task_status_after_review(db, task_id, {"status": "FAILED", "errorMessage": str(exception)})
-            append_progress(db, task_id, "FAILED", "ERROR", "手动 AI Review 后台执行失败", str(exception), review_key=review_key)
-        db.commit()
-        return {"status": "FAILED", "errorMessage": str(exception)}
-    finally:
-        db.close()
-
-
-def run_manual_review_now(db: Session, task_id: int, request: dict[str, Any]) -> dict[str, Any]:
-    task = db.get(ReviewTask, task_id)
-    if task is None:
-        raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {task_id}", 404)
-    project = find_project_by_id(db, task.project_id)
-    if project is None:
-        raise AppError("RESOURCE_NOT_FOUND", f"Project not found: {task.project_id}", 404)
-    profile = _resolve_profile(db, request.get("profileCode") or task.code_quality_profile_code, project)
-    targets = _resolve_review_targets(db, project, profile, task.target_type)
-    results = []
-    for target in targets:
-        review_request = _build_review_request(profile, {**request, "model": target["model"]})
-        review_request["reviewKey"] = target["reviewKey"]
-        results.append(_run_review(db, task.id, project, profile, target["provider"], review_request, target))
-    return _aggregate_review_results(results)
+        return {**agent_response, "reviews": list_result_responses(db, task.id)}
+    except AppError as exception:
+        if exception.code not in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE"}:
+            mark_task_failed(task, exception.code)
+            append_progress(db, task.id, "FAILED", "WARN", "Agent Review 入队失败", exception.code)
+            db.commit()
+            raise
+        _save_agent_sensitive_path_skip(
+            db,
+            task=task,
+            project=project,
+            profile=profile,
+            changed_files=_changed_file_paths(request.get("changedFiles") or []),
+            failure_code=exception.code,
+        )
+        reviews = list_result_responses(db, task.id)
+        return {**reviews[0], "taskId": task.id, "projectId": project.id, "reviews": reviews}
 
 
 def retry_review_task(db: Session, task_id: int, request: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -559,333 +326,46 @@ def retry_review_task(db: Session, task_id: int, request: dict[str, Any] | None 
         raise AppError("RESOURCE_NOT_FOUND", f"Project not found: {task.project_id}", 404)
     if not _enabled(db):
         raise AppError("BAD_REQUEST", "Code quality review is disabled", 400)
-    from app.agent_review.service import enqueue_agent_review, resolve_review_engine
+    from app.agent_review.service import enqueue_agent_review, require_agent_review
 
-    standard_enabled = _check_requested_review_engine(db, request.get("reviewEngine"))
-    requested_engine = resolve_review_engine(
-        db,
-        project,
-        request.get("reviewEngine"),
-        explicit=request.get("reviewEngine") is not None,
-    )
+    _validate_review_target(request, allow_review_key=True)
+    protect_historical_review(db, task_id)
+    require_agent_review(db, project, request.get("reviewEngine"))
+    if request.get("reviewKey"):
+        from app.agent_review.repository import selected_agent_runtime_snapshot
+        from app.agent_review.runtime import runtime_review_key
+
+        runtime = selected_agent_runtime_snapshot(db)
+        if request["reviewKey"] != runtime_review_key(runtime["runtimeCode"]):
+            raise AppError("VALIDATION_ERROR", "请选择当前 Agent Runtime 对应的 Review", 400)
     severity_policy = read_policy(db)
-    if requested_engine == "AGENT":
-        profile = _resolve_profile(db, task.code_quality_profile_code, project)
-        preflight_summary = ensure_deterministic_preflight(db, task_id)
-        review_request = _request_from_task_event(db, task, profile)
-        review_request["severityPolicy"] = severity_policy
-        review_request["_deterministicPreflightSummary"] = preflight_summary
-        response = enqueue_agent_review(
-            db,
-            task=task,
-            project=project,
-            profile=profile,
-            request=review_request,
-            comparison_mode=True,
-        )
-        return {**response, "reviews": list_result_responses(db, task_id)}
-    if not standard_enabled:
-        raise AppError(NO_REVIEW_ENGINE_CODE, NO_REVIEW_ENGINE_MESSAGE, 409)
-    review_key = (request or {}).get("reviewKey")
-    response = enqueue_retry_review(db, task_id, review_key=review_key)
-    preflight_summary = ensure_deterministic_preflight(db, task_id, review_key=review_key)
-    if _inline_enabled():
-        result = run_retry_review_now(
-            db,
-            task_id,
-            review_key=review_key,
-            preflight_summary=preflight_summary,
-            severity_policy=severity_policy,
-        )
-        db.commit()
-        return {
-            "taskId": task_id,
-            "status": result["status"],
-            "profileCode": response["profileCode"],
-            "provider": response["provider"],
-            "overallLevel": result.get("overallLevel"),
-            "findingCount": len(result.get("findings") or []),
-            "reviews": list_result_responses(db, task_id),
-        }
-    for review in response.get("reviews") or [response]:
-        _submit_provider_job(
-            db,
-            run_retry_review_target_job,
-            task_id,
-            review.get("reviewKey"),
-            review.get("provider"),
-            review.get("model"),
-            review.get("displayName"),
-            int(review.get("sortOrder") or 0),
-            preflight_summary,
-            severity_policy,
-            job_type="AI_REVIEW",
-            task_id=task_id,
-            project_id=response.get("projectId"),
-            priority=REVIEW_JOB_PRIORITY,
-            label=f"重试 AI Review - {review.get('displayName') or review.get('provider')}",
-            review_key=review.get("reviewKey"),
-        )
-    db.commit()
-    return response
-
-
-def enqueue_retry_review(db: Session, task_id: int, review_key: str | None = None) -> dict[str, Any]:
-    if not _enabled(db):
-        raise AppError("BAD_REQUEST", "Code quality review is disabled", 400)
-    task = db.get(ReviewTask, task_id)
-    if task is None:
-        raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {task_id}", 404)
-    if task.trigger_type not in {"GITLAB_MR_WEBHOOK", "GITLAB_PUSH_WEBHOOK"}:
-        raise AppError("BAD_REQUEST", f"Only GitLab webhook tasks can retry AI Review: {task_id}", 400)
-    project = find_project_by_id(db, task.project_id)
-    if project is None:
-        raise AppError("RESOURCE_NOT_FOUND", f"Project not found: {task.project_id}", 404)
     profile = _resolve_profile(db, task.code_quality_profile_code, project)
-    targets = _resolve_review_targets(db, project, profile, task.target_type)
-    if review_key:
-        targets = [target for target in targets if target["reviewKey"] == review_key]
-        if not targets:
-            raise AppError("BAD_REQUEST", f"Review model not found for task {task_id}: {review_key}", 400)
-    queued_reviews = []
-    for target in targets:
-        provider = target["provider"]
-        request = _request_from_task_event(db, task, profile)
-        request["model"] = target["model"]
-        request["reviewKey"] = target["reviewKey"]
-        delete_progress(db, task.id, review_key=target["reviewKey"])
-        delete_fix_previews(db, task.id, review_key=target["reviewKey"])
-        append_progress(
-            db,
-            task.id,
-            "QUEUED",
-            "INFO",
-            "AI Review 已进入执行队列",
-            json.dumps({"retry": True, "provider": provider.provider_code, "profileCode": profile.profile_code}),
-            review_key=target["reviewKey"],
-        )
-        save_result(
-            db,
-            task_id=task.id,
-            review_key=target["reviewKey"],
-            project_id=project.id,
-            profile_code=profile.profile_code,
-            provider=provider.provider_code,
-            model=request.get("model") or provider.model_name,
-            display_name=target["displayName"],
-            sort_order=target["sortOrder"],
-            result=_running_result_payload(),
-        )
-        queued_reviews.append(
-            {
-                "reviewKey": target["reviewKey"],
-                "profileCode": profile.profile_code,
-                "provider": provider.provider_code,
-                "model": request.get("model") or provider.model_name,
-                "displayName": target["displayName"],
-                "sortOrder": target["sortOrder"],
-                "status": "RUNNING",
-                "findingCount": 0,
-            }
-        )
-    db.commit()
-    first_review = queued_reviews[0]
-    return {
-        "taskId": task.id,
-        "projectId": project.id,
-        "status": "RUNNING",
-        "profileCode": first_review["profileCode"],
-        "provider": first_review["provider"],
-        "reviewKey": first_review["reviewKey"],
-        "overallLevel": None,
-        "findingCount": 0,
-        "reviews": queued_reviews,
-    }
-
-
-def run_retry_review_job(task_id: int) -> dict[str, Any]:
-    db = SessionLocal()
-    try:
-        result = run_retry_review_now(db, task_id)
-        db.commit()
-        return result
-    except Exception as exception:
-        task = db.get(ReviewTask, task_id)
-        if task is not None:
-            mark_task_failed(task, str(exception))
-            append_progress(db, task_id, "FAILED", "ERROR", "AI Review 后台执行失败", str(exception))
-        db.commit()
-        return {"status": "FAILED", "errorMessage": str(exception)}
-    finally:
-        db.close()
-
-
-def run_retry_review_target_job(
-    task_id: int,
-    review_key: str | None,
-    provider_code: str | None,
-    model: str | None,
-    display_name: str | None,
-    sort_order: int,
-    preflight_summary: dict[str, Any] | None = None,
-    severity_policy: dict | None = None,
-) -> dict[str, Any]:
-    db = SessionLocal()
-    try:
-        task = db.get(ReviewTask, task_id)
-        if task is None:
-            raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {task_id}", 404)
-        project = find_project_by_id(db, task.project_id)
-        if project is None:
-            raise AppError("RESOURCE_NOT_FOUND", f"Project not found: {task.project_id}", 404)
-        profile = _resolve_profile(db, task.code_quality_profile_code, project)
-        provider = get_provider(db, provider_code)
-        request = _request_from_task_event(db, task, profile)
-        request["severityPolicy"] = severity_policy
-        request["model"] = model
-        request["reviewKey"] = review_key
-        request["_deterministicPreflightSummary"] = preflight_summary
-        result = _run_review(
-            db,
-            task.id,
-            project,
-            profile,
-            provider,
-            request,
-            {
-                "reviewKey": review_key,
-                "displayName": display_name,
-                "sortOrder": sort_order,
-            },
-        )
-        db.commit()
-        return result
-    except Exception as exception:
-        task = db.get(ReviewTask, task_id)
-        review_result = find_result_response_by_key(db, task_id, review_key)
-        if task is not None and (review_result or {}).get("status") != "SUCCESS":
-            _sync_task_status_after_review(db, task_id, {"status": "FAILED", "errorMessage": str(exception)})
-            append_progress(db, task_id, "FAILED", "ERROR", "AI Review 后台执行失败", str(exception), review_key=review_key)
-        db.commit()
-        return {"status": "FAILED", "errorMessage": str(exception)}
-    finally:
-        db.close()
-
-
-def run_retry_review_now(
-    db: Session,
-    task_id: int,
-    review_key: str | None = None,
-    preflight_summary: dict[str, Any] | None = None,
-    severity_policy: dict | None = None,
-) -> dict[str, Any]:
-    task = db.get(ReviewTask, task_id)
-    if task is None:
-        raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {task_id}", 404)
-    project = find_project_by_id(db, task.project_id)
-    if project is None:
-        raise AppError("RESOURCE_NOT_FOUND", f"Project not found: {task.project_id}", 404)
-    profile = _resolve_profile(db, task.code_quality_profile_code, project)
-    targets = _resolve_review_targets(db, project, profile, task.target_type)
-    if review_key:
-        targets = [target for target in targets if target["reviewKey"] == review_key]
-        if not targets:
-            raise AppError("BAD_REQUEST", f"Review model not found for task {task_id}: {review_key}", 400)
-    results = []
-    for target in targets:
-        request = _request_from_task_event(db, task, profile)
-        request["severityPolicy"] = severity_policy
-        request["model"] = target["model"]
-        request["reviewKey"] = target["reviewKey"]
-        request["_deterministicPreflightSummary"] = preflight_summary
-        results.append(_run_review(db, task.id, project, profile, target["provider"], request, target))
-    return _aggregate_review_results(results)
-
-
-def _agent_preflight_fallback_metadata(
-    db: Session,
-    *,
-    task_id: int,
-    exception: AppError,
-    standard_enabled: bool,
-) -> dict[str, Any] | None:
-    from app.review_memory.retrieval import BLOCKING_MEMORY_CODES
-
-    if exception.code in BLOCKING_MEMORY_CODES:
-        # Required memory failures must never silently bypass project rules via STANDARD.
-        task = db.get(ReviewTask, task_id)
-        if task is not None:
-            task.review_status = "REVIEW_FAILED"
-            task.updated_at = datetime.now()
-        db.commit()
-        raise exception
-    failure_code = str(exception.code or "AGENT_UNAVAILABLE")[:64]
-    failure_message = (
-        scrub_sensitive(str(exception.message or "Agent Review preflight failed"))
-        or "Agent Review preflight failed"
-    )[:1000]
-    summary = {
-        "status": "UNAVAILABLE",
-        "fallbackTriggered": standard_enabled,
-        "failureCode": failure_code,
-        "failureMessage": failure_message,
-    }
-    append_progress(
+    if not profile.enabled:
+        raise AppError("BAD_REQUEST", "Review Profile 已停用", 400)
+    review_request = _request_from_task_event(db, task, profile)
+    if not review_request["changedFiles"]:
+        raise AppError("REVIEW_INPUT_UNAVAILABLE", "此任务缺少可重放的差异，请按指定提交发起新审查", 409)
+    preflight_summary = ensure_deterministic_preflight(db, task_id)
+    review_request["severityPolicy"] = severity_policy
+    review_request["_deterministicPreflightSummary"] = preflight_summary
+    response = enqueue_agent_review(
         db,
-        task_id,
-        "AGENT_PREFLIGHT_FAILED",
-        "WARN",
-        "Agent Review 入队前检查失败，准备执行普通 Review 降级"
-        if standard_enabled else "Agent Review 入队前检查失败，Standard Review 已关闭",
-        json.dumps(summary, ensure_ascii=False),
+        task=task,
+        project=project,
+        profile=profile,
+        request=review_request,
+        comparison_mode=True,
     )
-    if not standard_enabled:
-        task = db.get(ReviewTask, task_id)
-        if task is not None:
-            task.review_status = "REVIEW_FAILED"
-            task.updated_at = datetime.now()
-        return None
-    return {
-        "requestedEngine": "AGENT",
-        "effectiveEngine": "STANDARD_FALLBACK",
-        "agentRunSummary": summary,
-    }
+    return {**response, "reviews": list_result_responses(db, task_id)}
 
 
-@contextmanager
-def _auto_fallback_failure_guard(
-    db: Session,
-    task: ReviewTask,
-    *,
-    enabled: bool,
-):
-    try:
-        yield
-    except Exception:
-        if enabled:
-            _mark_auto_fallback_schedule_failed(db, int(task.id))
-        raise
-
-
-def _mark_auto_fallback_schedule_failed(db: Session, task_id: int) -> None:
-    db.rollback()
-    try:
-        persisted_fallback_result = db.scalar(
-            select(CodeQualityReviewResult.id)
-            .where(CodeQualityReviewResult.task_id == task_id)
-            .where(CodeQualityReviewResult.requested_engine == "AGENT")
-            .where(CodeQualityReviewResult.effective_engine == "STANDARD_FALLBACK")
-            .limit(1)
-        )
-        if persisted_fallback_result is not None:
-            return
-        task = db.get(ReviewTask, task_id)
-        if task is not None:
-            task.review_status = "REVIEW_FAILED"
-            task.updated_at = datetime.now()
-        db.commit()
-    except Exception:
-        db.rollback()
+def _validate_review_target(request: dict[str, Any], *, allow_review_key: bool = False) -> None:
+    if str(request.get("reviewEngine") or "").strip().upper() in {"STANDARD", "STANDARD_FALLBACK"}:
+        raise AppError("STANDARD_REVIEW_RETIRED", "Standard Review 已退役", 409)
+    if (request.get("reviewKey") and not allow_review_key) or any(
+        request.get(name) for name in ("providerCode", "provider", "model")
+    ):
+        raise AppError("VALIDATION_ERROR", "新审查使用当前 Agent Runtime，请移除旧审查目标", 400)
 
 
 def _save_agent_sensitive_path_skip(
@@ -897,7 +377,7 @@ def _save_agent_sensitive_path_skip(
     changed_files: list[str],
     failure_code: str,
 ) -> None:
-    from app.agent_review.repository import AGENT_MODEL, AGENT_REVIEW_KEY
+    from app.agent_review.repository import AGENT_REVIEW_KEY
 
     excluded_paths = [
         str(path or "").strip().replace("\\", "/")
@@ -920,8 +400,8 @@ def _save_agent_sensitive_path_skip(
         review_key=AGENT_REVIEW_KEY,
         project_id=project.id,
         profile_code=profile.profile_code,
-        provider="DEEPSEEK",
-        model=AGENT_MODEL,
+        provider="-",
+        model=None,
         display_name="Agent · 安全跳过",
         sort_order=5,
         result={
@@ -935,7 +415,7 @@ def _save_agent_sensitive_path_skip(
             "startedAt": utc_now(),
             "finishedAt": utc_now(),
             "requestedEngine": "AGENT",
-            "effectiveEngine": "AGENT",
+            "effectiveEngine": "NONE",
             "agentRunSummary": summary,
         },
     )
@@ -948,7 +428,7 @@ def _save_agent_sensitive_path_skip(
         json.dumps(summary, ensure_ascii=False),
         review_key=AGENT_REVIEW_KEY,
     )
-    refresh_review_status(db, task.id)
+    _sync_task_status_after_review(db, task.id, {"status": "SKIPPED"})
     db.commit()
 
 
@@ -1093,7 +573,7 @@ def record_auto_fix_candidate(db: Session, saved: CodeQualityReviewResult) -> No
     snapshot = read_json(saved.review_snapshot_json, {})
     if (
         saved.status != "SUCCESS"
-        or saved.effective_engine not in {"AGENT", "STANDARD"}
+        or saved.effective_engine != "AGENT"
         or not isinstance(snapshot, dict)
         or not snapshot.get("isPrimary")
         or not snapshot.get("complete")
@@ -1167,16 +647,15 @@ def trigger_auto_review(
     )
     if not profile.enabled or not ai_policy.get("aiReviewEnabled") or not ai_policy.get("triggerOnMr"):
         return False
-    from app.agent_review.service import enqueue_agent_review, resolve_review_engine
+    from app.agent_review.service import enqueue_agent_review, require_agent_review
 
-    standard_enabled = get_settings_record(db).standard_review_enabled
-    selected_engine = resolve_review_engine(db, project, explicit=False)
-    if selected_engine != "AGENT" and not standard_enabled:
+    try:
+        require_agent_review(db, project)
+    except AppError as exception:
         task.review_status = "SKIPPED"
         task.updated_at = datetime.now()
-        append_progress(db, task.id, "SKIPPED", "INFO", NO_REVIEW_ENGINE_MESSAGE, NO_REVIEW_ENGINE_CODE)
+        append_progress(db, task.id, "SKIPPED", "INFO", exception.message, exception.code)
         return False
-    targets = _resolve_review_targets(db, project, profile, task.target_type) if standard_enabled else []
     base_request = {
         "severityPolicy": read_policy(db),
         "mode": "DIFF_TEXT",
@@ -1203,121 +682,41 @@ def trigger_auto_review(
     task.review_status = "REVIEWING"
     task.updated_at = datetime.now()
     preflight_summary = ensure_deterministic_preflight(db, task.id, changed_files=changed_files)
-    fallback_metadata: dict[str, Any] = {}
-    if selected_engine == "AGENT":
-        agent_request = _build_review_request(profile, base_request)
-        agent_request["_deterministicPreflightSummary"] = preflight_summary
-        if input_snapshot is not None:
-            agent_request["_reviewSnapshot"] = {**input_snapshot, "isPrimary": True}
-        try:
-            enqueue_agent_review(
+    agent_request = _build_review_request(profile, base_request)
+    agent_request["_deterministicPreflightSummary"] = preflight_summary
+    if input_snapshot is not None:
+        agent_request["_reviewSnapshot"] = {**input_snapshot, "isPrimary": True}
+    try:
+        enqueue_agent_review(
+            db,
+            task=task,
+            project=project,
+            profile=profile,
+            request=agent_request,
+            completion_context=_build_agent_completion_context(
+                rule_result_id=rule_result_id,
+                focus_change_types=focus_change_types,
+                focus_rule_codes=focus_rule_codes,
+                notification_context=notification_context,
+                reminder_card_enabled=reminder_card_enabled,
+            ),
+        )
+        return True
+    except AppError as exception:
+        if exception.code in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE"}:
+            _save_agent_sensitive_path_skip(
                 db,
                 task=task,
                 project=project,
                 profile=profile,
-                request=agent_request,
-                completion_context=_build_agent_completion_context(
-                    rule_result_id=rule_result_id,
-                    focus_change_types=focus_change_types,
-                    focus_rule_codes=focus_rule_codes,
-                    notification_context=notification_context,
-                    reminder_card_enabled=reminder_card_enabled,
-                ),
+                changed_files=base_request["changedFiles"],
+                failure_code=exception.code,
             )
             return True
-        except AppError as exception:
-            if exception.code in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE"}:
-                _save_agent_sensitive_path_skip(
-                    db,
-                    task=task,
-                    project=project,
-                    profile=profile,
-                    changed_files=base_request["changedFiles"],
-                    failure_code=exception.code,
-                )
-                return True
-            fallback_metadata = _agent_preflight_fallback_metadata(
-                db,
-                task_id=task.id,
-                exception=exception,
-                standard_enabled=standard_enabled,
-            )
-            if fallback_metadata is None:
-                return False
-    with _auto_fallback_failure_guard(db, task, enabled=bool(fallback_metadata)):
-        for index, target in enumerate(targets):
-            provider = target["provider"]
-            request = _build_review_request(
-                profile,
-                {**base_request, "model": target["model"]},
-            )
-            request["reviewKey"] = target["reviewKey"]
-            request["_deterministicPreflightSummary"] = preflight_summary
-            request.update(fallback_metadata)
-            if input_snapshot is not None:
-                request["_reviewSnapshot"] = {
-                    **input_snapshot,
-                    "isPrimary": index == 0 and not fallback_metadata,
-                    "providerDigest": review_provider_digest(provider),
-                }
-            append_progress(
-                db,
-                task.id,
-                "QUEUED",
-                "INFO",
-                "AI Review 已进入执行队列",
-                f"provider={provider.provider_code}, profile={profile.profile_code}",
-                review_key=target["reviewKey"],
-            )
-            save_result(
-                db,
-                task_id=task.id,
-                review_key=target["reviewKey"],
-                project_id=project.id,
-                profile_code=profile.profile_code,
-                provider=provider.provider_code,
-                model=request.get("model") or provider.model_name,
-                display_name=target["displayName"],
-                sort_order=target["sortOrder"],
-                result=_running_result_payload(),
-            )
-            if _inline_enabled():
-                result = _run_review(db, task.id, project, profile, provider, request, target)
-                _send_auto_review_notification(
-                    db,
-                    task.id,
-                    result,
-                    rule_result_id,
-                    risk_card,
-                    focus_change_types,
-                    focus_rule_codes,
-                    notification_context,
-                    reminder_card_enabled,
-                )
-                continue
-            _submit_provider_job(
-                db,
-                run_auto_review_job,
-                task.id,
-                project.id,
-                profile.profile_code,
-                provider.provider_code,
-                request,
-                rule_result_id,
-                risk_card,
-                focus_change_types or [],
-                focus_rule_codes or [],
-                notification_context or {},
-                reminder_card_enabled,
-                target,
-                job_type="AI_REVIEW",
-                task_id=task.id,
-                project_id=project.id,
-                priority=REVIEW_JOB_PRIORITY,
-                label=f"MR AI Review - {target['displayName']}",
-                review_key=target["reviewKey"],
-            )
-    return True
+        task.review_status = "REVIEW_FAILED"
+        task.updated_at = datetime.now()
+        append_progress(db, task.id, "AGENT_PREFLIGHT_FAILED", "WARN", "Agent Review 入队失败", exception.code)
+        return False
 
 
 def _trigger_push_auto_review(
@@ -1374,11 +773,11 @@ def _trigger_push_auto_review(
             reason_summary="当前项目 Review 设置未开启 Push 自动触发。",
         )
         return False
-    from app.agent_review.service import enqueue_agent_review, resolve_review_engine
+    from app.agent_review.service import enqueue_agent_review, require_agent_review
 
-    standard_enabled = get_settings_record(db).standard_review_enabled
-    selected_engine = resolve_review_engine(db, project, explicit=False)
-    if selected_engine != "AGENT" and not standard_enabled:
+    try:
+        require_agent_review(db, project)
+    except AppError as exception:
         _save_push_gate_rejection(
             db,
             task=task,
@@ -1387,17 +786,16 @@ def _trigger_push_auto_review(
             focus_change_types=focus_change_types,
             focus_rule_codes=focus_rule_codes,
             profile_code=profile.profile_code,
-            reason_code=NO_REVIEW_ENGINE_CODE,
-            reason_summary=NO_REVIEW_ENGINE_MESSAGE,
+            reason_code=exception.code,
+            reason_summary=exception.message,
         )
         return False
-    targets = _resolve_review_targets(db, project, profile, task.target_type) if standard_enabled else []
     gate = _evaluate_push_gate(
         db,
         task=task,
         profile=profile,
         push_policy=ai_policy,
-        provider_code=targets[0]["provider"].provider_code if targets else None,
+        provider_code=None,
         changed_files=changed_files,
         diff_text=diff_text,
         risk_card=risk_card,
@@ -1434,174 +832,41 @@ def _trigger_push_auto_review(
     preflight_summary = ensure_deterministic_preflight(db, task.id, changed_files=changed_files)
     gate["ai_review_scheduled"] = True
     save_push_gate_decision(db, **gate)
-    fallback_metadata: dict[str, Any] = {}
-    if selected_engine == "AGENT":
-        agent_request = _build_review_request(profile, base_request)
-        agent_request["_deterministicPreflightSummary"] = preflight_summary
-        try:
-            enqueue_agent_review(
+    agent_request = _build_review_request(profile, base_request)
+    agent_request["_deterministicPreflightSummary"] = preflight_summary
+    try:
+        enqueue_agent_review(
+            db,
+            task=task,
+            project=project,
+            profile=profile,
+            request=agent_request,
+            completion_context=_build_agent_completion_context(
+                rule_result_id=rule_result_id,
+                focus_change_types=focus_change_types,
+                focus_rule_codes=focus_rule_codes,
+                notification_context=notification_context,
+                reminder_card_enabled=reminder_card_enabled,
+            ),
+        )
+        return True
+    except AppError as exception:
+        if exception.code in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE"}:
+            _save_agent_sensitive_path_skip(
                 db,
                 task=task,
                 project=project,
                 profile=profile,
-                request=agent_request,
-                completion_context=_build_agent_completion_context(
-                    rule_result_id=rule_result_id,
-                    focus_change_types=focus_change_types,
-                    focus_rule_codes=focus_rule_codes,
-                    notification_context=notification_context,
-                    reminder_card_enabled=reminder_card_enabled,
-                ),
+                changed_files=base_request["changedFiles"],
+                failure_code=exception.code,
             )
             return True
-        except AppError as exception:
-            if exception.code in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE"}:
-                _save_agent_sensitive_path_skip(
-                    db,
-                    task=task,
-                    project=project,
-                    profile=profile,
-                    changed_files=base_request["changedFiles"],
-                    failure_code=exception.code,
-                )
-                return True
-            fallback_metadata = _agent_preflight_fallback_metadata(
-                db,
-                task_id=task.id,
-                exception=exception,
-                standard_enabled=standard_enabled,
-            )
-            if fallback_metadata is None:
-                gate["ai_review_scheduled"] = False
-                save_push_gate_decision(db, **gate)
-                return False
-    with _auto_fallback_failure_guard(db, task, enabled=bool(fallback_metadata)):
-        for target in targets:
-            provider = target["provider"]
-            request = _build_review_request(
-                profile,
-                {**base_request, "model": target["model"]},
-            )
-            request["reviewKey"] = target["reviewKey"]
-            request["_deterministicPreflightSummary"] = preflight_summary
-            request.update(fallback_metadata)
-            append_progress(
-                db,
-                task.id,
-                "QUEUED",
-                "INFO",
-                "Push AI Review 已通过自动审核并进入队列",
-                f"reasonCode={gate['reason_code']}, provider={provider.provider_code}, profile={profile.profile_code}",
-                review_key=target["reviewKey"],
-            )
-            save_result(
-                db,
-                task_id=task.id,
-                review_key=target["reviewKey"],
-                project_id=project.id,
-                profile_code=profile.profile_code,
-                provider=provider.provider_code,
-                model=request.get("model") or provider.model_name,
-                display_name=target["displayName"],
-                sort_order=target["sortOrder"],
-                result=_running_result_payload(),
-            )
-            if _inline_enabled():
-                result = _run_review(db, task.id, project, profile, provider, request, target)
-                _send_auto_review_notification(
-                    db,
-                    task.id,
-                    result,
-                    rule_result_id,
-                    risk_card,
-                    focus_change_types,
-                    focus_rule_codes,
-                    notification_context,
-                    reminder_card_enabled,
-                )
-                continue
-            _submit_provider_job(
-                db,
-                run_auto_review_job,
-                task.id,
-                project.id,
-                profile.profile_code,
-                provider.provider_code,
-                request,
-                rule_result_id,
-                risk_card,
-                focus_change_types,
-                focus_rule_codes,
-                notification_context,
-                reminder_card_enabled,
-                target,
-                job_type="AI_REVIEW",
-                task_id=task.id,
-                project_id=project.id,
-                priority=REVIEW_JOB_PRIORITY,
-                label=f"Push AI Review - {target['displayName']}",
-                review_key=target["reviewKey"],
-            )
-    return True
-
-
-def run_auto_review_job(
-    task_id: int,
-    project_id: int,
-    profile_code: str,
-    provider_code: str,
-    request: dict[str, Any],
-    rule_result_id: int | None,
-    risk_card: dict | None,
-    focus_change_types: list[str],
-    focus_rule_codes: list[str],
-    notification_context: dict,
-    reminder_card_enabled: bool = True,
-    target: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    db = SessionLocal()
-    is_fix_review = False
-    try:
-        task = db.get(ReviewTask, task_id)
-        is_fix_review = task is not None and task.trigger_type == AUTO_FIX_REVIEW_TRIGGER
-        project = find_project_by_id(db, project_id)
-        if project is None:
-            error_message = f"Project not found: {project_id}"
-            if is_fix_review:
-                fail_auto_fix_review(db, task_id, request.get("reviewKey"), error_message)
-            if task is not None:
-                mark_task_failed(task, error_message)
-            append_progress(db, task_id, "FAILED", "ERROR", "AI Review 后台执行失败", error_message, review_key=request.get("reviewKey"))
-            db.commit()
-            return {"status": "FAILED", "errorMessage": error_message}
-        profile = get_profile(db, profile_code)
-        provider = get_provider(db, provider_code)
-        result = _run_review(db, task_id, project, profile, provider, request, target)
-        if not is_fix_review:
-            _send_auto_review_notification(
-                db,
-                task_id,
-                result,
-                rule_result_id,
-                risk_card,
-                focus_change_types,
-                focus_rule_codes,
-                notification_context,
-                reminder_card_enabled,
-            )
-        db.commit()
-        return result
-    except Exception as exception:
-        if is_fix_review:
-            db.rollback()
-            fail_auto_fix_review(db, task_id, request.get("reviewKey"), str(exception))
-        else:
-            _sync_task_status_after_review(db, task_id, {"status": "FAILED", "errorMessage": str(exception)})
-        append_progress(db, task_id, "FAILED", "ERROR", "AI Review 后台执行失败", str(exception), review_key=request.get("reviewKey"))
-        db.commit()
-        return {"status": "FAILED", "errorMessage": str(exception)}
-    finally:
-        db.close()
+        task.review_status = "REVIEW_FAILED"
+        task.updated_at = datetime.now()
+        append_progress(db, task.id, "AGENT_PREFLIGHT_FAILED", "WARN", "Agent Review 入队失败", exception.code)
+        gate["ai_review_scheduled"] = False
+        save_push_gate_decision(db, **gate)
+        return False
 
 
 def fail_auto_fix_review(
@@ -1636,6 +901,8 @@ def dispatch_auto_fix_review(
     task = db.get(ReviewTask, task_id)
     if task is None or task.trigger_type != AUTO_FIX_REVIEW_TRIGGER:
         raise AppError("RESOURCE_NOT_FOUND", "Auto-fix review task not found", 404)
+    if source["effectiveEngine"] != "AGENT":
+        raise AppError("STANDARD_REVIEW_RETIRED", "Standard 来源的自动修复复审已退役", 409)
     if find_result_response_by_key(db, task_id, source["reviewKey"]):
         return
     project = find_project_by_id(db, task.project_id)
@@ -1670,99 +937,36 @@ def dispatch_auto_fix_review(
     if file_rule_version:
         snapshot["fileRuleCatalogVersion"] = file_rule_version
     request["_reviewSnapshot"] = snapshot
-    if source["effectiveEngine"] == "AGENT":
-        from app.agent_review.service import enqueue_agent_review
+    from app.agent_review.service import enqueue_agent_review, require_agent_review
 
-        enqueue_agent_review(
-            db,
-            task=task,
-            project=project,
-            profile=profile,
-            request=request,
-            expected_runtime={
-                "runtimeCode": original_snapshot.get("runtimeCode"),
-                "runtimeDigest": original_snapshot.get("runtimeDigest"),
-                "reviewKey": review_key,
-                "provider": source["provider"],
-                "model": source["model"],
-            },
-        )
-        return
-    if source["effectiveEngine"] != "STANDARD":
-        raise AppError("AUTO_FIX_REVIEW_CONFIG_CHANGED", "Unsupported source review engine", 409)
-    if not get_settings_record(db).standard_review_enabled:
-        raise AppError("STANDARD_REVIEW_DISABLED", STANDARD_REVIEW_DISABLED_MESSAGE, 409)
-    provider = get_provider(db, source["provider"])
-    if not provider.enabled or review_provider_digest(provider) != original_snapshot.get("providerDigest"):
-        raise AppError("AUTO_FIX_REVIEW_CONFIG_CHANGED", "Review provider changed since the original result", 409)
-    snapshot["providerDigest"] = original_snapshot["providerDigest"]
-    display_name = source.get("displayName") or "Standard"
-    sort_order = int(source.get("sortOrder") or 0)
-    save_result(
+    if not _enabled(db):
+        raise AppError("BAD_REQUEST", "Code quality review is disabled", 409)
+    require_agent_review(db, project)
+    enqueue_agent_review(
         db,
-        task_id=task_id,
-        review_key=review_key,
-        project_id=task.project_id,
-        profile_code=profile.profile_code,
-        provider=provider.provider_code,
-        model=source["model"],
-        display_name=display_name,
-        sort_order=sort_order,
-        result={**_running_result_payload(), "reviewSnapshot": snapshot},
-    )
-    append_progress(
-        db,
-        task_id,
-        "QUEUED",
-        "INFO",
-        "修复复审已进入执行队列",
-        review_key=review_key,
-    )
-    target = {"reviewKey": review_key, "displayName": display_name, "sortOrder": sort_order}
-    _submit_provider_job(
-        db,
-        run_auto_review_job,
-        task_id,
-        task.project_id,
-        profile.profile_code,
-        provider.provider_code,
-        request,
-        None,
-        None,
-        [],
-        [],
-        {},
-        False,
-        target,
-        job_type="AI_REVIEW",
-        task_id=task_id,
-        project_id=task.project_id,
-        priority=REVIEW_JOB_PRIORITY,
-        label="自动修复后的复审",
-        review_key=review_key,
+        task=task,
+        project=project,
+        profile=profile,
+        request=request,
+        expected_runtime={
+            "runtimeCode": original_snapshot.get("runtimeCode"),
+            "runtimeDigest": original_snapshot.get("runtimeDigest"),
+            "reviewKey": review_key,
+            "provider": source["provider"],
+            "model": source["model"],
+        },
     )
 
 
-def agent_standard_fallback_enabled(db: Session) -> bool:
-    settings = get_settings_record(db)
-    return settings.review_enabled and settings.standard_review_enabled
-
-
-def finish_agent_without_standard(db: Session, task: ReviewTask, run) -> dict[str, Any]:
+def finish_unsuccessful_agent_review(db: Session, task: ReviewTask, run) -> dict[str, Any]:
     from app.agent_review.repository import run_to_summary
     from app.agent_review.service import _finish_existing_review_flow
     from app.review_memory.summary import retain_memory_summary
 
-    if run.effective_engine == "STANDARD_FALLBACK":
-        append_progress(
-            db, task.id, "FAILED", "WARN", "Agent Review 失败，Standard 降级不可用",
-            run.failure_code, review_key=run.review_key,
-        )
-    run.effective_engine = "AGENT"
     run.input_json = retain_memory_summary(run.input_json)
     result = {
         **_running_result_payload(),
-        "status": "FAILED",
+        "status": "SKIPPED" if run.status == "CANCELLED" else "FAILED",
         "requestedEngine": "AGENT",
         "effectiveEngine": "AGENT",
         "agentRunId": run.id,
@@ -1772,8 +976,10 @@ def finish_agent_without_standard(db: Session, task: ReviewTask, run) -> dict[st
         "finishedAt": run.finished_at,
     }
     existing = find_result_response_by_key(db, task.id, run.review_key)
-    if existing and existing.get("agentRunId") not in {None, run.id}:
+    if existing and (existing.get("agentRunId") != run.id or existing.get("effectiveEngine") != "AGENT"):
         return result
+    if (existing or {}).get("reviewSnapshot"):
+        result["reviewSnapshot"] = {**existing["reviewSnapshot"], "complete": False}
     save_result(
         db,
         task_id=task.id,
@@ -1786,192 +992,9 @@ def finish_agent_without_standard(db: Session, task: ReviewTask, run) -> dict[st
         sort_order=(existing or {}).get("sortOrder") or 5,
         result=result,
     )
+    result.update(reviewKey=run.review_key, provider=run.provider, model=run.model)
     _finish_existing_review_flow(db, run, result)
     return result
-
-
-def schedule_agent_standard_fallback(db: Session, run_id: int) -> None:
-    """Queue the existing STANDARD pipeline for a failed Agent run."""
-    from app.agent_review.models import AgentReviewRun
-    from app.review_memory.retrieval import BLOCKING_MEMORY_CODES
-
-    run = db.get(AgentReviewRun, run_id)
-    if run is None or run.status == "CANCELLED":
-        return
-    task = db.get(ReviewTask, run.task_id)
-    if task is None:
-        raise AppError("RESOURCE_NOT_FOUND", f"Agent fallback task not found: {run.task_id}", 404)
-    if task.trigger_type == AUTO_FIX_REVIEW_TRIGGER:
-        from app.review_memory.summary import retain_memory_summary
-
-        run.effective_engine = "AGENT"
-        run.input_json = retain_memory_summary(run.input_json)
-        fail_auto_fix_review(db, task.id, run.review_key, run.failure_message or "Agent Review failed")
-        db.commit()
-        return
-    if run.failure_code in BLOCKING_MEMORY_CODES:
-        return
-    existing_job_id = db.scalar(
-        select(CodeQualitySchedulerJob.id)
-        .where(CodeQualitySchedulerJob.job_type == "AI_REVIEW")
-        .where(CodeQualitySchedulerJob.task_id == run.task_id)
-        .where(CodeQualitySchedulerJob.review_key == run.review_key)
-        .where(CodeQualitySchedulerJob.label == "Agent Review 降级 - Standard")
-        .limit(1)
-    )
-    if existing_job_id is not None:
-        return
-    if not agent_standard_fallback_enabled(db):
-        finish_agent_without_standard(db, task, run)
-        db.commit()
-        return
-    _submit_provider_job(
-        db,
-        run_agent_standard_fallback_job,
-        run_id,
-        job_type="AI_REVIEW",
-        task_id=run.task_id,
-        project_id=task.project_id,
-        priority=REVIEW_JOB_PRIORITY,
-        label="Agent Review 降级 - Standard",
-        review_key=run.review_key,
-    )
-    append_progress(
-        db,
-        run.task_id,
-        "AGENT_FALLBACK_QUEUED",
-        "WARN",
-        "Agent Review 租约或执行失败，已进入普通 Review 降级队列",
-        json.dumps({"runId": run.id, "failureCode": run.failure_code}, ensure_ascii=False),
-        review_key=run.review_key,
-    )
-    db.commit()
-
-
-def list_unscheduled_agent_standard_fallback_run_ids(db: Session) -> list[int]:
-    """Find terminal Agent runs whose persisted STANDARD fallback job was never created."""
-    from app.agent_review.models import AgentReviewRun
-    from app.review_memory.retrieval import BLOCKING_MEMORY_CODES
-
-    runs = db.scalars(
-        select(AgentReviewRun)
-        .where(AgentReviewRun.status.in_(["FAILED", "TIMED_OUT"]))
-        .where(AgentReviewRun.effective_engine == "STANDARD_FALLBACK")
-        .where(AgentReviewRun.input_json.is_not(None))
-        .order_by(AgentReviewRun.id.asc())
-    ).all()
-    pending: list[int] = []
-    for run in runs:
-        if run.failure_code in BLOCKING_MEMORY_CODES:
-            continue
-        input_payload = read_json(run.input_json, {})
-        if not isinstance(input_payload, dict) or not isinstance(input_payload.get("case"), dict):
-            # Completed fallback retains memory metadata only; it has no input to recover.
-            continue
-        existing_job_id = db.scalar(
-            select(CodeQualitySchedulerJob.id)
-            .where(CodeQualitySchedulerJob.job_type == "AI_REVIEW")
-            .where(CodeQualitySchedulerJob.task_id == run.task_id)
-            .where(CodeQualitySchedulerJob.review_key == run.review_key)
-            .where(CodeQualitySchedulerJob.label == "Agent Review 降级 - Standard")
-            .limit(1)
-        )
-        if existing_job_id is None:
-            pending.append(int(run.id))
-    return pending
-
-
-def run_agent_standard_fallback_job(run_id: int) -> dict[str, Any]:
-    from app.agent_review.models import AgentReviewRun
-    from app.agent_review.repository import run_to_summary
-    from app.review_memory.retrieval import BLOCKING_MEMORY_CODES
-
-    db = SessionLocal()
-    try:
-        run = db.get(AgentReviewRun, run_id)
-        if run is None:
-            raise AppError("RESOURCE_NOT_FOUND", f"Agent Review run not found: {run_id}", 404)
-        if run.failure_code in BLOCKING_MEMORY_CODES:
-            raise AppError("MEMORY_LOOKUP_FAILED", "Required memory failure cannot use Standard fallback", 503)
-        task = db.get(ReviewTask, run.task_id)
-        if task is None:
-            raise AppError("RESOURCE_NOT_FOUND", "Agent fallback task or project no longer exists", 404)
-        if not agent_standard_fallback_enabled(db):
-            result = finish_agent_without_standard(db, task, run)
-            db.commit()
-            return result
-        project = find_project_by_id(db, task.project_id)
-        if project is None:
-            raise AppError("RESOURCE_NOT_FOUND", "Agent fallback task or project no longer exists", 404)
-        profile = _resolve_profile(db, task.code_quality_profile_code, project)
-        target = _resolve_review_targets(db, project, profile, task.target_type)[0]
-        input_payload = read_json(run.input_json, {})
-        case = input_payload.get("case") if isinstance(input_payload, dict) else {}
-        request = _build_review_request(
-            profile,
-            {
-                "mode": "DIFF_TEXT",
-                "severityPolicy": case.get("severityPolicy"),
-                "baseRef": case.get("baseRef") or task.target_branch,
-                "commitSha": case.get("commitSha") or task.commit_sha,
-                "title": case.get("title"),
-                "diffText": case.get("diff") or "",
-                "changedFiles": case.get("changedFiles") or [],
-                "model": target["model"],
-            },
-        )
-        request.update(
-            {
-                "reviewKey": run.review_key,
-                "requestedEngine": "AGENT",
-                "effectiveEngine": "STANDARD_FALLBACK",
-                "agentRunId": run.id,
-                "agentRunSummary": run_to_summary(run, fallback_triggered=True),
-                "_fileRuleInput": input_payload.get("fileRules"),
-            }
-        )
-        result = _run_review(
-            db,
-            task.id,
-            project,
-            profile,
-            target["provider"],
-            request,
-            {**target, "reviewKey": run.review_key, "displayName": "Agent 降级 · Standard"},
-        )
-        context = parse_agent_completion_context(
-            run.completion_context_json,
-            task_id=task.id,
-        )
-        if not run.comparison_mode and context.get("autoNotification"):
-            rule_result_id, risk_card, reminder_card_enabled = (
-                resolve_agent_completion_notification(
-                    db,
-                    task_id=task.id,
-                    context=context,
-                )
-            )
-            _send_auto_review_notification(
-                db,
-                task.id,
-                result,
-                rule_result_id,
-                risk_card,
-                context.get("focusChangeTypes") or [],
-                context.get("focusRuleCodes") or [],
-                context.get("notificationContext") or {},
-                reminder_card_enabled,
-            )
-        from app.review_memory.summary import retain_memory_summary
-
-        run.input_json = retain_memory_summary(run.input_json)
-        db.commit()
-        return result
-    except Exception as exception:
-        db.rollback()
-        return {"status": "FAILED", "errorMessage": str(exception)}
-    finally:
-        db.close()
 
 
 def get_push_gate_response(db: Session, task_id: int) -> dict[str, Any]:
@@ -2615,17 +1638,18 @@ def _sync_cancelled_agent_run(db: Session, job: dict[str, Any]) -> None:
     from app.agent_review.models import AgentReviewRun
 
     run = db.scalars(select(AgentReviewRun).where(AgentReviewRun.scheduler_job_id == job.get("id"))).first()
-    if run is None:
+    if run is None or run.status == "CANCELLED":
         return
     now = datetime.now()
     run.status = "CANCELLED"
     run.effective_engine = "AGENT"
     run.failure_code = "AGENT_CANCELLED"
-    from app.review_memory.summary import retain_memory_summary
-
-    run.input_json = retain_memory_summary(run.input_json)
+    run.failure_message = job.get("errorMessage") or "Agent Review 已取消"
     run.finished_at = now
     run.updated_at = now
+    task = db.get(ReviewTask, run.task_id)
+    if task is not None:
+        finish_unsuccessful_agent_review(db, task, run)
 
 
 def get_failure_notifications_response(db: Session) -> dict[str, Any]:
@@ -3103,28 +2127,12 @@ def run_auto_fix_preview_job(task_id: int, finding_index: int, review_key: str |
 
 
 def recover_stale_running_reviews_on_startup() -> None:
-    from app.core.config import get_settings
     from app.review_record.repository import ensure_review_task_status_schema
 
-    settings = get_settings()
-    timeout = max(
-        settings.openai_code_review_timeout_seconds,
-        settings.anthropic_code_review_timeout_seconds,
-        settings.deepseek_code_review_timeout_seconds,
-        settings.xiaomimo_code_review_timeout_seconds,
-        120,
-    )
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         ensure_review_task_status_schema(db)
+        settle_retired_standard_jobs(db)
         db.commit()
-        if not _enabled(db):
-            return
-        provider_timeout = db.scalar(select(CodeQualityModelProvider.timeout_seconds).order_by(CodeQualityModelProvider.timeout_seconds.desc()))
-        mark_stale_running_as_failed(db, max(timeout, int(provider_timeout or 0)))
-        db.commit()
-    finally:
-        db.close()
 
 
 def _run_review(
@@ -3343,6 +2351,11 @@ def _sync_task_status_after_review(db: Session, task_id: int, result: dict[str, 
     if task is None:
         return
     status = str(result.get("status") or "").upper()
+    if status == "SKIPPED" and task.trigger_type in {"CODE_QUALITY_MANUAL", AUTO_FIX_REVIEW_TRIGGER}:
+        if refresh_review_status(db, task_id) == "SKIPPED":
+            task.status = "SUCCESS"
+            task.finished_at = task.updated_at = datetime.now()
+        return
     if status == "FAILED":
         results = list_result_responses(db, task_id)
         if not any(item.get("status") in {"SUCCESS", "PARTIAL", "RUNNING"} for item in results):
@@ -3440,6 +2453,8 @@ def _save_missing_profile_failure(db: Session, task: ReviewTask, project: Projec
         provider="-",
         model=None,
         result={
+            "requestedEngine": "AGENT",
+            "effectiveEngine": "NONE",
             "status": "SKIPPED",
             "overallLevel": None,
             "summary": None,
@@ -4328,18 +3343,6 @@ def _enabled(db: Session | None = None) -> bool:
 
         return get_settings().code_quality_review_enabled
     return bool(get_settings_record(db).review_enabled)
-
-
-def _check_requested_review_engine(db: Session, override: Any) -> bool:
-    standard_enabled = get_settings_record(db).standard_review_enabled
-    if not standard_enabled:
-        from app.agent_review.repository import get_agent_settings_record
-
-        if not get_agent_settings_record(db).enabled:
-            raise AppError(NO_REVIEW_ENGINE_CODE, NO_REVIEW_ENGINE_MESSAGE, 409)
-        if str(override or "").strip().upper() == "STANDARD":
-            raise AppError("STANDARD_REVIEW_DISABLED", STANDARD_REVIEW_DISABLED_MESSAGE, 409)
-    return standard_enabled
 
 
 def _inline_enabled() -> bool:

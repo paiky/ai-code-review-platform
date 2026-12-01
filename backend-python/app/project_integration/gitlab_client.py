@@ -29,7 +29,9 @@ def list_merge_request_diffs(project_id: str, merge_request_iid: str) -> list[di
         return _list_merge_request_diffs_from_changes(project_id, merge_request_iid)
 
 
-def compare(project_id: str, from_sha: str | None, to_sha: str | None) -> list[dict[str, Any]]:
+def compare(
+    project_id: str, from_sha: str | None, to_sha: str | None, *, exact_range: bool = False,
+) -> list[dict[str, Any]]:
     _validate_ready()
     if not project_id:
         raise AppError("BAD_REQUEST", "GitLab project id is required to compare refs", 400)
@@ -39,9 +41,11 @@ def compare(project_id: str, from_sha: str | None, to_sha: str | None) -> list[d
         raise AppError("BAD_REQUEST", "GitLab compare to sha is required", 400)
     response = _get(
         f"/api/v4/projects/{_quote(project_id)}/repository/compare",
-        params={"from": from_sha, "to": to_sha},
+        params={"from": from_sha, "to": to_sha, **({"straight": "true"} if exact_range else {})},
         error_prefix="Failed to fetch GitLab compare diff",
     )
+    if exact_range and (response.get("compare_timeout") or (response.get("commit") or {}).get("id") != to_sha):
+        raise AppError("REVIEW_VERSION_UNAVAILABLE", "GitLab 未返回目标提交的完整比较", 409)
     diffs = response.get("diffs")
     if not isinstance(diffs, list):
         raise AppError("INTERNAL_ERROR", "GitLab compare response must contain a diffs array", 500)
@@ -109,7 +113,7 @@ def _get_latest_merge_request_diff_version(project_id: str, merge_request_iid: s
 
 
 def list_merge_request_version_diffs(
-    project_id: str, merge_request_iid: str, base_sha: str, head_sha: str,
+    project_id: str, merge_request_iid: str, base_sha: str, head_sha: str, *, require_complete: bool = False,
 ) -> list[dict[str, Any]]:
     _validate_ready()
     path = f"/api/v4/projects/{_quote(project_id)}/merge_requests/{_quote(merge_request_iid)}/versions"
@@ -147,6 +151,11 @@ def list_merge_request_version_diffs(
     diffs = version.get("diffs")
     if not isinstance(diffs, list):
         raise AppError("INTERNAL_ERROR", "GitLab MR diff version must contain a diffs array", 500)
+    if require_complete and (
+        version.get("overflow") or version.get("state") == "overflow"
+        or (version.get("real_size") is not None and str(version["real_size"]) != str(len(diffs)))
+    ):
+        raise AppError("REVIEW_VERSION_UNAVAILABLE", "GitLab 返回的 MR 版本差异不完整", 409)
     return [_to_diff_file(item) for item in diffs if isinstance(item, dict)]
 
 

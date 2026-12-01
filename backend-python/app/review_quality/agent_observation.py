@@ -247,8 +247,8 @@ def _load_snapshot(db: Session, filters: dict[str, Any]) -> dict[str, list[dict[
             "projectName": project.name,
             "profile": result.profile_code,
             "reviewKey": result.review_key,
-            "requestedEngine": result.requested_engine or "STANDARD",
-            "effectiveEngine": result.effective_engine or "STANDARD",
+            "requestedEngine": result.requested_engine or "UNKNOWN",
+            "effectiveEngine": result.effective_engine or "UNKNOWN",
             "status": result.status,
             "findingCount": int(result.finding_count or 0),
             "agentRunId": int(result.agent_run_id) if result.agent_run_id is not None else None,
@@ -742,7 +742,10 @@ def _public_filters(filters: dict[str, Any]) -> dict[str, Any]:
 
 
 def _result_engine(item: dict[str, Any]) -> str:
-    return "AGENT" if str(item.get("requestedEngine") or "STANDARD").upper() == "AGENT" else "STANDARD"
+    effective = str(item.get("effectiveEngine") or "UNKNOWN").upper()
+    if effective == "STANDARD_FALLBACK":
+        return "STANDARD"
+    return effective if effective in {"STANDARD", "AGENT"} else "UNATTRIBUTED"
 
 
 def _opaque_ref(kind: str, value: Any) -> str | None:

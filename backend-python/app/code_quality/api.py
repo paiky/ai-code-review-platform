@@ -47,7 +47,7 @@ async def create_model_connection(
 ) -> dict:
     payload = request.model_dump(by_alias=True)
     if request.review_type == "STANDARD":
-        return ok(service.create_standard_model_connection_response(db, payload))
+        raise AppError("STANDARD_REVIEW_RETIRED", "Standard Review 已退役，修复连接请使用 Provider 接口", 409)
     from app.agent_review.service import create_model_connection as create_agent_connection
 
     return ok(create_agent_connection(db, payload))

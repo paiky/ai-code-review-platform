@@ -14,7 +14,7 @@ from app.code_quality.models import (
     CodeQualityReviewResult,
     CodeQualitySchedulerJob,
 )
-from app.code_quality.repository import get_settings_record
+from app.code_quality.repository import get_settings_record, has_historical_review, protect_historical_review
 from app.core.errors import AppError
 from app.notification.service import dingtalk_skipped_result
 from app.project_integration.repository import find_project_by_id, resolve_project_target_config
@@ -126,10 +126,61 @@ def create_manual_review(db: Session, request: dict[str, Any]) -> dict:
         raise
 
 
-def rerun_review_task(db: Session, source_task_id: int) -> dict:
+def historical_rerun_source(db: Session, task_id: int, version: str) -> dict:
+    from app.auto_fix.gitlab import full_sha
+
+    task = db.get(ReviewTask, task_id)
+    if task is None:
+        raise AppError("RESOURCE_NOT_FOUND", "Review task not found", 404)
+    if task.trigger_type not in {"GITLAB_MR_WEBHOOK", "GITLAB_PUSH_WEBHOOK"}:
+        raise AppError("BAD_REQUEST", "所选任务缺少可核实的 GitLab 差异版本", 400)
+    base, head = task.before_sha, task.after_sha or task.commit_sha
+    if version == "current" and task.trigger_type == "GITLAB_MR_WEBHOOK":
+        project = db.get(Project, task.project_id)
+        detail = gitlab_client.get_merge_request_detail(project.git_project_id, task.external_source_id)
+        base, head = detail.get("baseSha"), detail.get("headSha")
+    elif version != "original":
+        raise AppError("VALIDATION_ERROR", "该任务不支持所选版本", 400)
+    if not full_sha(base) or not full_sha(head) or set(base) == {"0"} or set(head) == {"0"}:
+        raise AppError("REVIEW_VERSION_UNAVAILABLE", "无法核实所选版本的完整提交", 409)
+    return {"version": version, "baseSha": base, "headSha": head}
+
+
+def rerun_review_task(db: Session, source_task_id: int, revision: dict | None = None) -> dict:
     source = get_review_task_detail(db, source_task_id)
     if source["triggerType"] not in {"GITLAB_MR_WEBHOOK", "GITLAB_PUSH_WEBHOOK"}:
         raise AppError("BAD_REQUEST", "Only GitLab webhook tasks can be rerun", 400)
+    if revision is not None or has_historical_review(db, source_task_id):
+        from app.agent_review_spike.diff import has_complete_hunks
+        from app.code_quality.service import _single_file_diff_text, create_manual_review as create_agent_review
+
+        if not revision:
+            raise AppError("REVIEW_VERSION_REQUIRED", "请确认新审查的版本和完整提交", 409)
+        selected = historical_rerun_source(db, source_task_id, revision.get("version"))
+        if selected != revision:
+            raise AppError("REVIEW_VERSION_CHANGED", "版本已变化，请重新确认提交", 409)
+        task = db.get(ReviewTask, source_task_id)
+        project = db.get(Project, task.project_id)
+        base, head = selected["baseSha"], selected["headSha"]
+        if task.trigger_type == "GITLAB_MR_WEBHOOK":
+            diffs = gitlab_client.list_merge_request_version_diffs(
+                project.git_project_id, task.external_source_id, base, head, require_complete=True,
+            )
+        else:
+            diffs = gitlab_client.compare(project.git_project_id, base, head, exact_range=True)
+        files = _build_gitlab_changed_files_summary(diffs, "gitlab_api")["files"]
+        if not files or any(
+            file.get("collapsed") or file.get("tooLarge") or not has_complete_hunks((file.get("diffText") or "").rstrip("\r\n"))
+            for file in files
+        ):
+            raise AppError("REVIEW_VERSION_UNAVAILABLE", "无法取得所选提交的完整 diff", 409)
+        result = create_agent_review(db, {
+            "projectId": task.project_id, "profileCode": task.code_quality_profile_code,
+            "targetType": task.target_type, "reviewEngine": "AGENT",
+            "baseRef": base, "commitSha": head, "title": f"任务 #{task.id} 的独立审查",
+            "changedFiles": files, "diffText": "\n".join(_single_file_diff_text(file) for file in files),
+        }, confirmed_base_sha=base)
+        return {**result, "sourceTaskId": source_task_id, **selected}
     raw_payload = source.get("rawPayload")
     if not isinstance(raw_payload, dict):
         raise AppError("BAD_REQUEST", "Source task raw payload is missing", 400)
@@ -148,6 +199,7 @@ def rerun_review_task_in_place(db: Session, task_id: int) -> dict:
         raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {task_id}", 404)
     if task.trigger_type not in {"GITLAB_MR_WEBHOOK", "GITLAB_PUSH_WEBHOOK"}:
         raise AppError("BAD_REQUEST", "Only GitLab webhook tasks can be rerun in place", 400)
+    protect_historical_review(db, task.id)
     changed_files = _refresh_mr_task_for_in_place_rerun(db, task) or _changed_files_for_task(db, task)
     _reset_task_for_in_place_rerun(db, task)
     try:

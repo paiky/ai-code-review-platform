@@ -73,7 +73,7 @@ def record_review_candidate(db: Session, saved: CodeQualityReviewResult) -> None
         snapshot.get("isPrimary") is not True or snapshot.get("complete") is not True
         or snapshot.get("trustedIngress") is not True
         or not critical_findings(findings) or not snapshot.get("executionId") or not snapshot.get("hunkDigest")
-        or saved.effective_engine not in {"AGENT", "STANDARD"}
+        or saved.effective_engine != "AGENT"
         or not full_sha(snapshot.get("baseSha")) or not full_sha(snapshot.get("headSha"))
         or task.before_sha != snapshot["baseSha"]
         or (task.after_sha or task.commit_sha) != snapshot["headSha"]
@@ -294,6 +294,9 @@ def _advance(db: Session, run: FixRun, token: str) -> None:
             _track_mr(db, run, current, remote)
         else:
             run.next_at = datetime.max.replace(year=2099)
+        return
+    if json.loads(run.inputs_json)["review"]["effectiveEngine"] != "AGENT":
+        _finish(run, "STOPPED", "STANDARD_REVIEW_RETIRED", "Standard 来源的自动修复已停止")
         return
     if not _verify_write(db, run, token):
         _reconcile_cancelled_write(db, run, current, remote)

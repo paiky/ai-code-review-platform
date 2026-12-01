@@ -127,10 +127,8 @@ export function applyProjectEditorDefaults(configuration, defaultsResponse) {
     ...normalized,
     targetConfig: {
       ...normalized.targetConfig,
-      providerCode: null,
       pathPatterns: [...defaultPaths]
-    },
-    aiReviewModels: []
+    }
   };
 }
 

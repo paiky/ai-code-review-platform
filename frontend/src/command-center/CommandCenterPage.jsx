@@ -196,7 +196,7 @@ function RuntimeHud({ presentation, loading }) {
   const provider = currentStatus.provider;
   const queuedDetail = [
     `Agent ${agentLane.queued}`,
-    `备用 Standard ${standardLane.queued}`,
+    `历史 Standard ${standardLane.queued}`,
     currentStatus.oldestAgentQueueSeconds === null
       ? null
       : `Agent 最长等待 ${formatDuration(currentStatus.oldestAgentQueueSeconds)}`
@@ -225,7 +225,7 @@ function RuntimeHud({ presentation, loading }) {
         label="运行执行数"
         value={displayMetric(currentStatus.runningExecutionCount)}
         detail={currentStatus.available
-          ? `Agent ${agentLane.running} · 备用 Standard ${standardLane.running}`
+          ? `Agent ${agentLane.running} · 历史 Standard ${standardLane.running}`
           : runtimeUnavailableLabel(resources.runtime)}
         token="running"
       />

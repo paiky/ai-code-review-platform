@@ -106,6 +106,10 @@ async def save_project_configuration(
     db: Session = Depends(get_db),
 ) -> dict:
     payload = request.model_dump(by_alias=True)
+    if "ai_review_models" not in request.model_fields_set:
+        payload.pop("aiReviewModels")
+    if "provider_code" not in request.target_config.model_fields_set:
+        payload["targetConfig"].pop("providerCode")
     return ok(update_project_configuration(db, project_id, payload))
 
 

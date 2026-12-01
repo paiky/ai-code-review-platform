@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.agent_review import repository
+from app.agent_review.models import AgentReviewRun
 from app.agent_review.runtime import (
     ANTHROPIC_MESSAGES_RUNNER,
     CLAUDE_CODE_RUNNER,
@@ -192,13 +193,11 @@ def test_runtime(
         raise
 
 
-def resolve_review_engine(
+def require_agent_review(
     db: Session,
     project: Project,
     override: Any = None,
-    *,
-    explicit: bool = False,
-) -> str:
+) -> None:
     policy = get_project_review_policy(db, project)
     _LOGGER.info(
         "Agent review engine policy projectId=%s targetType=%s source=%s",
@@ -207,30 +206,11 @@ def resolve_review_engine(
         policy.get("source"),
     )
 
-    value = override if override is not None else policy.get("reviewEngine")
-    engine = str(value or "STANDARD").strip().upper()
-    if engine not in {"STANDARD", "AGENT"}:
-        raise AppError("VALIDATION_ERROR", f"Unsupported reviewEngine: {value}", 400)
-    if engine == "AGENT":
-        if not bool(policy.get("agentSourceExportAllowed")):
-            if explicit:
-                raise AppError(
-                    "AGENT_REVIEW_UNAVAILABLE",
-                    "Project has not authorized source export for Agent Review",
-                    409,
-                )
-            return "AGENT_UNAVAILABLE"
-        try:
-            repository.assert_agent_available(db, require_worker=False)
-            if repository.agent_settings_response(db).get("workerStatus") != "ONLINE":
-                if explicit:
-                    repository.assert_agent_available(db, require_worker=True)
-                return "AGENT_UNAVAILABLE"
-        except AppError:
-            if explicit:
-                raise
-            return "AGENT_UNAVAILABLE"
-    return engine
+    if override is not None and str(override).strip().upper() != "AGENT":
+        raise AppError("VALIDATION_ERROR", f"Unsupported reviewEngine: {override}", 400)
+    if not policy.get("agentSourceExportAllowed"):
+        raise AppError("AGENT_REVIEW_UNAVAILABLE", "Project has not authorized source export for Agent Review", 409)
+    repository.assert_agent_available(db, require_worker=True)
 
 
 def enqueue_agent_review(
@@ -322,6 +302,8 @@ def enqueue_agent_review(
         diff_bytes=diff_bytes,
         mark_review_failed=mark_review_failed,
     )
+    if task.trigger_type == "CODE_QUALITY_MANUAL" and task.after_sha and not _worktree_matches_head(worktree, task.after_sha):
+        raise AppError("REVIEW_VERSION_CHANGED", "Agent 工作树与已确认的提交不一致", 409)
     if task.trigger_type == "GITLAB_PUSH_WEBHOOK":
         diff_text = _complete_push_diff(
             task, worktree, changed_files, diff_text, changed_file_details=request.get("changedFileDetails"),
@@ -742,24 +724,17 @@ def claim_job(db: Session, request: dict[str, Any]) -> dict[str, Any] | None:
         }:
             raise
         # 全局开关或当前 Runtime 在任务入队后发生变化时，配置测试不可领取，
-        # 但已排队 Review 仍须进入凭据解析并稳定失败/fallback。
+        # 已入队 Review 仍须完成凭据解析并记录终态。
         db.rollback()
         config_test = None
     if config_test is not None:
         return config_test
-    expired_run_ids = repository.expire_exhausted_agent_jobs(db)
+    _finish_expired_agent_jobs(db)
     claimed = repository.claim_agent_job(db, worker_id=worker_id)
+    if claimed and "_failedRunId" in claimed:
+        _settle_failed_agent_run(db, claimed["_failedRunId"])
+        claimed = None
     db.commit()
-    if claimed is not None and claimed.get("_fallbackRunId") is not None:
-        from app.code_quality.service import schedule_agent_standard_fallback
-
-        schedule_agent_standard_fallback(db, int(claimed["_fallbackRunId"]))
-        return None
-    if expired_run_ids:
-        from app.code_quality.service import schedule_agent_standard_fallback
-
-        for run_id in expired_run_ids:
-            schedule_agent_standard_fallback(db, run_id)
     return claimed
 
 
@@ -774,24 +749,31 @@ def complete_configuration_test(db: Session, request: dict[str, Any]) -> dict[st
     )
 
 
-def recover_unavailable_agent_jobs() -> int:
-    db = SessionLocal()
-    try:
-        expired_run_ids = repository.expire_exhausted_agent_jobs(db)
-        db.commit()
-        from app.code_quality.service import (
-            list_unscheduled_agent_standard_fallback_run_ids,
-            schedule_agent_standard_fallback,
-        )
+def _settle_failed_agent_run(db: Session, run_id: int) -> None:
+    from app.code_quality.service import finish_unsuccessful_agent_review
 
-        run_ids = sorted(
-            set(expired_run_ids) | set(list_unscheduled_agent_standard_fallback_run_ids(db))
-        )
-        for run_id in run_ids:
-            schedule_agent_standard_fallback(db, run_id)
-        return len(run_ids)
-    finally:
-        db.close()
+    run = db.get(AgentReviewRun, run_id)
+    task = db.get(ReviewTask, run.task_id)
+    cancelled = run.status == "CANCELLED"
+    append_progress(
+        db, task.id, "AGENT_CANCELLED" if cancelled else "FAILED", "INFO" if cancelled else "WARN",
+        "Agent Review 已取消" if cancelled else "Agent Review 执行失败", run.failure_code, review_key=run.review_key,
+    )
+    finish_unsuccessful_agent_review(db, task, run)
+
+
+def _finish_expired_agent_jobs(db: Session) -> int:
+    expired = repository.expire_exhausted_agent_jobs(db)
+    for run_id in expired:
+        _settle_failed_agent_run(db, run_id)
+    return len(expired)
+
+
+def recover_unavailable_agent_jobs() -> int:
+    with SessionLocal() as db:
+        count = _finish_expired_agent_jobs(db)
+        db.commit()
+        return count
 
 
 def heartbeat_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str, Any]:
@@ -822,6 +804,7 @@ def heartbeat_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str
             run_summary,
             claim_attempt=claim_attempt,
         )
+        db.commit()
         _persist_agent_conversation_safely(
             db,
             job_id=job_id,
@@ -868,11 +851,10 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
     terminal_status = "PARTIAL" if partial else "SUCCEEDED"
     covered_paths = changed_files
     coverage = None
-    if run.runner_version in GROUPED_RUNNER_CAPABILITIES:
-        if run.status != "RUNNING" or job.status != "RUNNING":
-            raise AppError("AGENT_JOB_LEASE_LOST", "Grouped Agent Review is no longer running", 409)
-        if job.cancel_requested_at is not None:
-            return fail_job(db, job_id, {**request, "failureCode": "AGENT_CANCELLED"})
+    if run.status != "RUNNING" or job.status != "RUNNING":
+        raise AppError("AGENT_JOB_LEASE_LOST", "Grouped Agent Review is no longer running", 409)
+    if job.cancel_requested_at is not None:
+        return fail_job(db, job_id, {**request, "failureCode": "AGENT_CANCELLED"})
     try:
         if partial and run.runner_version not in CONTEXT_REVIEW_RUNNER_VERSIONS:
             raise ValueError("Partial review requires a compatible grouped runner")
@@ -1104,10 +1086,12 @@ def fail_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str, Any
         claim_attempt=claim_attempt,
     )
     failure_code = str(request.get("failureCode") or "AGENT_RUN_FAILED")[:64]
+    if job.cancel_requested_at is not None:
+        failure_code = "AGENT_CANCELLED"
     cancelled = failure_code == "AGENT_CANCELLED"
     terminal_status = "CANCELLED" if cancelled else ("TIMED_OUT" if failure_code == "AGENT_TIMEOUT" else "FAILED")
     run_summary = request.get("runSummary") if isinstance(request.get("runSummary"), dict) else {}
-    if run.runner_version in GROUPED_RUNNER_CAPABILITIES and run.status in {"SUCCEEDED", "PARTIAL"}:
+    if run.status in {"SUCCEEDED", "PARTIAL"}:
         return {"accepted": True, "idempotent": True, "run": repository.run_to_summary(run)}
     if run.status in {"FAILED", "CANCELLED", "TIMED_OUT"}:
         if run.status == terminal_status:
@@ -1122,12 +1106,11 @@ def fail_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str, Any
                 idempotency_key=idempotency_key,
             )
         return {"accepted": True, "idempotent": True, "run": repository.run_to_summary(run)}
-    failure_message = str(request.get("failureMessage") or "Agent Review failed")[:1024]
+    failure_message = "Agent Review 已取消" if cancelled else str(request.get("failureMessage") or "Agent Review failed")[:1024]
     task = db.get(ReviewTask, run.task_id)
     is_fix_review = task is not None and task.trigger_type == AUTO_FIX_REVIEW_TRIGGER
-    from app.code_quality.service import agent_standard_fallback_enabled, finish_agent_without_standard
+    from app.code_quality.service import finish_unsuccessful_agent_review
 
-    fallback_enabled = not cancelled and not is_fix_review and agent_standard_fallback_enabled(db)
     safe_audit = repository.sanitize_agent_audit(run_summary.get("audit"))
     _persist_agent_trace_safely(
         db,
@@ -1140,11 +1123,10 @@ def fail_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str, Any
         job=job,
         run=run,
         status=terminal_status,
-        effective_engine="STANDARD_FALLBACK" if fallback_enabled else "AGENT",
+        effective_engine="AGENT",
         summary=run_summary,
         failure_code=failure_code,
         failure_message=failure_message,
-        clear_input=not fallback_enabled,
     )
     if failure_code == "AGENT_REVIEW_SCHEMA_RETRY_EXHAUSTED":
         append_progress(
@@ -1171,10 +1153,8 @@ def fail_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str, Any
         phase, message = "AGENT_CANCELLED", "Agent Review 已取消"
     elif is_fix_review:
         phase, message = "FAILED", "修复复审失败"
-    elif fallback_enabled:
-        phase, message = "AGENT_FALLBACK", "Agent Review 失败，准备执行普通 Review 降级"
     else:
-        phase, message = "FAILED", "Agent Review 失败，Standard 降级不可用"
+        phase, message = "FAILED", "Agent Review 执行失败"
     append_progress(
         db,
         run.task_id,
@@ -1193,12 +1173,8 @@ def fail_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str, Any
         review_key=run.review_key,
         detail_limit=54000 if run.runner_version in GROUPED_RUNNER_CAPABILITIES else 4000,
     )
-    if is_fix_review and not cancelled:
-        from app.code_quality.service import fail_auto_fix_review
-
-        fail_auto_fix_review(db, run.task_id, run.review_key, failure_message)
-    elif not cancelled and not fallback_enabled and task is not None:
-        finish_agent_without_standard(db, task, run)
+    if task is not None:
+        finish_unsuccessful_agent_review(db, task, run)
     run_id = int(run.id)
     db.commit()
     _persist_agent_conversation_safely(
@@ -1211,10 +1187,6 @@ def fail_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str, Any
         terminal_status=terminal_status,
         idempotency_key=idempotency_key,
     )
-    if fallback_enabled:
-        from app.code_quality.service import schedule_agent_standard_fallback
-
-        schedule_agent_standard_fallback(db, run.id)
     return {"accepted": True, "idempotent": False, "run": repository.run_to_summary(run)}
 
 
@@ -1370,9 +1342,11 @@ def _persist_agent_trace_safely(
 ) -> None:
     if "audit" not in run_summary or not isinstance(run_summary.get("audit"), dict):
         return
+    nested = db.begin_nested()
     try:
         locked_run = repository.lock_agent_run_for_trace(db, int(run.id))
         if locked_run is None:
+            nested.commit()
             return
         audit = repository.sanitize_agent_audit(run_summary.get("audit"))
         existing = repository.agent_trace_sequences(
@@ -1449,9 +1423,9 @@ def _persist_agent_trace_safely(
                 review_key=locked_run.review_key,
             )
             existing.add(sequence)
-        db.commit()
+        nested.commit()
     except Exception as exception:
-        db.rollback()
+        nested.rollback()
         _LOGGER.warning(
             "Agent Review trace persistence failed runId=%s errorType=%s",
             getattr(run, "id", None),

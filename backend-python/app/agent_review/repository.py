@@ -1912,7 +1912,7 @@ def _bounded_completion_context_list(
 
 def claim_agent_job(db: Session, *, worker_id: str) -> dict[str, Any] | None:
     # 已入队任务使用自己的不可变快照；全局开关只控制新任务，不阻断旧任务进入
-    # 凭据解析或稳定 fallback。
+    # 凭据解析或失败结算。
     settings_record = get_agent_settings_record(db)
     ensure_agent_review_schema(db)
     now = utc_now()
@@ -1934,6 +1934,7 @@ def claim_agent_job(db: Session, *, worker_id: str) -> dict[str, Any] | None:
         select(CodeQualitySchedulerJob)
         .join(AgentReviewRun, AgentReviewRun.scheduler_job_id == CodeQualitySchedulerJob.id)
         .where(CodeQualitySchedulerJob.job_type == "AGENT_REVIEW")
+        .where(CodeQualitySchedulerJob.cancel_requested_at.is_(None))
         .where(AgentReviewRun.runner_type.in_(allowed_runner_types))
         .where(
             or_(
@@ -1997,8 +1998,8 @@ def claim_agent_job(db: Session, *, worker_id: str) -> dict[str, Any] | None:
         api_key = _decrypt_runtime_code_api_key(db, settings_record, runtime_code)
     except AppError as exception:
         _fail_unclaimable_runtime_job(job, run, exception.code, exception.message, now)
-        db.commit()
-        return {"_fallbackRunId": run.id}
+        db.flush()
+        return {"_failedRunId": run.id}
     if run.runner_version in GROUPED_RUNNER_CAPABILITIES:
         append_progress(
             db, run.task_id, "AGENT_JOB_CLAIMED", "INFO", "Agent Worker 已领取任务",
@@ -2061,7 +2062,7 @@ def heartbeat_agent_job(
 
 
 def expire_exhausted_agent_jobs(db: Session) -> list[int]:
-    """Fail stale jobs that cannot currently be recovered, allowing explicit fallback."""
+    """Fail jobs whose lease or offline grace period is exhausted."""
     ensure_agent_review_schema(db)
     now = utc_now()
     settings_record = get_agent_settings_record(db)
@@ -2080,19 +2081,21 @@ def expire_exhausted_agent_jobs(db: Session) -> list[int]:
             if capability not in grouped_online:
                 grouped_online[capability] = worker_capability_online(db, capability)
             eligible_worker_online = grouped_online[capability]
-            if job.status == "RUNNING" and job.lease_expires_at and job.lease_expires_at >= now:
-                continue
-            if job.status == "QUEUED" and (eligible_worker_online or not job.queued_at or job.queued_at >= now - timedelta(seconds=60)):
-                continue
-            job = db.get(CodeQualitySchedulerJob, job.id, populate_existing=True, with_for_update=True)
+        if job.status == "RUNNING" and job.lease_expires_at and job.lease_expires_at >= now:
+            continue
+        if job.status == "QUEUED" and (eligible_worker_online or not job.queued_at or job.queued_at >= now - timedelta(seconds=60)):
+            continue
+        job = db.get(CodeQualitySchedulerJob, job.id, populate_existing=True, with_for_update=True)
+        if job is None or job.status not in {"QUEUED", "RUNNING"}:
+            continue
+        if run is not None:
             run = db.get(AgentReviewRun, run.id, populate_existing=True, with_for_update=True)
-            if job is None or job.status not in {"QUEUED", "RUNNING"}:
-                continue
+        cancelled = job.cancel_requested_at is not None
         running_expired = bool(
             job.status == "RUNNING"
             and job.lease_expires_at
             and job.lease_expires_at < now
-            and (int(job.attempt or 0) >= int(job.max_attempts or 0) or not eligible_worker_online)
+            and (int(job.attempt or 0) >= int(job.max_attempts or 0) or not eligible_worker_online or cancelled)
         )
         queued_offline = bool(
             job.status == "QUEUED"
@@ -2102,16 +2105,16 @@ def expire_exhausted_agent_jobs(db: Session) -> list[int]:
         )
         if not running_expired and not queued_offline:
             continue
-        job.status = "FAILED"
-        job.error_message = "AGENT_LEASE_EXHAUSTED"
+        job.status = "SKIPPED" if cancelled else "FAILED"
+        job.error_message = "AGENT_CANCELLED" if cancelled else "AGENT_LEASE_EXHAUSTED"
         job.finished_at = now
         job.lease_expires_at = None
         job.updated_at = now
         if run is not None and run.status not in {"SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED", "TIMED_OUT"}:
-            run.status = "FAILED"
-            run.effective_engine = "STANDARD_FALLBACK"
-            run.failure_code = "AGENT_LEASE_EXHAUSTED"
-            run.failure_message = "Agent Worker was unavailable after the lease or queue grace period"
+            run.status = "CANCELLED" if cancelled else "FAILED"
+            run.effective_engine = "AGENT"
+            run.failure_code = job.error_message
+            run.failure_message = "Agent Review 已取消" if cancelled else "Agent Worker was unavailable after the lease or queue grace period"
             run.finished_at = now
             run.updated_at = now
             run_ids.append(int(run.id))
@@ -2128,11 +2131,8 @@ def get_run_for_completion(
     claim_attempt: int,
 ) -> tuple[CodeQualitySchedulerJob, AgentReviewRun]:
     ensure_agent_review_schema(db)
-    job = db.get(CodeQualitySchedulerJob, job_id)
-    run = db.scalars(select(AgentReviewRun).where(AgentReviewRun.scheduler_job_id == job_id)).first()
-    if run is not None and run.runner_version in GROUPED_RUNNER_CAPABILITIES:
-        job = db.get(CodeQualitySchedulerJob, job_id, populate_existing=True, with_for_update=True)
-        run = db.get(AgentReviewRun, run.id, populate_existing=True, with_for_update=True)
+    job = db.get(CodeQualitySchedulerJob, job_id, populate_existing=True, with_for_update=True)
+    run = db.scalar(select(AgentReviewRun).where(AgentReviewRun.scheduler_job_id == job_id).with_for_update())
     if job is None or run is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Agent Review job not found: {job_id}", 404)
     if run.idempotency_key != idempotency_key:
@@ -3010,10 +3010,11 @@ def _fail_unclaimable_runtime_job(
     message = _bounded(failure_message, 512)
     job.status = "FAILED"
     job.error_message = failure_code
+    job.lease_expires_at = None
     job.finished_at = now
     job.updated_at = now
     run.status = "FAILED"
-    run.effective_engine = "STANDARD_FALLBACK"
+    run.effective_engine = "AGENT"
     run.failure_code = _bounded(failure_code, 64)
     run.failure_message = message
     run.finished_at = now

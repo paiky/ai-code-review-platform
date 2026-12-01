@@ -124,7 +124,7 @@ export function buildAgentQueueAlerts(settings) {
       key: 'offline',
       type: 'error',
       message: 'Agent Worker Pool 离线',
-      description: '当前没有 60 秒心跳窗口内的 Worker；排队任务可能在既有离线宽限后进入 Standard fallback。'
+      description: '当前没有 60 秒心跳窗口内的 Worker；超过离线宽限后，排队任务会记录为 Agent 失败。'
     });
   }
   if (metrics.drainingWorkers > 0) {
@@ -152,7 +152,7 @@ export function buildAgentQueueAlerts(settings) {
       key: 'saturated',
       type: 'info',
       message: '全部在线容量正在忙碌',
-      description: '新 Agent 任务会继续排队，不会仅因 Worker 忙碌触发 Standard fallback。'
+      description: '新 Agent 任务会继续排队，等待空闲槽位。'
     });
   }
   if (

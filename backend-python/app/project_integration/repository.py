@@ -1209,7 +1209,8 @@ def update_project_configuration(
         else:
             config.template_code = template_code
             config.code_quality_profile_code = profile_code
-            config.provider_code = provider_code
+            if "providerCode" in target_request:
+                config.provider_code = provider_code
             config.path_patterns = json.dumps(
                 _normalize_path_patterns(target_request.get("pathPatterns")),
                 ensure_ascii=False,
@@ -1223,10 +1224,12 @@ def update_project_configuration(
         _set_project_target_type(db, project, target_type)
         project.default_template_code = config.template_code
         project.default_code_quality_profile_code = config.code_quality_profile_code
-        project.default_code_quality_provider_code = config.provider_code
+        if "providerCode" in target_request:
+            project.default_code_quality_provider_code = config.provider_code
         settings = _get_or_create_project_review_settings(db, project)
         _apply_project_review_settings(db, settings, request["reviewSettings"])
-        _replace_project_ai_review_models(db, project, model_requests)
+        if "aiReviewModels" in request:
+            _replace_project_ai_review_models(db, project, model_requests)
         _replace_project_notification_webhooks(db, project, webhook_ids)
         project.updated_at = now
         db.commit()

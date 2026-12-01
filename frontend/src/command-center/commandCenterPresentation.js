@@ -17,14 +17,14 @@ const ENGINE_ROUTES = Object.freeze([
   Object.freeze({
     key: 'STANDARD',
     target: 'standard-review',
-    label: '显式 Standard → 备用执行',
+    label: '历史 Standard 执行',
     token: 'standard',
     prominence: 'supporting'
   }),
   Object.freeze({
     key: 'AGENT_STANDARD',
     target: 'agent-standard-fallback',
-    label: 'Agent 异常 → Standard 兜底',
+    label: '历史 Agent → Standard 降级',
     token: 'fallback',
     prominence: 'fallback'
   })
@@ -34,11 +34,11 @@ const LANE_META = Object.freeze({
   standard: {
     title: 'Standard Review',
     eyebrow: 'Standard Review',
-    description: 'Agent 不可用、失败或超时时接管，也可承接显式 Standard 兼容执行',
+    description: '展示退役前由 Standard 执行的审查',
     colorToken: 'standard',
     role: 'supporting',
-    roleLabel: '降级兜底',
-    supportLabel: '备用路径'
+    roleLabel: '已退役',
+    supportLabel: '历史记录'
   },
   agent: {
     title: 'Agent Review',
@@ -147,7 +147,7 @@ export function buildCommandCenterPresentation({
       from: 'agent-review',
       to: 'standard-review',
       title: 'Agent 优先策略',
-      description: '优先使用 Agent Review；失败、超时或不可用时由 Standard Review 接管。',
+      description: '展示退役前 Agent 转入 Standard 的记录。',
       evidenceNote: '仅在存在真实 fallback 证据时点亮降级线路。'
     },
     todayResults,

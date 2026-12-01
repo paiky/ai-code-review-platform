@@ -69,7 +69,7 @@ export function providerDeleteAvailability(provider) {
     return { visible: false, disabled: true, reason: '内置 Provider 不可删除' };
   }
   if (provider.defaultProvider === true) {
-    return { visible: true, disabled: true, reason: 'Standard 默认 Provider 不可删除' };
+    return { visible: true, disabled: true, reason: '默认修复 Provider 不可删除' };
   }
   return { visible: true, disabled: false, reason: null };
 }

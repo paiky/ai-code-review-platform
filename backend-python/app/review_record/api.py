@@ -1,6 +1,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.deterministic_checks.service import get_deterministic_checks_response, run_deterministic_check_response
@@ -22,7 +23,7 @@ from app.review_record.repository import (
     list_notifications,
     list_review_tasks,
 )
-from app.review_record.service import create_manual_review, get_diff_context, rerun_review_task, rerun_review_task_in_place
+from app.review_record.service import create_manual_review, get_diff_context, historical_rerun_source, rerun_review_task, rerun_review_task_in_place
 
 
 router = APIRouter(prefix="/api/review-tasks", tags=["review-tasks"])
@@ -33,9 +34,22 @@ async def manual_review(request: dict, db: Session = Depends(get_db)) -> dict:
     return ok(create_manual_review(db, request))
 
 
+class RerunRevision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal["original", "current"]
+    base_sha: str = Field(alias="baseSha", pattern=r"^[0-9a-f]{40}$")
+    head_sha: str = Field(alias="headSha", pattern=r"^[0-9a-f]{40}$")
+
+
+@router.get("/{task_id}/rerun-source")
+async def rerun_source(task_id: int, version: Literal["original", "current"] = "original", db: Session = Depends(get_db)) -> dict:
+    return ok(historical_rerun_source(db, task_id, version))
+
+
 @router.post("/{task_id}/rerun")
-async def rerun(task_id: int, db: Session = Depends(get_db)) -> dict:
-    return ok(rerun_review_task(db, task_id))
+async def rerun(task_id: int, revision: RerunRevision | None = None, db: Session = Depends(get_db)) -> dict:
+    return ok(rerun_review_task(db, task_id, revision.model_dump(by_alias=True) if revision else None))
 
 
 @router.post("/{task_id}/rerun-in-place")

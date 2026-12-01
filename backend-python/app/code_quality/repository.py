@@ -835,7 +835,7 @@ def get_settings_record(db: Session) -> CodeQualityReviewSettings:
 def settings_to_dict(record: CodeQualityReviewSettings) -> dict[str, Any]:
     return {
         "reviewEnabled": record.review_enabled,
-        "standardReviewEnabled": record.standard_review_enabled,
+        "standardReviewEnabled": False,
         "mrAutoReviewEnabled": record.mr_auto_review_enabled,
         "dingtalkNotificationEnabled": record.dingtalk_notification_enabled,
         "autoFixPreviewEnabled": record.auto_fix_preview_enabled,
@@ -849,11 +849,11 @@ def settings_to_dict(record: CodeQualityReviewSettings) -> dict[str, Any]:
 
 
 def update_settings_record(db: Session, request: dict[str, Any]) -> dict[str, Any]:
+    if {"standardReviewEnabled", "standard_review_enabled"} & request.keys():
+        raise AppError("STANDARD_REVIEW_RETIRED", "Standard Review 已退役", 409)
     record = get_settings_record(db)
     if "reviewEnabled" in request:
         record.review_enabled = bool(request["reviewEnabled"])
-    if "standardReviewEnabled" in request:
-        record.standard_review_enabled = request["standardReviewEnabled"]
     if "mrAutoReviewEnabled" in request:
         record.mr_auto_review_enabled = bool(request["mrAutoReviewEnabled"])
     if "dingtalkNotificationEnabled" in request:
@@ -1663,7 +1663,7 @@ def mark_scheduler_job_finished(
 
 def cancel_scheduler_job(db: Session, job_id: int, reason: str | None = None) -> dict[str, Any]:
     ensure_scheduler_job_schema(db)
-    record = db.get(CodeQualitySchedulerJob, job_id)
+    record = db.get(CodeQualitySchedulerJob, job_id, populate_existing=True, with_for_update=True)
     if record is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Scheduler job not found: {job_id}", 404)
     if record.status in {"QUEUED", "RUNNING"}:
@@ -1702,7 +1702,7 @@ def cancel_active_scheduler_jobs_for_task(
         stmt = stmt.where(CodeQualitySchedulerJob.review_key == review_key)
     if finding_index is not None:
         stmt = stmt.where(CodeQualitySchedulerJob.finding_index == finding_index)
-    records = db.scalars(stmt.order_by(CodeQualitySchedulerJob.id.asc())).all()
+    records = db.scalars(stmt.order_by(CodeQualitySchedulerJob.id.asc()).with_for_update()).all()
     for record in records:
         if record.job_type == "AGENT_REVIEW" and record.status == "RUNNING":
             record.cancel_requested_at = datetime.now()
@@ -2022,6 +2022,23 @@ def has_recent_allowed_push_gate(
     )
 
 
+def has_historical_review(db: Session, task_id: int) -> bool:
+    return db.scalar(
+        select(CodeQualityReviewResult.id)
+        .where(CodeQualityReviewResult.task_id == task_id)
+        .where(
+            CodeQualityReviewResult.effective_engine.is_(None)
+            | CodeQualityReviewResult.effective_engine.notin_(["AGENT", "NONE"])
+        )
+        .limit(1)
+    ) is not None
+
+
+def protect_historical_review(db: Session, task_id: int) -> None:
+    if has_historical_review(db, task_id):
+        raise AppError("HISTORICAL_REVIEW_READ_ONLY", "此任务包含历史审查结果，请复制为独立任务审查指定提交", 409)
+
+
 def save_result(
     db: Session,
     *,
@@ -2063,8 +2080,8 @@ def save_result(
             raw_output=result.get("rawOutput"),
             exit_code=result.get("exitCode"),
             error_message=_truncate(result.get("errorMessage"), 1024),
-            requested_engine=str(result.get("requestedEngine") or "STANDARD"),
-            effective_engine=str(result.get("effectiveEngine") or result.get("requestedEngine") or "STANDARD"),
+            requested_engine=result["requestedEngine"],
+            effective_engine=result["effectiveEngine"],
             agent_run_id=result.get("agentRunId"),
             agent_summary_json=json.dumps(result.get("agentRunSummary"), ensure_ascii=False) if result.get("agentRunSummary") is not None else None,
             review_snapshot_json=snapshot_json,
@@ -2089,8 +2106,8 @@ def save_result(
         existing.raw_output = result.get("rawOutput")
         existing.exit_code = result.get("exitCode")
         existing.error_message = _truncate(result.get("errorMessage"), 1024)
-        existing.requested_engine = str(result.get("requestedEngine") or "STANDARD")
-        existing.effective_engine = str(result.get("effectiveEngine") or result.get("requestedEngine") or "STANDARD")
+        existing.requested_engine = result["requestedEngine"]
+        existing.effective_engine = result["effectiveEngine"]
         existing.agent_run_id = result.get("agentRunId")
         existing.agent_summary_json = json.dumps(result.get("agentRunSummary"), ensure_ascii=False) if result.get("agentRunSummary") is not None else None
         existing.review_snapshot_json = snapshot_json
@@ -2173,8 +2190,8 @@ def result_to_response(db: Session, result: CodeQualityReviewResult | None) -> d
         "rawOutput": result.raw_output,
         "exitCode": result.exit_code,
         "errorMessage": result.error_message,
-        "requestedEngine": result.requested_engine or "STANDARD",
-        "effectiveEngine": result.effective_engine or result.requested_engine or "STANDARD",
+        "requestedEngine": result.requested_engine or "UNKNOWN",
+        "effectiveEngine": result.effective_engine or "UNKNOWN",
         "agentRunId": result.agent_run_id,
         "agentRunSummary": read_json(result.agent_summary_json, None),
         "reviewSnapshot": read_json(result.review_snapshot_json, None),
@@ -2516,27 +2533,51 @@ def progress_review_key(review_key: str | None):
         _PROGRESS_REVIEW_KEY.reset(token)
 
 
-def mark_stale_running_as_failed(db: Session, timeout_seconds: int) -> int:
-    cutoff = datetime.now() - timedelta(seconds=max(timeout_seconds, 60))
-    records = db.scalars(
-        select(CodeQualityReviewResult)
-        .where(CodeQualityReviewResult.status == "RUNNING")
-        .where(CodeQualityReviewResult.updated_at < cutoff)
-    ).all()
-    for record in records:
-        record.status = "FAILED"
-        record.error_message = (
-            "AI Review was interrupted or timed out before backend startup. Please retry it manually."
-        )
-        record.finished_at = datetime.now()
-        record.updated_at = datetime.now()
-    if records:
-        from app.review_record.repository import refresh_review_status
+def settle_retired_standard_jobs(db: Session) -> None:
+    """After old writers drain, close only unfinished Standard work."""
+    from app.agent_review.models import AgentReviewRun
+    from app.review_record.models import ReviewTask
+    from app.review_record.repository import mark_task_failed, refresh_review_status
+    from app.review_memory.summary import retain_memory_summary
 
-        for task_id in {record.task_id for record in records}:
-            refresh_review_status(db, task_id)
+    reason = "Standard Review 引擎已退役"
+    now = datetime.now()
+    for job in db.scalars(select(CodeQualitySchedulerJob).where(
+        CodeQualitySchedulerJob.job_type == "AI_REVIEW",
+        CodeQualitySchedulerJob.status.in_(["QUEUED", "RUNNING"]),
+    ).with_for_update()):
+        job.status = "FAILED"
+        job.error_message = reason
+        job.lease_expires_at = None
+        job.finished_at = job.updated_at = now
+        append_progress(db, job.task_id, "FAILED", "WARN", reason, f"jobId={job.id}", review_key=job.review_key)
+
+    pending_fallbacks = select(AgentReviewRun.id).where(
+        AgentReviewRun.effective_engine == "STANDARD_FALLBACK",
+        AgentReviewRun.status.in_(["FAILED", "TIMED_OUT"]),
+    )
+    affected = set()
+    for result in db.scalars(select(CodeQualityReviewResult).where(
+        CodeQualityReviewResult.status == "RUNNING",
+        CodeQualityReviewResult.effective_engine.in_(["STANDARD", "STANDARD_FALLBACK"])
+        | CodeQualityReviewResult.agent_run_id.in_(pending_fallbacks),
+    ).with_for_update()):
+        result.status = "FAILED"
+        result.error_message = reason
+        result.finished_at = result.updated_at = now
+        if result.agent_run_id:
+            run = db.get(AgentReviewRun, result.agent_run_id)
+            if run and run.effective_engine == "STANDARD_FALLBACK":
+                run.input_json = retain_memory_summary(run.input_json)
+        append_progress(db, result.task_id, "FAILED", "WARN", reason, f"resultId={result.id}", review_key=result.review_key)
+        affected.add(result.task_id)
     db.flush()
-    return len(records)
+    for task_id in affected:
+        status = refresh_review_status(db, task_id)
+        task = db.get(ReviewTask, task_id)
+        if status == "REVIEW_FAILED" and task.status in {"PENDING", "RUNNING"}:
+            mark_task_failed(task, reason)
+            task.review_status = status
 
 
 def mask_secret(value: str | None) -> str | None:

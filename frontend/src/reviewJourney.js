@@ -597,6 +597,9 @@ export function reviewJourneyStatusLabel(status) {
 function deriveReviewIdentity(review) {
   const requestedEngine = normalizeEnum(review?.requestedEngine);
   const effectiveEngine = normalizeEnum(review?.effectiveEngine);
+  if (requestedEngine === 'AGENT' && effectiveEngine === 'NONE') {
+    return { requestedEngine, effectiveEngine, engineLabel: 'Agent Review 未执行', engineKind: 'AGENT', historical: false };
+  }
   if (requestedEngine === 'AGENT' && effectiveEngine === 'AGENT') {
     return {
       requestedEngine,

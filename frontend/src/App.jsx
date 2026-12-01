@@ -276,7 +276,6 @@ const TASK_DETAIL_AUTO_IMMERSIVE_ENTRY_ENABLED = false;
 const QUALITY_GOVERNANCE_NAV_VISIBLE = false;
 const EVALUATION_CASE_ACTION_VISIBLE = false;
 const FINDING_REFINEMENT_ACTION_VISIBLE = false;
-const STANDARD_REVIEW_COMPARISON_ACTION_VISIBLE = false;
 const JOB_QUEUE_REFRESH_EVENT = 'ai-review-job-queue-refresh';
 const FAILURE_NOTIFICATION_REFRESH_EVENT = 'ai-review-failure-notification-refresh';
 const TARGET_TYPE_OPTIONS = [
@@ -2639,7 +2638,7 @@ function progressStepDescription(event) {
     case 'AGENT_REVIEW_SUBMITTED':
       return 'Review Card 已通过结构校验并被正式接受。';
     case 'AGENT_OUTPUT_CONVERGENCE_FAILED':
-      return 'Review Card 连续三次未通过结构校验，Agent 输出已停止并进入降级。';
+      return 'Review Card 连续三次未通过结构校验，Agent 已停止输出。';
     case 'AGENT_FINISHED':
       return 'Agent 已成功提交 Review Card，并保存正式审查结果。';
     case 'AGENT_FALLBACK':
@@ -6438,8 +6437,6 @@ function CodeQualityReviewView({
   triggerType,
   active = true,
   onRefresh,
-  onRetry,
-  retrying,
   onCancelReview,
   onCancelFixPreview,
   taskCheckRunning,
@@ -6534,8 +6531,6 @@ function CodeQualityReviewView({
   const effectiveEngine = String(review.effectiveEngine || requestedEngine).toUpperCase();
   const agentRunSummary = review.agentRunSummary || null;
   const reviewCoverage = agentReviewCoverage(progress, agentRunSummary);
-  const isGitLabTask = ['GITLAB_MR_WEBHOOK', 'GITLAB_PUSH_WEBHOOK'].includes(triggerType);
-  const alternateEngine = requestedEngine === 'AGENT' ? 'STANDARD' : 'AGENT';
   const summaryText = codeQualitySummary(review, findings);
   const activeChangedFile = diffTarget?.changedFile || null;
   const generateFixPreview = async index => {
@@ -6616,29 +6611,15 @@ function CodeQualityReviewView({
     ? agentFallbackDiagnostic(agentRunSummary, journey?.agentSummary)
     : null;
   const reviewRunning = review.status === 'RUNNING';
-  const canCompareEngines = isGitLabTask && (alternateEngine === 'AGENT' || STANDARD_REVIEW_COMPARISON_ACTION_VISIBLE);
-  const reviewActionButtons = !autoFixChild && (reviewRunning || canCompareEngines) ? (
-    <Space wrap>
-      {reviewRunning && (
-        <Button
-          danger
-          icon={<CloseOutlined />}
-          loading={cancelingAction === `review-${review?.reviewKey || 'default'}`}
-          onClick={cancelReview}
-        >
-          中断 AI Review
-        </Button>
-      )}
-      {canCompareEngines && (
-        <Button
-          loading={retrying}
-          disabled={reviewRunning}
-          onClick={() => onRetry?.(undefined, alternateEngine)}
-        >
-          {alternateEngine === 'AGENT' ? '追加 Agent 对照' : '追加普通 Review 对照'}
-        </Button>
-      )}
-    </Space>
+  const reviewActionButtons = !autoFixChild && reviewRunning ? (
+    <Button
+      danger
+      icon={<CloseOutlined />}
+      loading={cancelingAction === `review-${review?.reviewKey || 'default'}`}
+      onClick={cancelReview}
+    >
+      中断 AI Review
+    </Button>
   ) : null;
   const partialCoverage = resultPresentation.status === 'PARTIAL' ? agentRunSummary?.coverage : null;
   const reviewSupportingAlerts = (
@@ -7033,8 +7014,6 @@ function CodeQualityReviewsPanel({
   activeReviewKey,
   onActiveReviewKeyChange,
   onRefresh,
-  onRetry,
-  retrying,
   onCancelReview,
   onCancelFixPreview,
   fallbackJourney,
@@ -7076,8 +7055,6 @@ function CodeQualityReviewsPanel({
         initialFixPreviews={previewsForReview(review)}
         triggerType={triggerType}
         onRefresh={onRefresh}
-        onRetry={onRetry}
-        retrying={retrying}
         onCancelReview={onCancelReview}
         onCancelFixPreview={onCancelFixPreview}
         taskCheckRunning={runningDeterministicCheck}
@@ -7117,8 +7094,6 @@ function CodeQualityReviewsPanel({
                 triggerType={triggerType}
                 active={journey.selectorKey === displayedActiveReviewKey}
                 onRefresh={onRefresh}
-                onRetry={onRetry}
-                retrying={retrying}
                 onCancelReview={onCancelReview}
                 onCancelFixPreview={onCancelFixPreview}
                 taskCheckRunning={runningDeterministicCheck}
@@ -7381,25 +7356,17 @@ function TaskDetail({ taskId, onBack, onOpen }) {
     };
   }, [taskId, shouldPoll]);
 
-  const retryCodeQualityReview = async (reviewKey, reviewEngine) => {
+  const retryCodeQualityReview = async () => {
     const generation = loadGeneration.current;
     setRetrying(true);
     setError(null);
     try {
       const retryResult = await fetchApi(`/api/code-quality-reviews/tasks/${taskId}/retry`, {
         method: 'POST',
-        body: JSON.stringify({
-          ...(reviewKey ? { reviewKey } : {}),
-          ...(reviewEngine ? { reviewEngine, comparisonMode: true } : {})
-        })
+        body: JSON.stringify({ reviewEngine: 'AGENT' })
       });
       if (generation !== loadGeneration.current) return;
-      const agentRetry = retryResult.requestedEngine === 'AGENT';
-      const targets = (retryResult.reviews || [retryResult]).filter(item => {
-        if (agentRetry) return item.reviewKey === retryResult.reviewKey;
-        if (reviewKey) return item.reviewKey === reviewKey;
-        return (item.requestedEngine || 'STANDARD') === 'STANDARD';
-      });
+      const targets = (retryResult.reviews || [retryResult]).filter(item => item.reviewKey === retryResult.reviewKey);
       const pending = new Set(['PENDING', 'QUEUED', 'RUNNING']);
       const optimisticReviews = targets.map(item => ({
         ...item,
@@ -7407,8 +7374,8 @@ function TaskDetail({ taskId, onBack, onOpen }) {
         projectId: item.projectId ?? retryResult.projectId ?? detail?.projectId,
         profileCode: item.profileCode || retryResult.profileCode,
         provider: item.provider || retryResult.provider,
-        requestedEngine: item.requestedEngine || retryResult.requestedEngine || reviewEngine || 'STANDARD',
-        effectiveEngine: item.effectiveEngine || retryResult.effectiveEngine || reviewEngine || 'STANDARD',
+        requestedEngine: item.requestedEngine || retryResult.requestedEngine || 'AGENT',
+        effectiveEngine: item.effectiveEngine || retryResult.effectiveEngine || 'AGENT',
         agentRunId: item.agentRunId ?? retryResult.agentRunId,
         status: item.status || retryResult.status,
         findingCount: item.findingCount ?? retryResult.findingCount,
@@ -7513,11 +7480,14 @@ function TaskDetail({ taskId, onBack, onOpen }) {
     }
   };
 
-  const cloneAndRerunReviewTask = async () => {
+  const cloneAndRerunReviewTask = async (revision = null) => {
     setRerunning(true);
     setError(null);
     try {
-      const rerunResult = await fetchApi(`/api/review-tasks/${taskId}/rerun`, { method: 'POST' });
+      const rerunResult = await fetchApi(`/api/review-tasks/${taskId}/rerun`, {
+        method: 'POST',
+        ...(revision && { body: JSON.stringify(revision) })
+      });
       requestJobQueueRefresh();
       if (rerunResult?.taskId) {
         onOpen(rerunResult.taskId);
@@ -7528,6 +7498,22 @@ function TaskDetail({ taskId, onBack, onOpen }) {
       setError(err.message);
     } finally {
       setRerunning(false);
+    }
+  };
+
+  const confirmHistoricalRerun = async version => {
+    setError(null);
+    try {
+      const revision = await fetchApi(`/api/review-tasks/${taskId}/rerun-source?version=${version}`);
+      Modal.confirm({
+        title: '以此版本创建独立 Agent 审查？',
+        content: <div>起始提交 <code>{revision.baseSha}</code><br />目标提交 <code>{revision.headSha}</code></div>,
+        okText: '创建新任务',
+        cancelText: '取消',
+        onOk: () => cloneAndRerunReviewTask(revision)
+      });
+    } catch (err) {
+      setError(err.message);
     }
   };
 
@@ -7553,8 +7539,6 @@ function TaskDetail({ taskId, onBack, onOpen }) {
       activeReviewKey={displayedActiveReviewKey}
       onActiveReviewKeyChange={selectActiveReview}
       onRefresh={() => load({ silent: true })}
-      onRetry={retryCodeQualityReview}
-      retrying={retrying}
       onCancelReview={cancelCodeQualityJob}
       onCancelFixPreview={cancelCodeQualityJob}
       fallbackJourney={fallbackJourney}
@@ -7588,22 +7572,24 @@ function TaskDetail({ taskId, onBack, onOpen }) {
 
   const canRerunTask = Boolean(detail && ['GITLAB_MR_WEBHOOK', 'GITLAB_PUSH_WEBHOOK'].includes(detail.triggerType));
   const detailActionItems = [];
-  if (!autoFixChild && (activeReview || !isTerminalReviewStatus(fallbackJourney?.status))) {
+  const historical = codeQualityResults.some(item => !['AGENT', 'NONE'].includes(item.effectiveEngine));
+  if (!historical && canRerunTask && (activeReview || !isTerminalReviewStatus(fallbackJourney?.status))) {
     detailActionItems.push({
       key: 'retry-review',
       label: '重试 AI Review',
       disabled: loading || retrying || activeReview?.status === 'RUNNING',
-      onClick: () => {
-        if (!activeReview) return retryCodeQualityReview();
-        const requestedEngine = String(activeReview.requestedEngine || 'STANDARD').toUpperCase();
-        return retryCodeQualityReview(requestedEngine === 'AGENT' ? undefined : activeReview.reviewKey, requestedEngine);
-      }
+      onClick: retryCodeQualityReview
     });
   }
-  if (canRerunTask) {
+  if (canRerunTask && historical) {
+    detailActionItems.push({ key: 'clone', label: '按原提交新建 Agent 审查', disabled: rerunning, onClick: () => confirmHistoricalRerun('original') });
+    if (detail.triggerType === 'GITLAB_MR_WEBHOOK') {
+      detailActionItems.push({ key: 'clone-current', label: '按当前 MR 提交新建 Agent 审查', disabled: rerunning, onClick: () => confirmHistoricalRerun('current') });
+    }
+  } else if (canRerunTask) {
     detailActionItems.push(
       { key: 'rerun', label: '重新执行审阅', disabled: rerunning, onClick: rerunReviewTask },
-      { key: 'clone', label: '复制为新任务重跑', disabled: rerunning, onClick: cloneAndRerunReviewTask }
+      { key: 'clone', label: '复制为新任务重跑', disabled: rerunning, onClick: () => cloneAndRerunReviewTask() }
     );
   }
   const taskHeaderTitle = detail ? taskTitle(detail) : `任务 #${taskId}`;
@@ -7896,20 +7882,18 @@ function TemplateConfig() {
     setLoading(true);
     setError(null);
     try {
-      const [settingsData, agentSettingsData, agentRuntimeData, profileData, providerData, agentPresetData, standardPresetData] = await Promise.all([
+      const [settingsData, agentSettingsData, agentRuntimeData, profileData, providerData, agentPresetData] = await Promise.all([
         fetchApi('/api/code-quality-reviews/settings'),
         fetchApi('/api/code-quality-reviews/agent-settings'),
         fetchApi('/api/code-quality-agent-runtimes'),
         fetchApi('/api/code-quality-review-profiles'),
         fetchApi('/api/code-quality-review-providers'),
-        fetchApi('/api/review-model-presets?reviewType=AGENT'),
-        fetchApi('/api/review-model-presets?reviewType=STANDARD')
+        fetchApi('/api/review-model-presets?reviewType=AGENT')
       ]);
       const profileItems = Array.isArray(profileData) ? profileData : (profileData.items || []);
       const providerItems = Array.isArray(providerData) ? providerData : (providerData.items || []);
       const runtimeItems = Array.isArray(agentRuntimeData) ? agentRuntimeData : (agentRuntimeData.items || []);
       const agentPresetItems = normalizeReviewModelPresets(agentPresetData, agentReviewConnection);
-      const standardPresetItems = normalizeReviewModelPresets(standardPresetData, standardReviewConnection);
       const nextSelectedProfileCode = (
         selectedProfileCode && profileItems.some(profile => profile.profileCode === selectedProfileCode)
       )
@@ -7927,11 +7911,10 @@ function TemplateConfig() {
       setAgentSettingsTestResult(agentSettingsData?.configurationTest || null);
       setAgentSettingsTesting(['QUEUED', 'RUNNING'].includes(agentSettingsData?.configurationTest?.status));
       setSettingsDraft({
-        standardReviewEnabled: settingsData?.standardReviewEnabled ?? true,
         dingtalkNotificationEnabled: settingsData?.dingtalkNotificationEnabled ?? true
       });
       setProviders(providerItems);
-      setReviewModelPresets({ AGENT: agentPresetItems, STANDARD: standardPresetItems });
+      setReviewModelPresets({ AGENT: agentPresetItems, STANDARD: [{ presetCode: 'CUSTOM', vendorName: '自定义修复 Provider', custom: true, variants: [] }] });
       setConnectionCreateDraft(createReviewModelConnectionDraft(
         agentReviewConnection,
         agentPresetItems
@@ -8108,7 +8091,6 @@ function TemplateConfig() {
         autoFixEnabled: settings?.autoFixEnabled ?? current?.autoFixEnabled
       }));
       setSettingsDraft({
-        standardReviewEnabled: settings?.standardReviewEnabled ?? true,
         dingtalkNotificationEnabled: settings?.dingtalkNotificationEnabled ?? true
       });
       messageApi.success(successText);
@@ -8451,7 +8433,7 @@ function TemplateConfig() {
       messageApi.success(
         providerDraft.defaultProvider
           ? `${providerDraft.providerName || sourceLabel(providerCode)} 当前连接已保存`
-          : `${providerDraft.providerName || sourceLabel(providerCode)} 已保存；如需执行请设为 Standard 当前连接`
+          : `${providerDraft.providerName || sourceLabel(providerCode)} 已保存；可按需设为默认修复连接`
       );
     } catch (err) {
       messageApi.error(err.message);
@@ -8502,7 +8484,7 @@ function TemplateConfig() {
         ...current,
         defaultProvider: current.providerCode === providerCode
       } : current);
-      messageApi.success(`${provider?.providerName || sourceLabel(providerCode)} 已设为 Standard 当前连接`);
+      messageApi.success(`${provider?.providerName || sourceLabel(providerCode)} 已设为默认修复连接`);
     } catch (err) {
       messageApi.error(err.message);
     } finally {
@@ -8834,7 +8816,7 @@ function TemplateConfig() {
     if (hasInput) {
       Modal.confirm({
         title: '切换 Review 类型并丢弃当前输入？',
-        content: 'Agent 与 Standard 使用独立连接配置；切换后当前弹窗中的字段和 Key 草稿不会保留。',
+        content: 'Agent 与修复 Provider 使用独立连接配置；切换后当前弹窗中的字段和 Key 草稿不会保留。',
         okText: '丢弃并切换',
         cancelText: '继续编辑',
         okButtonProps: { danger: true },
@@ -8858,9 +8840,19 @@ function TemplateConfig() {
     setProviderCreating(true);
     setProviderCreateError(null);
     try {
-      const created = await fetchApi('/api/review-model-connections', {
+      const draft = buildReviewModelConnectionRequest(connectionCreateDraft);
+      const created = await fetchApi(creatingAgent ? '/api/review-model-connections' : '/api/code-quality-review-providers', {
         method: 'POST',
-        body: JSON.stringify(buildReviewModelConnectionRequest(connectionCreateDraft))
+        body: JSON.stringify(creatingAgent ? draft : {
+          providerCode: `FIX_${Date.now().toString(36).toUpperCase()}`,
+          providerName: draft.model,
+          providerType: draft.protocol,
+          endpointUrl: draft.baseUrl,
+          modelName: draft.model,
+          reasoningEffort: draft.reasoningEffort,
+          tlsVerify: draft.tlsVerify,
+          apiKey: draft.apiKey
+        })
       });
       if (creatingAgent) {
         let runtimeItems;
@@ -9282,7 +9274,7 @@ function TemplateConfig() {
       width: 90,
       render: value => (
         <Tag color={value === agentReviewConnection ? 'purple' : 'blue'}>
-          {value === agentReviewConnection ? 'Agent' : 'Standard'}
+          {value === agentReviewConnection ? 'Agent' : '修复 Provider'}
         </Tag>
       )
     },
@@ -9551,7 +9543,7 @@ function TemplateConfig() {
         tags={(
           <Space wrap>
             <Tag color={providerDraft.defaultProvider ? 'blue' : 'default'}>
-              {providerDraft.defaultProvider ? 'Standard 默认' : '可供 Standard 使用'}
+              {providerDraft.defaultProvider ? '默认修复连接' : '修复连接'}
             </Tag>
             <Tag color={providerDraft.apiKeyConfigured ? 'green' : 'gold'}>
               API Key {providerDraft.apiKeyConfigured ? '已配置' : '未配置'}
@@ -9628,7 +9620,7 @@ function TemplateConfig() {
             loading={providerSaving}
             onClick={() => saveStandardDefaultProvider(providerDraft)}
           >
-            {providerDraft.defaultProvider ? 'Standard 当前连接' : '设为 Standard 当前连接'}
+            {providerDraft.defaultProvider ? '默认修复连接' : '设为默认修复连接'}
           </Button>
           <Button
             loading={providerTesting}
@@ -9663,7 +9655,7 @@ function TemplateConfig() {
             showIcon
             title="危险操作"
             description={providerDraft.defaultProvider
-              ? '当前 Provider 是 Standard 默认连接，必须先切换默认连接后才能删除。'
+              ? '当前 Provider 是 默认修复连接，必须先切换默认连接后才能删除。'
               : '删除会永久移除该 Provider 及其凭据，且无法恢复。'}
           />
           <Button
@@ -9679,7 +9671,7 @@ function TemplateConfig() {
       )}
     </Space>
   ) : (
-    <Empty description="Standard Provider 不存在或已刷新" />
+    <Empty description="修复 Provider 不存在或已刷新" />
   );
 
   const collapseItems = [
@@ -9708,27 +9700,11 @@ function TemplateConfig() {
                 />
               </div>
               <Text type="secondary" className="settings-description">
-                启用后，符合条件的自动任务优先使用 Agent。Agent 不可用时，可由已启用的 Standard Review 接手。
+                符合项目触发策略的任务使用 Agent；Worker 离线时保留规则审查结果。
               </Text>
               {agentSettings && !agentSettings.encryptionAvailable && (
                 <Text type="danger" className="settings-description">Agent 加密主密钥不可用</Text>
               )}
-            </div>
-            <div className="global-setting-field">
-              <div className="settings-inline-head">
-                <Text strong>Standard Review</Text>
-                <Switch
-                  aria-label="Standard Review"
-                  checked={settingsDraft?.standardReviewEnabled ?? true}
-                  loading={settingsSaving}
-                  checkedChildren="启用"
-                  unCheckedChildren="停用"
-                  onChange={checked => commitSettingsChange('standardReviewEnabled', checked, 'Standard Review 设置已保存')}
-                />
-              </div>
-              <Text type="secondary" className="settings-description">
-                控制普通模型审查和 Agent 降级。两个引擎都关闭时，自动任务仅执行规则分析。
-              </Text>
             </div>
             <div className="global-setting-field">
               <div className="settings-inline-head">
@@ -9788,7 +9764,7 @@ function TemplateConfig() {
         <Space wrap>
           <Text strong>模型连接与 Review 配置</Text>
           <Tag color="purple">Agent {agentSettings?.enabled ? '已启用' : '未启用'}</Tag>
-          <Tag color="blue">Standard {sourceLabel(aiSettings?.defaultProviderCode || selectedProviderCode)}</Tag>
+          <Tag color="blue">修复 {sourceLabel(aiSettings?.defaultProviderCode || selectedProviderCode)}</Tag>
         </Space>
       ),
       children: (
@@ -9821,9 +9797,6 @@ function TemplateConfig() {
                     <Descriptions.Item label="协议 / 模型">
                       {reviewConnectionProtocolLabel(currentAgentRuntime?.protocol)} / {currentAgentRuntime?.model || '-'}
                     </Descriptions.Item>
-                    <Descriptions.Item label="Fallback">
-                      {settingsDraft?.standardReviewEnabled === false ? 'Standard Review 已停用' : '失败后继承 Standard 动态解析链'}
-                    </Descriptions.Item>
                   </Descriptions>
                   {!agentSettings?.encryptionAvailable && (
                     <Text type="danger">Agent 加密主密钥不可用</Text>
@@ -9835,11 +9808,8 @@ function TemplateConfig() {
                   <div className="review-runtime-card-heading">
                     <span className="review-runtime-card-icon" aria-hidden="true"><FileTextOutlined /></span>
                     <div className="review-runtime-card-heading-copy">
-                      <Text strong>Standard Review 运行配置</Text>
+                      <Text strong>修复 Provider 配置</Text>
                       <Space wrap size={[4, 4]}>
-                        <Tag color={(settingsDraft?.standardReviewEnabled ?? true) ? 'green' : 'default'}>
-                          Standard Review {(settingsDraft?.standardReviewEnabled ?? true) ? '已启用' : '已停用'}
-                        </Tag>
                         <Tag color={currentStandardProviderAvailable ? 'green' : 'gold'}>
                           Provider {currentStandardProviderAvailable ? '可用' : '配置不完整'}
                         </Tag>
@@ -10224,7 +10194,7 @@ function TemplateConfig() {
               buttonStyle="solid"
               options={[
                 { value: agentReviewConnection, label: 'Agent Review' },
-                { value: standardReviewConnection, label: 'Standard Review' }
+                { value: standardReviewConnection, label: '修复 Provider' }
               ]}
               onChange={event => switchConnectionCreateReviewType(event.target.value)}
             />

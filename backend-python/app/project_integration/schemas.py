@@ -73,7 +73,7 @@ class ProjectConfigurationUpdateRequest(BaseModel):
 
     target_type: TargetType = Field(alias="targetType")
     target_config: ProjectTargetConfigUpdateRequest = Field(alias="targetConfig")
-    ai_review_models: list[ProjectAiReviewModelUpdateRequest] = Field(alias="aiReviewModels")
+    ai_review_models: list[ProjectAiReviewModelUpdateRequest] = Field(default_factory=list, alias="aiReviewModels")
     review_settings: ProjectReviewSettingsUpdateRequest = Field(alias="reviewSettings")
     webhook_ids: list[int] = Field(alias="webhookIds")
     memory_settings: ProjectMemorySettingsUpdateRequest | None = Field(

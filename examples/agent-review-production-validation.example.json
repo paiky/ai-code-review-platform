@@ -23,8 +23,7 @@
     ],
     "diffText": "diff --git a/src/service.py b/src/service.py\n--- a/src/service.py\n+++ b/src/service.py\n@@ -1 +1 @@\n-old_value\n+new_value"
   },
-  "comparisonRetry": {
-    "reviewEngine": "STANDARD",
-    "comparisonMode": true
+  "retry": {
+    "reviewEngine": "AGENT"
   }
 }

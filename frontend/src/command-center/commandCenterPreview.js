@@ -1,8 +1,6 @@
 export const COMMAND_CENTER_PREVIEW_PHASES = Object.freeze([
   Object.freeze({ id: 'AGENT_QUEUED', durationMs: 800, label: 'Agent 排队' }),
   Object.freeze({ id: 'AGENT_RUNNING', durationMs: 2400, label: 'Agent 审查' }),
-  Object.freeze({ id: 'FALLBACK_HANDOFF', durationMs: 1200, label: '降级交接' }),
-  Object.freeze({ id: 'STANDARD_FALLBACK', durationMs: 1400, label: 'Standard 兜底' }),
   Object.freeze({ id: 'RESETTING', durationMs: 200, label: '恢复实时状态' })
 ]);
 
@@ -41,28 +39,6 @@ export function commandCenterPreviewScene(phaseId) {
           'queue-engine': 'running',
           'engine-agent': 'running',
           'agent-result': 'running'
-        }
-      });
-    case 'FALLBACK_HANDOFF':
-      return scene({
-        activity: 'running',
-        fallbackActive: true,
-        connections: {
-          'queue-engine': 'running',
-          'engine-agent': 'running',
-          'agent-standard': 'running'
-        }
-      });
-    case 'STANDARD_FALLBACK':
-      return scene({
-        activity: 'running',
-        fallbackActive: true,
-        standard: lane('running'),
-        connections: {
-          'queue-engine': 'running',
-          'engine-agent': 'running',
-          'agent-standard': 'running',
-          'standard-result': 'running'
         }
       });
     case 'RESETTING':

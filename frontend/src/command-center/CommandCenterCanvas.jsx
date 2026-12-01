@@ -182,7 +182,7 @@ function PreviewControl({ preview }) {
         className="command-center-preview-button"
         data-command-center-action="preview-review-motion"
         disabled={!preview.enabled || preview.active}
-        title={preview.enabled ? '预览 Agent 优先与 Standard 降级动画' : '仅 Runtime 实时且当前空闲时可预览'}
+        title={preview.enabled ? '预览 Agent 排队与执行' : '仅 Runtime 实时且当前空闲时可预览'}
         onClick={preview.onStart}
       >
         <span aria-hidden="true">▷</span>
@@ -206,7 +206,7 @@ function MobileRouteSummary({ motionScene, runtimeState, preparation, preview })
       data-dispatch-activity={preparation.activity}
     >
       <strong>Agent 优先审查路由</strong>
-      <span>任务队列 → Agent Review 主通道 → 审查结果；异常时由 Standard Review 接管</span>
+      <span>任务队列 → Agent Review → 审查结果</span>
       <em>{status}</em>
       <span className="command-center-mobile-route-actions">
         <PreviewControl preview={preview} />
@@ -296,7 +296,7 @@ function FallbackHandoffNode({ midpoint, active }) {
       <circle className="command-center-fallback-handoff-surface" r="24" />
       <path className="command-center-fallback-handoff-chevron" d="M -8 -8 L 0 0 L 8 -8" />
       <path className="command-center-fallback-handoff-chevron" d="M -8 1 L 0 9 L 8 1" />
-      <text className="command-center-fallback-handoff-label" x="0" y="42">降级通道</text>
+      <text className="command-center-fallback-handoff-label" x="0" y="42">历史降级</text>
     </g>
   );
 }
@@ -307,12 +307,12 @@ function ResponsiveHandoffDivider({ fallbackActive }) {
     <div
       className="command-center-responsive-handoff"
       role="note"
-      aria-label="Agent Review 异常时降级至 Standard Review"
+      aria-label="历史 Agent 降级记录"
       data-command-center-fallback-handoff="responsive"
       data-active={fallbackActive ? 'true' : 'false'}
     >
       <span aria-hidden="true"><i /><i /></span>
-      <small>异常降级至 Standard Review</small>
+      <small>历史降级记录</small>
     </div>
   );
 }

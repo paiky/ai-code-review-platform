@@ -179,8 +179,7 @@ export default function ProjectConfigurationDrawer({
       setDraft(current => ({
         ...current,
         targetType,
-        targetConfig: nextTargetConfig,
-        aiReviewModels: []
+        targetConfig: nextTargetConfig
       }));
     } catch (err) {
       setError(err.message);
@@ -215,6 +214,8 @@ export default function ProjectConfigurationDrawer({
     try {
       const saved = await saveProjectConfiguration(project.id, {
         ...draft,
+        aiReviewModels: undefined,
+        targetConfig: { ...draft.targetConfig, providerCode: undefined },
         autoFixEditable: undefined,
         reviewSettings: {
           ...draft.reviewSettings,
