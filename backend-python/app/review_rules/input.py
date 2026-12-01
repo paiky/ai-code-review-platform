@@ -28,20 +28,10 @@ def build_file_rule_input(
     paths: list[str], diff: str, *, file_details: list[Any] | None = None,
     complete: bool = False,
 ) -> dict[str, Any] | None:
-    allowed = _safe_paths(paths, file_details or [])
-    if not allowed:
+    matches = _match_rules(_safe_paths(paths, file_details or []), diff)
+    if not matches:
         return None
-    patches = (
-        diff_by_file({"changedFiles": allowed, "diff": diff})
-        if any(path.casefold().endswith(".m") for path in allowed)
-        else {}
-    )
     catalog = built_in_catalog()
-    matches = [
-        catalog.match(path, _content_prefix(patches.get(path)) if path.casefold().endswith(".m") else None)
-        for path in allowed
-    ]
-
     groups: dict[str, tuple[str, str, list[str]]] = {}
     for rule in matches:
         if rule.name is None:
@@ -67,7 +57,26 @@ def build_file_rule_input(
     summary["filesTruncated"] = len(summary["files"]) != len(matches)
     if complete:
         summary["promptRules"] = {name.removesuffix(".md"): len(paths) for name, _, paths in rule_groups}
+        return {"text": text, "summary": summary,
+                "pathRuleKeys": {path: name.removesuffix(".md") for name, _, paths in rule_groups for path in paths}}
     return {"text": text, "summary": summary}
+
+
+def _match_rules(allowed: list[str], diff: str) -> list[FileRule]:
+    patches = (
+        diff_by_file({"changedFiles": allowed, "diff": diff})
+        if any(path.casefold().endswith(".m") for path in allowed)
+        else {}
+    )
+    catalog = built_in_catalog()
+    return [
+        catalog.match(path, _content_prefix(patches.get(path)) if path.casefold().endswith(".m") else None)
+        for path in allowed
+    ]
+
+
+def file_rule_keys(paths: list[str], diff: str) -> dict[str, str]:
+    return {rule.path: rule.name.removesuffix(".md") for rule in _match_rules(_safe_paths(paths, []), diff) if rule.name}
 
 
 def build_default_file_rule_input() -> dict[str, Any]:

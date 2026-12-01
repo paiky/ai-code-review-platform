@@ -43,7 +43,8 @@ from app.agent_review_spike.fact_check import attach_fact_checks
 from app.agent_review_spike.finding_anchor import attach_finding_anchors
 from app.agent_review_spike.grouped import validate_group_coverage
 from app.agent_review_spike.mr_diff import restore_mr_diff_sections, validate_mr_diff_section
-from app.agent_review_spike.schema import ReviewSchemaError, validate_review_card
+from app.agent_review_spike.rule_conflicts import validated_conflicts
+from app.agent_review_spike.schema import ReviewSchemaError, finding_identity, validate_review_card
 from app.agent_review_spike.workspace import ReviewToolError, validate_review_path
 from app.code_quality.models import CodeQualitySchedulerJob
 from app.code_quality.repository import append_progress, delete_fix_previews, save_result, scrub_sensitive
@@ -65,7 +66,7 @@ from app.review_record.repository import (
 )
 from app.review_memory.service import select_review_memories
 from app.review_prompt_metadata import PlatformPromptMarker, review_profile_input
-from app.review_rules.input import build_default_file_rule_input, build_file_rule_input
+from app.review_rules.input import build_default_file_rule_input, build_file_rule_input, file_rule_keys
 from app.review_severity import overall_level_from_findings
 
 
@@ -441,6 +442,14 @@ def enqueue_agent_review(
                 input_case["groupRuleCatalogVersion"] = rule_summary["catalogVersion"]
                 input_case["groupBaseInstructions"] = base_instructions
                 if rule_summary["ruleKey"]:
+                    if profile_input and profile_input.bytes:
+                        sections = owned_diff_sections(diff_text, changed_files, unified=True)
+                        if fixed_diff_snapshot or len(sections) == len(changed_files):
+                            # A restored .m file may select a different checklist after content sniffing.
+                            verifiable = [p for p in changed_files if p in sections or not p.lower().endswith(".m")]
+                            input_case["ruleConflictRules"] = file_rule_keys(verifiable, diff_text)
+                        else:
+                            input_case["ruleConflictRules"] = dict.fromkeys(changed_files, rule_summary["ruleKey"])
                     input_case["defaultFileRule"] = {
                         "ruleKey": rule_summary["ruleKey"], "promptBytes": rule_summary["promptBytes"],
                     }
@@ -867,6 +876,15 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
                 coverage = _partial_review_coverage(len(covered_paths), missing)
         card = validate_review_card(request.get("reviewCard"), covered_paths,
                                     three_tier=bool((input_payload.get("case") or {}).get("severityPolicy")))
+        conflicts = []
+        if "ruleConflicts" in run_summary:
+            case = input_payload.get("case") or {}
+            if not case.get("ruleConflictRules") or run.runner_version not in CONTEXT_REVIEW_RUNNER_VERSIONS:
+                raise ValueError("ruleConflicts not enabled for this execution")
+            if len(card["findings"]) != len(request["reviewCard"]["findings"]):
+                raise ValueError("ruleConflicts require a normalized Worker review card")
+            conflicts = validated_conflicts(run_summary["ruleConflicts"], case, run_summary["groupCoverage"],
+                                            card["findings"], run.id)
     except (ReviewSchemaError, ValueError, TypeError) as exception:
         raise AppError("AGENT_REVIEW_SCHEMA_INVALID", str(exception), 400) from exception
     _persist_agent_trace_safely(
@@ -975,6 +993,16 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         )
     if input_payload.get("filterContradicted") is True:
         _exclude_contradicted_findings(result)
+    if conflicts:
+        final_indices = {finding_identity(f): i for i, f in enumerate(result["findings"])}
+        for conflict in conflicts:
+            for field in ("subject", "profileRequirement", "checklistRequirement", "reason"):
+                conflict[field] = scrub_sensitive(conflict[field])
+            if (idx := conflict.pop("findingIndex", None)) is not None:
+                final_index = final_indices.get(finding_identity(card["findings"][idx]))
+                if final_index is not None:
+                    conflict["findingIndex"] = final_index
+        result["ruleConflicts"] = conflicts
     saved = save_result(
         db,
         task_id=run.task_id,

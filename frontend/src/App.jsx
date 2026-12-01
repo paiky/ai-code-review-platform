@@ -6264,8 +6264,8 @@ function CodeQualityReviewView({
   const orderedFindings = findings.map((finding, index) => ({ finding, index }))
     .sort((a, b) => severityWeight(b.finding.severity) - severityWeight(a.finding.severity));
   const leading = orderedFindings[0];
-  const viewLeadingFinding = () => {
-    const hash = `#finding-${leading.index}`;
+  const viewFinding = index => {
+    const hash = `#finding-${index}`;
     setFindingExpansionByReview(current => ({
       ...current,
       [reviewStateKey]: mergeDeepLinkedFinding(current[reviewStateKey], hash, findings.length)
@@ -6534,7 +6534,7 @@ function CodeQualityReviewView({
       <ReviewResultSummary
         presentation={resultPresentation}
         leadingFinding={leading?.finding}
-        onViewFinding={viewLeadingFinding}
+        onViewFinding={() => viewFinding(leading.index)}
         groupedSummary={journey?.groupedAgent && !review.excludedFindings?.length && Boolean(review.summary) && ['SUCCESS', 'PARTIAL'].includes(resultPresentation.status)}
         summaryId={summaryId}
         summaryExpanded={summaryExpanded}
@@ -6546,6 +6546,30 @@ function CodeQualityReviewView({
       >
         {hasSupportingAlerts ? reviewSupportingAlerts : null}
       </ReviewResultSummary>
+      {(review.ruleConflicts?.length > 0 || review.ruleConflictsOmittedCount > 0) && (
+        <Collapse items={[{
+          key: 'rule-conflicts',
+          label: `规则冲突说明（${review.ruleConflicts?.length || 0}）`,
+          children: <Space orientation="vertical" className="full-width" style={{ overflowWrap: 'anywhere' }}>
+            {review.ruleConflicts?.map((note, i) => (
+              <Card size="small" key={i}>
+                <Space orientation="vertical" size={4}>
+                  <Text strong>{note.subject} · {note.decision === 'REPORT' ? '报告' : '略过'}</Text>
+                  <Text>{note.filePath}</Text>
+                  <Text>Profile（{note.profileCode}）：{note.profileRequirement}</Text>
+                  <Text>文件清单（{note.ruleKey}）：{note.checklistRequirement}</Text>
+                  <Text>采用依据：{note.reason}</Text>
+                  <Text type="secondary">主审模型报告 · 执行 {note.runId} · 第 {note.groupId} 组 · 第 {note.passNos.join('、')} 遍</Text>
+                  {Number.isInteger(note.findingIndex) && findings[note.findingIndex] && (
+                    <Button type="link" size="small" onClick={() => viewFinding(note.findingIndex)}>查看关联问题</Button>
+                  )}
+                </Space>
+              </Card>
+            ))}
+            {review.ruleConflictsOmittedCount > 0 && <Text type="secondary">结果容量限制，省略 {review.ruleConflictsOmittedCount} 条说明。</Text>}
+          </Space>
+        }]} />
+      )}
       {active && triggerType === 'GITLAB_MR_WEBHOOK' && review.reviewKey && (
         <AutoFixProgress key={`${taskId}:${review.reviewKey}`} taskId={taskId} reviewKey={review.reviewKey} />
       )}

@@ -1849,6 +1849,24 @@ def protect_historical_review(db: Session, task_id: int) -> None:
         raise AppError("HISTORICAL_REVIEW_READ_ONLY", "此任务包含历史审查结果，请复制为独立任务审查指定提交", 409)
 
 
+def _result_agent_summary_json(result: dict[str, Any]) -> str | None:
+    summary = result.get("agentRunSummary")
+    if summary is None:
+        return None
+    notes = result.get("ruleConflicts")
+    if not notes:
+        return json.dumps(summary, ensure_ascii=False)
+    # The existing MySQL TEXT holds up to 65,535 bytes, including the original run summary.
+    for count in range(len(notes), -1, -1):
+        data = {**summary, "ruleConflicts": notes[:count]}
+        if count < len(notes):
+            data["ruleConflictsOmittedCount"] = len(notes) - count
+        encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) <= 65_535:
+            return encoded
+    return json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
+
+
 def save_result(
     db: Session,
     *,
@@ -1893,7 +1911,7 @@ def save_result(
             requested_engine=result["requestedEngine"],
             effective_engine=result["effectiveEngine"],
             agent_run_id=result.get("agentRunId"),
-            agent_summary_json=json.dumps(result.get("agentRunSummary"), ensure_ascii=False) if result.get("agentRunSummary") is not None else None,
+            agent_summary_json=_result_agent_summary_json(result),
             review_snapshot_json=snapshot_json,
             started_at=result.get("startedAt"),
             finished_at=result.get("finishedAt"),
@@ -1919,7 +1937,7 @@ def save_result(
         existing.requested_engine = result["requestedEngine"]
         existing.effective_engine = result["effectiveEngine"]
         existing.agent_run_id = result.get("agentRunId")
-        existing.agent_summary_json = json.dumps(result.get("agentRunSummary"), ensure_ascii=False) if result.get("agentRunSummary") is not None else None
+        existing.agent_summary_json = _result_agent_summary_json(result)
         existing.review_snapshot_json = snapshot_json
         existing.started_at = result.get("startedAt")
         existing.finished_at = result.get("finishedAt")
@@ -1981,6 +1999,9 @@ def result_to_response(db: Session, result: CodeQualityReviewResult | None) -> d
         from app.code_quality.refinement_repository import attach_refinement_overlays
 
         findings = attach_refinement_overlays(db, result, findings)
+    agent_summary = read_json(result.agent_summary_json, None)
+    conflict_fields = {key: agent_summary.pop(key) for key in ("ruleConflicts", "ruleConflictsOmittedCount")
+                       if isinstance(agent_summary, dict) and key in agent_summary}
     return {
         "id": result.id,
         "taskId": result.task_id,
@@ -2003,7 +2024,8 @@ def result_to_response(db: Session, result: CodeQualityReviewResult | None) -> d
         "requestedEngine": result.requested_engine or "UNKNOWN",
         "effectiveEngine": result.effective_engine or "UNKNOWN",
         "agentRunId": result.agent_run_id,
-        "agentRunSummary": read_json(result.agent_summary_json, None),
+        "agentRunSummary": agent_summary,
+        **conflict_fields,
         "reviewSnapshot": read_json(result.review_snapshot_json, None),
         "startedAt": format_datetime(result.started_at),
         "finishedAt": format_datetime(result.finished_at),

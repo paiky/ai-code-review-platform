@@ -8,6 +8,7 @@ import tempfile
 from typing import Any
 
 from app.agent_review_spike.review_candidates import ReviewCandidates
+from app.agent_review_spike.rule_conflicts import conflict_schema, submission_conflicts
 from app.agent_review_spike.schema import (
     ReviewSchemaError,
     review_card_input_schema,
@@ -25,7 +26,8 @@ _MAX_REVIEW_SCHEMA_SUBMIT_ATTEMPTS = 3
 _MAX_CONTEXT_DIFF_PAGE_BYTES = 64 * 1024
 
 
-def tool_definitions(*, three_tier: bool = False, context_review: bool = False, finding_anchors: bool = False) -> list[dict[str, Any]]:
+def tool_definitions(*, three_tier: bool = False, context_review: bool = False, finding_anchors: bool = False,
+                     rule_conflicts: bool = False) -> list[dict[str, Any]]:
     tools = [
         {
             "name": "list_files",
@@ -97,6 +99,8 @@ def tool_definitions(*, three_tier: bool = False, context_review: bool = False, 
             "inputSchema": review_card_input_schema(three_tier=three_tier),
         },
     ]
+    if rule_conflicts:
+        tools[-1]["inputSchema"]["properties"]["ruleConflicts"] = conflict_schema()
     if finding_anchors:
         quote_schema = {
             "type": "object",
@@ -153,6 +157,7 @@ class ReviewToolExecutor:
         three_tier: bool = False,
         diff_paths: set[str] | None = None,
         candidates: ReviewCandidates | None = None,
+        rule_keys: dict[str, str] | None = None,
     ) -> None:
         self.workspace = workspace
         self.changed_files = changed_files
@@ -163,6 +168,7 @@ class ReviewToolExecutor:
         self.diff_by_file = diff_by_file or {}
         self.three_tier = three_tier
         self.candidates = candidates
+        self.rule_keys = rule_keys
         self.submitted = False
         self.submit_attempt_count = 0
         self.schema_failure_count = 0
@@ -392,10 +398,17 @@ class ReviewToolExecutor:
                     "REVIEW_ALREADY_SUBMITTED", "submit_review may only be called once"
                 )
             self.submit_attempt_count += 1
+            notes_supplied = self.rule_keys and "ruleConflicts" in args
+            if notes_supplied:
+                args = dict(args)
+                notes = args.pop("ruleConflicts")
             card = (
                 self.candidates.validate_submission(args, self.changed_files, three_tier=self.three_tier)
                 if self.candidates is not None else validate_review_card(args, self.changed_files, three_tier=self.three_tier)
             )
+            if notes_supplied:
+                card["ruleConflicts"] = submission_conflicts(notes, self.rule_keys, args["findings"],
+                                                             card["findings"], self.three_tier)
             _atomic_write_json(self.result_path, card)
             self.submitted = True
             self.budget.finish(tool, started, item_count=len(card["findings"]))

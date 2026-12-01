@@ -231,6 +231,7 @@ class OpenAIChatCompletionsAgentRunner:
                     three_tier=bool(effective_case.get("severityPolicy")),
                     diff_paths=None if diff_context is None else set(diff_context),
                     candidates=candidates,
+                    rule_keys=effective_case.get("groupConflictRules"),
                 )
                 conversation = ConversationCapture(
                     "OPENAI_CHAT_COMPLETIONS",
@@ -252,6 +253,7 @@ class OpenAIChatCompletionsAgentRunner:
                     payload = initial_payload if not turn_count else self._request_payload(
                         messages, context_review=context_review, finding_anchors=candidates is not None,
                         three_tier=bool(effective_case.get("severityPolicy")),
+                        rule_conflicts=bool(effective_case.get("groupConflictRules")),
                     )
                     if context is not None:
                         metrics: dict[str, Any] = {}
@@ -381,10 +383,11 @@ class OpenAIChatCompletionsAgentRunner:
             {"role": "user", "content": review_input(case)},
         ]
         return self._request_payload(messages, context_review=context_review, finding_anchors=finding_anchors,
-                                     three_tier=bool(case.get("severityPolicy")))
+                                     three_tier=bool(case.get("severityPolicy")),
+                                     rule_conflicts=bool(case.get("groupConflictRules")))
 
     def _request_payload(
-        self, messages: list[dict[str, Any]], *, three_tier: bool = False,
+        self, messages: list[dict[str, Any]], *, three_tier: bool = False, rule_conflicts: bool = False,
         context_review: bool = False, finding_anchors: bool = False,
     ) -> dict[str, Any]:
         return {
@@ -400,7 +403,7 @@ class OpenAIChatCompletionsAgentRunner:
                     },
                 }
                 for item in tool_definitions(context_review=context_review, finding_anchors=finding_anchors,
-                                             three_tier=three_tier)
+                                             three_tier=three_tier, rule_conflicts=rule_conflicts)
             ],
             "tool_choice": "required",
             "parallel_tool_calls": False,

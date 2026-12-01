@@ -31,6 +31,7 @@ from app.agent_review_spike.review_context import (
     estimate_context_tokens,
     normalized_openai_usage,
 )
+from app.agent_review_spike.rule_conflicts import MAX_RUN_CONFLICTS
 from app.agent_review_spike.schema import ReviewSchemaError, finding_identity, validate_review_card
 from app.review_rules.catalog import built_in_catalog
 from app.review_rules.input import build_file_rule_input
@@ -185,6 +186,12 @@ def _partition(
     return sorted(result, key=lambda group: group[0]), usage, mode
 
 
+_PROFILE_CHECKLIST_PRECEDENCE = (
+    "文件清单提示需要检查的事项。同一事项上，Profile 有明确且适用的业务约定或报告门槛时，按该约定判断。"
+    "Profile 未涉及的检查项继续使用文件清单。所有 Finding 均须满足平台的证据、安全、数据一致性及输出要求。"
+)
+
+
 def _group_case(
     case: dict[str, Any], paths: list[str], changes: list[dict[str, Any]], sections: dict[str, str],
     *, match_file_rules: bool = True, complete_file_rules: bool = False,
@@ -193,17 +200,15 @@ def _group_case(
     instructions = case.get("reviewInstructions")
     if match_file_rules:
         rules = build_file_rule_input(paths, diff, complete=complete_file_rules)
-        precedence = (
-            "文件清单提示需要检查的事项。同一事项上，Profile 有明确且适用的业务约定或报告门槛时，按该约定判断。"
-            "Profile 未涉及的检查项继续使用文件清单。所有 Finding 均须满足平台的证据、安全、数据一致性及输出要求。"
-            if rules and rules["text"] and case.get("groupBaseInstructions") else ""
-        )
+        precedence = _PROFILE_CHECKLIST_PRECEDENCE if rules and rules["text"] and case.get("groupBaseInstructions") else ""
         instructions = "\n\n".join(
             value for value in (case.get("groupBaseInstructions"), rules["text"] if rules else None, precedence)
             if value
         )
         case = {**case, "fileRulesTruncated": bool(rules and rules["summary"]["promptTruncated"])}
         if complete_file_rules and rules:
+            if frozen := case.get("ruleConflictRules"):
+                case["groupConflictRules"] = {p: key for p, key in rules["pathRuleKeys"].items() if frozen.get(p) == key}
             rule_summary = rules["summary"]
             case["fileRuleSummary"] = {
                 "promptBytes": rule_summary["promptBytes"], "rules": rule_summary["promptRules"],
@@ -364,6 +369,11 @@ def run_grouped_review(
                     "defaultFallback": True,
                 },
             }
+            if context_review and case.get("groupBaseInstructions") and group_case.get("reviewInstructions"):
+                group_case["reviewInstructions"] += "\n\n" + _PROFILE_CHECKLIST_PRECEDENCE
+            if context_review and match_file_rules and (frozen := case.get("ruleConflictRules")):
+                group_case["groupConflictRules"] = {p: default_rule["ruleKey"] for p in group
+                                                    if frozen.get(p) == default_rule["ruleKey"]}
         if context_review and mode != "WHOLE_TASK":
             tokens = estimate_context_tokens(runner.initial_request(
                 group_case, context_review=True, finding_anchors=True,
@@ -405,6 +415,7 @@ def run_grouped_review(
     ]
     fact_checks: list[dict[tuple[Any, ...], dict[str, Any]]] = [{} for _ in grouped_paths]
     anchors: list[dict[tuple[Any, ...], dict[str, Any]]] = [{} for _ in grouped_paths]
+    conflicts: list[list[tuple[dict, tuple | None]]] = [[] for _ in grouped_paths]
     anchor_index = FindingAnchorIndex(
         diff_sections, worktree=worktree, snapshot=fixed_mr_diff or case.get("anchorSnapshot"),
         workspace_root=workspace_root,
@@ -541,6 +552,11 @@ def run_grouped_review(
                 reason = "EFFORT_LIMIT"
                 card = result["card"]
                 cards.append(card)
+                for note in card.get("ruleConflicts", []):
+                    record = {**note, "groupId": index + 1, "passNo": pass_no}
+                    idx = record.pop("findingIndex", None)
+                    link = finding_identity(card["findings"][idx]) if idx is not None else None
+                    conflicts[index].append((record, link))
                 pending_candidates = []
                 for finding in card["findings"]:
                     identity = finding_identity(finding)
@@ -726,9 +742,18 @@ def run_grouped_review(
         for index, finding in enumerate(card["findings"])
         if (identity := finding_identity(finding)) in anchor_by_finding
     ]
+    indices = {finding_identity(f): i for i, f in enumerate(card["findings"])}
+    conflict_results = []
+    for (group_card, _), group_notes in zip(results, conflicts, strict=True):
+        if group_card is not None:
+            for record, link in group_notes[:MAX_RUN_CONFLICTS - len(conflict_results)]:
+                if link in indices:
+                    record["findingIndex"] = indices[link]
+                conflict_results.append(record)
     return {
         **result,
         "status": "PARTIAL" if partial else "SUCCESS",
+        **({"ruleConflicts": conflict_results} if conflict_results else {}),
         "card": card,
         **({"factCheckResults": fact_check_results} if fact_check_results else {}),
         **({"anchorResults": anchor_results} if anchor_results else {}),

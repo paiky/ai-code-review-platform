@@ -251,6 +251,7 @@ class OpenAIResponsesAgentRunner:
                     three_tier=bool(effective_case.get("severityPolicy")),
                     diff_paths=None if diff_context is None else set(diff_context),
                     candidates=candidates,
+                    rule_keys=effective_case.get("groupConflictRules"),
                 )
                 conversation = ConversationCapture(
                     "OPENAI_RESPONSES",
@@ -412,7 +413,8 @@ class OpenAIResponsesAgentRunner:
                     "parameters": item["inputSchema"],
                 }
                 for item in tool_definitions(context_review=context_review, finding_anchors=finding_anchors,
-                                             three_tier=bool(case.get("severityPolicy")))
+                                             three_tier=bool(case.get("severityPolicy")),
+                                             rule_conflicts=bool(case.get("groupConflictRules")))
             ],
             "tool_choice": "required",
             "parallel_tool_calls": False,
