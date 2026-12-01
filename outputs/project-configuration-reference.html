@@ -72,7 +72,7 @@ fieldset label { margin-right:14px }
 </head>
 <body>
 <main>
-  <h1>项目通知与 Review 配置</h1>
+  <h1>项目配置</h1>
   <nav aria-label="项目配置导航"><a href="#projects" aria-current="page">项目配置</a><a href="#webhooks">钉钉机器人库</a><a href="#rules">端类型自动识别规则</a></nav>
   <section id="projects" class="panel" aria-label="项目配置">
     <form id="filters" class="filters">
@@ -84,7 +84,7 @@ fieldset label { margin-right:14px }
     </form>
     <div id="batch" class="batch" hidden><span id="count"></span><button id="batch-edit">批量配置机器人</button><button id="clear">取消选择</button></div>
     <div class="scroll" tabindex="0" role="region" aria-label="项目配置表格">
-      <table aria-label="项目通知与 Review 配置">
+      <table aria-label="项目配置">
         <colgroup><col class="check"><col style="width:20%"><col style="width:9%"><col style="width:23%"><col style="width:12%"><col style="width:12%"><col style="width:11%"><col style="width:9%"></colgroup>
         <thead><tr><th class="check"><input id="all" type="checkbox" aria-label="选择当前结果中的全部项目"></th><th>项目</th><th>端类型</th><th>Review 配置</th><th>触发方式</th><th>钉钉机器人</th><th>通知状态</th><th>操作</th></tr></thead>
         <tbody id="rows"></tbody>

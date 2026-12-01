@@ -304,7 +304,7 @@ export default function ProjectConfigurationPage({ onDirtyChange }) {
       {contextHolder}
       <header className="settings-page-heading">
         <span className="settings-card-icon" aria-hidden="true"><FolderOpenOutlined /></span>
-        <Title level={4}>项目通知与 Review 配置</Title>
+        <Title level={4}>项目配置</Title>
       </header>
 
       <Tabs

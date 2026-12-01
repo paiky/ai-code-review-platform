@@ -7730,13 +7730,9 @@ function AgentBudgetRow({ label, description, children }) {
   const id = useId();
   return (
     <div className="agent-budget-row">
-      <div className="agent-budget-row-copy">
-        <span id={id}>{label}</span>
-        {description && <span id={`${id}-description`} className="agent-budget-description">{description}</span>}
-      </div>
-      <div className="agent-budget-row-controls">
-        {children(id, description ? `${id}-description` : undefined)}
-      </div>
+      <span className="agent-budget-label" id={id}>{label}</span>
+      {children(id, description ? `${id}-description` : undefined)}
+      {description && <span id={`${id}-description`} className="agent-budget-description">{description}</span>}
     </div>
   );
 }
@@ -8270,7 +8266,7 @@ function TemplateConfig() {
         budgets: normalizeAgentBudgets(settings),
         groupedReview: normalizeGroupedReview(settings)
       }));
-      clearSettingsDraftDirty('review-model-settings:budgets');
+      clearSettingsDraftDirty('agent-budget-settings:budgets');
       messageApi.success('Agent 执行预算已保存');
     } catch (err) {
       messageApi.error(err.message);
@@ -8295,7 +8291,7 @@ function TemplateConfig() {
         budgets: normalizeAgentBudgets(settings),
         groupedReview: normalizeGroupedReview(settings)
       }));
-      clearSettingsDraftDirty('review-model-settings:budgets');
+      clearSettingsDraftDirty('agent-budget-settings:budgets');
       messageApi.success('Agent Review 运行参数已恢复默认');
     } catch (err) {
       messageApi.error(err.message);
@@ -8312,7 +8308,7 @@ function TemplateConfig() {
         [field]: value
       }
     }));
-    markSettingsDraftDirty('review-model-settings:budgets');
+    markSettingsDraftDirty('agent-budget-settings:budgets');
   };
 
   const updateGroupedReview = (field, value) => {
@@ -8320,7 +8316,7 @@ function TemplateConfig() {
       ...current,
       groupedReview: { ...current.groupedReview, [field]: value }
     }));
-    markSettingsDraftDirty('review-model-settings:budgets');
+    markSettingsDraftDirty('agent-budget-settings:budgets');
   };
 
   const testAgentSettings = async runtimeType => {
@@ -8893,16 +8889,26 @@ function TemplateConfig() {
     { key: 'convergeAtCalls', label: '收敛起点', unit: '次' },
     { key: 'submitByTurn', label: '整任务最迟提交回合', unit: '回合' }
   ];
-  const groupedBudgetFields = [
-    { key: 'concurrency', label: '并发组数', unit: '组', min: 1, max: Number.MAX_SAFE_INTEGER },
-    { key: 'maxPasses', label: '每组最多遍数', unit: '遍', min: 1, max: 3 },
-    { key: 'maxTurns', label: '每遍模型回合', unit: '回合', min: 6, max: 100 },
+  const groupedBudgetPanels = [
     {
-      key: 'contextSoftLimit', label: '上下文 Token 软上限（-1 关闭软上限，硬上限 200,000，80% 自动压缩）',
-      unit: 'Token', min: -1, max: 199999
+      title: '并发与循环控制',
+      fields: [
+        { key: 'concurrency', label: '并发组数', unit: '组', min: 1, max: Number.MAX_SAFE_INTEGER,
+          description: '同时并行审查的变更分组数量。' },
+        { key: 'maxPasses', label: '每组最多遍数', unit: '遍', min: 1, max: 3,
+          description: '单组尚未收敛时，最多执行的审查遍数。' }
+      ]
     },
     {
-      key: 'timeoutMinutesPerPass', label: '审查组每遍时间上限', unit: '分钟', min: -1, max: 1440
+      title: '单遍资源与上下文限额',
+      fields: [
+        { key: 'maxTurns', label: '每遍模型回合', unit: '回合', min: 6, max: 100,
+          description: '单组单遍最多执行的模型推理回合数。' },
+        { key: 'contextSoftLimit', label: '上下文 Token 软上限', unit: 'Token', min: -1, max: 199999,
+          description: '−1 关闭软上限。硬上限为 200,000 Token，达到 80% 时尝试自动压缩。' },
+        { key: 'timeoutMinutesPerPass', label: '审查组每遍时间上限', unit: '分钟', min: -1, max: 1440,
+          description: '用于计算整组期限。−1 关闭时间限制。' }
+      ]
     }
   ];
 
@@ -8910,61 +8916,37 @@ function TemplateConfig() {
     {
       title: '连接名称',
       dataIndex: 'name',
-      key: 'name',
-      width: 140,
-      render: (_, row) => (
-        <div className="review-connection-name-cell">
-          <Text strong>{row.name}</Text>
-          <Text type="secondary" className="review-connection-mobile-meta">
-            {reviewConnectionProtocolLabel(row.protocol)} · {row.model || '未配置模型'}
-          </Text>
-        </div>
-      )
+      render: name => <Text strong>{name}</Text>
     },
     {
       title: '协议',
       dataIndex: 'protocol',
-      key: 'protocol',
-      width: 120,
-      responsive: ['lg'],
+      width: '24%',
       render: reviewConnectionProtocolLabel
     },
     {
       title: '模型',
       dataIndex: 'model',
-      key: 'model',
-      width: 130,
-      responsive: ['md'],
-      ellipsis: true,
+      width: '23%',
       render: value => value || '-'
     },
     {
       title: '状态',
       dataIndex: 'configurationStatus',
-      key: 'configurationStatus',
-      width: 90,
+      width: 87,
       render: (_, row) => (
         <Space size={4} wrap>
           <Tag color={reviewConnectionStatusColor(row.configurationStatus)}>
             {reviewConnectionStatusLabel(row.configurationStatus)}
           </Tag>
-          {row.isCurrent && <Tag color="purple">当前</Tag>}
+          {row.isCurrent && <Tag color="blue">当前</Tag>}
         </Space>
       )
-    },
-    {
-      title: '更新时间',
-      dataIndex: 'updatedAt',
-      key: 'updatedAt',
-      width: 140,
-      responsive: ['xl'],
-      render: value => formatDateTime(value)
     },
     {
       title: '操作',
       key: 'actions',
       width: 50,
-      className: 'review-connection-directory-actions',
       render: (_, row) => {
         const runtime = agentRuntimes.find(item => item.runtimeCode === row.runtimeCode);
         const availability = agentRuntimeDeleteAvailability(runtime);
@@ -9004,69 +8986,66 @@ function TemplateConfig() {
   const reviewConnectionDetail = !activeReviewConnection ? (
     <Empty description="暂无模型连接" />
   ) : (
-    <Space orientation="vertical" size="middle" className="full-width review-connection-detail-content review-connection-detail-agent">
-      <SettingsCardHeader
-        compact
-        title={activeReviewConnection.name}
-        tags={(
-          <Space wrap>
-            <Tag color={activeReviewConnection.isCurrent ? 'purple' : 'default'}>
-              {activeReviewConnection.isCurrent ? '当前 Runtime' : '可选 Runtime'}
-            </Tag>
-            <Tag color={activeRuntimeSettings?.apiKeyConfigured ? 'green' : 'gold'}>
-              API Key {activeRuntimeSettings?.apiKeyConfigured ? '已配置' : '未配置'}
-            </Tag>
-            <Tag color={activeRuntimeSettings?.protocolAvailable ? 'green' : 'gold'}>
-              Runner {activeRuntimeSettings?.protocolAvailable ? '可用' : '不可用'}
-            </Tag>
-          </Space>
+    <>
+      <header className="review-connection-detail-head">
+        <Title level={5}>{activeReviewConnection.name}</Title>
+        <Text type="secondary">
+          {activeReviewConnection.isCurrent ? '当前 Runtime' : '可选 Runtime'} · API Key {activeRuntimeSettings?.apiKeyConfigured ? '已配置' : '未配置'} · Runner {activeRuntimeSettings?.protocolAvailable ? '可用' : '不可用'}
+        </Text>
+        {activeReviewConnection.updatedAt && (
+          <Text type="secondary">更新于 {formatDateTime(activeReviewConnection.updatedAt)}</Text>
         )}
-      />
-      <Row gutter={[16, 16]}>
-        <Col xs={24} md={12}>
-          <Text strong>配置名称</Text>
+      </header>
+      <div className="review-connection-fields">
+        <div>
+          <label htmlFor="runtime-display-name">配置名称</label>
           <Input
+            id="runtime-display-name"
             value={agentRuntimeDraft.displayName}
             disabled={activeRuntimeSettings?.builtIn || agentSettingsSaving}
             onChange={event => updateDynamicAgentRuntimeDraft('displayName', event.target.value)}
           />
-        </Col>
-        <Col xs={24} md={12}>
-          <Text strong>协议</Text>
-          <Input value={reviewConnectionProtocolLabel(activeRuntimeSettings?.protocol)} disabled />
-        </Col>
-        <Col xs={24} md={12}>
-          <Text strong>{activeRuntimeSettings?.builtIn ? '固定 Endpoint' : 'Base URL'}</Text>
+        </div>
+        <div>
+          <label htmlFor="runtime-protocol">协议</label>
+          <Input id="runtime-protocol" value={reviewConnectionProtocolLabel(activeRuntimeSettings?.protocol)} disabled />
+        </div>
+        <div>
+          <label htmlFor="runtime-url">{activeRuntimeSettings?.builtIn ? '固定 Endpoint' : 'Base URL'}</label>
           <Input
+            id="runtime-url"
             value={agentRuntimeDraft.baseUrl}
             disabled={activeRuntimeSettings?.builtIn || agentSettingsSaving}
             placeholder="http://192.168.1.10:8080/v1"
             onChange={event => updateDynamicAgentRuntimeDraft('baseUrl', event.target.value)}
           />
-        </Col>
-        <Col xs={24} md={12}>
-          <Text strong>{activeRuntimeSettings?.builtIn ? '固定模型' : '模型'}</Text>
+        </div>
+        <div>
+          <label htmlFor="runtime-model">{activeRuntimeSettings?.builtIn ? '固定模型' : '模型'}</label>
           <Input
+            id="runtime-model"
             value={agentRuntimeDraft.model}
             disabled={activeRuntimeSettings?.builtIn || agentSettingsSaving}
             onChange={event => updateDynamicAgentRuntimeDraft('model', event.target.value)}
           />
-        </Col>
+        </div>
         {activeRuntimeSettings?.protocol === 'OPENAI_RESPONSES' && (
-          <Col xs={24} md={12}>
-            <Text strong>推理强度</Text>
+          <div>
+            <label htmlFor="runtime-effort">推理强度</label>
             <Select
               className="full-width"
+              id="runtime-effort"
               value={agentRuntimeDraft.reasoningEffort}
               disabled={activeRuntimeSettings?.builtIn || agentSettingsSaving}
               options={['low', 'medium', 'high'].map(value => ({ value, label: value }))}
               onChange={value => updateDynamicAgentRuntimeDraft('reasoningEffort', value)}
             />
-          </Col>
+          </div>
         )}
-        <Col xs={24} md={12}>
-          <Text strong>API Key</Text>
+        <div>
+          <label htmlFor="runtime-key">API Key</label>
           <Input.Password
+            id="runtime-key"
             value={agentRuntimeDraft.apiKey}
             disabled={agentSettingsSaving}
             placeholder={activeRuntimeSettings?.apiKeyConfigured
@@ -9074,24 +9053,25 @@ function TemplateConfig() {
               : '请输入 API Key'}
             onChange={event => updateDynamicAgentRuntimeDraft('apiKey', event.target.value)}
           />
-        </Col>
-        <Col xs={24}>
-          <Space wrap>
-            {!activeRuntimeSettings?.builtIn && (
-              <>
-                <Switch
-                  checked={agentRuntimeDraft.tlsVerify === false}
-                  disabled={agentSettingsSaving}
-                  onChange={checked => updateDynamicAgentRuntimeDraft('tlsVerify', !checked)}
-                />
-                <Text strong type={agentRuntimeDraft.tlsVerify === false ? 'danger' : undefined}>
-                  跳过 TLS 证书校验（高风险）
-                </Text>
-              </>
-            )}
-          </Space>
-        </Col>
-      </Row>
+        </div>
+        {!activeRuntimeSettings?.builtIn && (
+          <div>
+            <label htmlFor="runtime-tls">安全校验</label>
+            <Space>
+              <Switch
+                id="runtime-tls"
+                aria-label="跳过 TLS 证书校验（高风险）"
+                checked={agentRuntimeDraft.tlsVerify === false}
+                disabled={agentSettingsSaving}
+                onChange={checked => updateDynamicAgentRuntimeDraft('tlsVerify', !checked)}
+              />
+              <Text type={agentRuntimeDraft.tlsVerify === false ? 'danger' : undefined}>
+                跳过 TLS 证书校验（高风险）
+              </Text>
+            </Space>
+          </div>
+        )}
+      </div>
       {activeRuntimeError && (
         <Alert type="warning" showIcon title="Runtime 配置未完成" description={activeRuntimeError} />
       )}
@@ -9105,12 +9085,19 @@ function TemplateConfig() {
             : undefined)}
         />
       )}
-      <div className="settings-action-row review-connection-actions">
-        <Space wrap>
+      <div className="review-connection-actions">
+        <Button
+          danger
+          loading={agentSettingsSaving}
+          disabled={!activeRuntimeSettings?.apiKeyConfigured}
+          onClick={() => clearDynamicAgentRuntimeKey(activeRuntimeSettings)}
+        >
+          清除 API Key
+        </Button>
+        {!activeReviewConnection.isCurrent && (
           <Button
             disabled={
-              activeReviewConnection.isCurrent
-              || Boolean(dirtyReviewConnectionId)
+              Boolean(dirtyReviewConnectionId)
               || !activeRuntimeSettings?.enabled
               || !activeRuntimeSettings?.configurationComplete
               || !activeRuntimeSettings?.protocolAvailable
@@ -9118,45 +9105,26 @@ function TemplateConfig() {
             loading={agentSettingsSaving}
             onClick={() => setCurrentDynamicAgentRuntime(activeRuntimeSettings)}
           >
-            {activeReviewConnection.isCurrent ? 'Agent 当前连接' : '设为 Agent 当前连接'}
+            设为 Agent 当前连接
           </Button>
-          <Button
-            loading={agentSettingsTesting}
-            disabled={Boolean(activeRuntimeError) || !activeRuntimeSettings?.protocolAvailable || agentSettingsSaving}
-            onClick={() => testDynamicAgentRuntime(activeRuntimeSettings)}
-          >
-            测试连接
-          </Button>
-          <Button
-            danger
-            loading={agentSettingsSaving}
-            disabled={!activeRuntimeSettings?.apiKeyConfigured}
-            onClick={() => clearDynamicAgentRuntimeKey(activeRuntimeSettings)}
-          >
-            清除 API Key
-          </Button>
-          <Button
-            type="primary"
-            loading={agentSettingsSaving}
-            disabled={Boolean(activeRuntimeError) || (!agentSettings?.encryptionAvailable && agentSaveRequiresEncryption)}
-            onClick={() => saveDynamicAgentRuntimeDetail(activeRuntimeSettings)}
-          >
-            保存修改
-          </Button>
-        </Space>
+        )}
+        <Button
+          loading={agentSettingsTesting}
+          disabled={Boolean(activeRuntimeError) || !activeRuntimeSettings?.protocolAvailable || agentSettingsSaving}
+          onClick={() => testDynamicAgentRuntime(activeRuntimeSettings)}
+        >
+          测试连接
+        </Button>
+        <Button
+          type="primary"
+          loading={agentSettingsSaving}
+          disabled={Boolean(activeRuntimeError) || (!agentSettings?.encryptionAvailable && agentSaveRequiresEncryption)}
+          onClick={() => saveDynamicAgentRuntimeDetail(activeRuntimeSettings)}
+        >
+          保存
+        </Button>
       </div>
-      {!activeRuntimeSettings?.builtIn && (
-        <div className="review-provider-danger-zone">
-          <Button
-            danger
-            disabled={agentRuntimeDeleteAvailability(activeRuntimeSettings).disabled}
-            onClick={event => requestDeleteAgentRuntime(activeRuntimeSettings, event)}
-          >
-            永久删除 Runtime
-          </Button>
-        </div>
-      )}
-    </Space>
+    </>
   );
 
   const collapseItems = [
@@ -9238,7 +9206,7 @@ function TemplateConfig() {
       key: 'project-target-configs',
       label: (
         <Space wrap>
-          <Text strong>项目 / 端类型配置</Text>
+          <Text strong>项目配置</Text>
         </Space>
       ),
       children: <ProjectConfigurationPage onDirtyChange={handleProjectCenterDirtyChange} />,
@@ -9247,54 +9215,37 @@ function TemplateConfig() {
       key: 'review-model-settings',
       label: (
         <Space wrap>
-          <Text strong>模型连接与 Review 配置</Text>
+          <Text strong>AI Review 配置</Text>
           <Tag color="purple">Agent {agentSettings?.enabled ? '已启用' : '未启用'}</Tag>
         </Space>
       ),
       children: (
         <div className="settings-content">
           <Space orientation="vertical" size="middle" className="full-width">
-            <Card className="review-runtime-card review-runtime-card-agent">
-              <Space orientation="vertical" size="small" className="full-width">
-                <div className="review-runtime-card-heading">
-                  <span className="review-runtime-card-icon" aria-hidden="true"><RobotOutlined /></span>
-                  <div className="review-runtime-card-heading-copy">
-                    <Text strong>Agent Review 运行配置</Text>
-                    <Space wrap size={[4, 4]}>
-                      <Tag color={agentSettings?.enabled ? 'green' : 'default'}>
-                        Agent Review {agentSettings?.enabled ? '已启用' : '已停用'}
-                      </Tag>
-                      <Tag color={agentWorkerPool.status === 'ONLINE' ? 'green' : 'red'}>
-                        Worker Pool {agentWorkerPool.status}
-                      </Tag>
-                    </Space>
-                  </div>
-                </div>
-                <Descriptions size="small" column={1}>
-                  <Descriptions.Item label="当前连接">
-                    <Space size={6} wrap>
-                      <Text strong>{currentAgentRuntime?.displayName || '-'}</Text>
-                      {currentAgentRuntime && <Tag color="purple">当前</Tag>}
-                    </Space>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="协议 / 模型">
-                    {reviewConnectionProtocolLabel(currentAgentRuntime?.protocol)} / {currentAgentRuntime?.model || '-'}
-                  </Descriptions.Item>
-                </Descriptions>
-                {!agentSettings?.encryptionAvailable && (
-                  <Text type="danger">Agent 加密主密钥不可用</Text>
-                )}
-              </Space>
-            </Card>
+            <section className="settings-subsection review-runtime-overview" aria-label="运行状态概览">
+              <span className="review-runtime-icon" aria-hidden="true"><RobotOutlined /></span>
+              <Text strong>Agent Review 运行配置</Text>
+              <Tag color={agentSettings?.enabled ? 'green' : 'default'}>
+                {agentSettings?.enabled ? '已启用' : '已停用'}
+              </Tag>
+              <Badge status={agentWorkerPool.status === 'ONLINE' ? 'success' : 'error'} text={`Worker Pool ${agentWorkerPool.status}`} />
+              <div className="review-runtime-current">
+                <Text type="secondary">当前连接</Text>
+                <Text strong>{currentAgentRuntime?.displayName || '-'}</Text>
+                {currentAgentRuntime && <Tag color="blue">当前</Tag>}
+                <Text type="secondary">{reviewConnectionProtocolLabel(currentAgentRuntime?.protocol)} / {currentAgentRuntime?.model || '-'}</Text>
+              </div>
+              {!agentSettings?.encryptionAvailable && <Text type="danger">Agent 加密主密钥不可用</Text>}
+            </section>
             <div className="review-connection-workbench">
               <section className="settings-subsection review-connection-directory" aria-label="模型连接目录">
                 <SettingsCardHeader
                   compact
                   title="模型连接目录"
-                  tags={<Text type="secondary">共 {reviewConnectionRows.length} 条连接</Text>}
+                  tags={<Text type="secondary">共 {reviewConnectionRows.length} 条</Text>}
                   extra={(
-                    <Button type="primary" icon={<PlusOutlined />} onClick={openCreateConnectionModal}>
-                      新增 Agent Review 模型连接
+                    <Button icon={<PlusOutlined />} onClick={openCreateConnectionModal}>
+                      新增连接
                     </Button>
                   )}
                 />
@@ -9305,15 +9256,15 @@ function TemplateConfig() {
                   pagination={false}
                   dataSource={reviewConnectionRows}
                   columns={reviewConnectionColumns}
-                  scroll={{ x: 760 }}
-                  footer={() => <div className="review-connection-table-footer">已全部加载</div>}
+                  tableLayout="fixed"
+                  scroll={{ x: 505 }}
                   rowClassName={row => row.id === selectedReviewConnectionId ? 'is-selected' : ''}
                   onRow={row => ({
                     tabIndex: 0,
                     'aria-selected': row.id === selectedReviewConnectionId,
                     onClick: () => selectReviewConnection(row.id),
                     onKeyDown: event => {
-                      if (event.key === 'Enter' || event.key === ' ') {
+                      if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                         event.preventDefault();
                         selectReviewConnection(row.id);
                       }
@@ -9325,32 +9276,38 @@ function TemplateConfig() {
                 {reviewConnectionDetail}
               </section>
             </div>
-            <section className="settings-subsection review-agent-budget-section">
-              <SettingsCardHeader
-                icon={<ControlOutlined />}
-                title="Agent 执行预算"
-                description="保存后应用于新建 Agent Review 任务。"
-                extra={(
-                  <Space wrap>
-                    <Button loading={agentSettingsSaving} onClick={resetAgentBudgets}>恢复默认运行参数</Button>
-                    <Button type="primary" loading={agentSettingsSaving} disabled={Boolean(agentBudgetError)} onClick={saveAgentBudgets}>
-                      保存执行预算
-                    </Button>
-                  </Space>
-                )}
-              />
-              <div className="agent-budget-panels">
-                {unifiedAgentBudget && <section className="agent-budget-panel" aria-labelledby="agent-grouped-budget-title">
-                  <div className="agent-budget-panel-heading">
-                    <div>
-                      <h3 id="agent-grouped-budget-title">分组审查</h3>
-                    </div>
-                  </div>
-                  {groupedBudgetFields.map(({ key, label, unit, min, max }) => (
-                    <AgentBudgetRow key={key} label={label}>
-                      {labelId => (
+          </Space>
+        </div>
+      )
+    },
+    {
+      key: 'agent-budget-settings',
+      children: (
+        <div className="settings-content">
+          <section className="settings-subsection review-agent-budget-section">
+            <SettingsCardHeader
+              icon={<ControlOutlined />}
+              title="Agent 执行预算"
+              description="保存后应用于新建 Agent Review 任务。"
+              extra={(
+                <Space wrap>
+                  <Button loading={agentSettingsSaving} onClick={resetAgentBudgets}>恢复默认运行参数</Button>
+                  <Button type="primary" loading={agentSettingsSaving} disabled={Boolean(agentBudgetError)} onClick={saveAgentBudgets}>
+                    保存执行预算
+                  </Button>
+                </Space>
+              )}
+            />
+            <div className="agent-budget-panels">
+              {unifiedAgentBudget && groupedBudgetPanels.map(({ title, fields }) => (
+                <section key={title} className="agent-budget-panel" aria-label={title}>
+                  <h3 className="agent-budget-panel-heading">{title}</h3>
+                  {fields.map(({ key, label, description, unit, min, max }) => (
+                    <AgentBudgetRow key={key} label={label} description={description}>
+                      {(labelId, descriptionId) => (
                         <InputNumber
                           aria-labelledby={labelId}
+                          aria-describedby={descriptionId}
                           className="agent-budget-input"
                           value={groupedReview[key]}
                           min={min}
@@ -9363,28 +9320,37 @@ function TemplateConfig() {
                       )}
                     </AgentBudgetRow>
                   ))}
-                </section>}
-                {!unifiedAgentBudget && <section className="agent-budget-panel" aria-labelledby="agent-runtime-budget-title">
-                  <div className="agent-budget-panel-heading">
-                    <div>
-                      <h3 id="agent-runtime-budget-title">运行限制</h3>
-                    </div>
-                  </div>
-                  {agentBudgetFields.map(item => (
-                    <AgentBudgetField
-                      key={item.key}
-                      field={item}
-                      value={agentSettingsDraft.budgets?.[item.key]}
-                      defaultValue={agentSettings?.budgetDefaults?.[item.key]}
-                      limits={currentAgentBudgetLimits[item.key]}
-                      onChange={updateAgentBudget}
-                    />
-                  ))}
-                </section>}
-              </div>
-              {agentBudgetError && <Alert type="error" showIcon title="运行参数无效" description={agentBudgetError} />}
-            </section>
-          </Space>
+                </section>
+              ))}
+              {!unifiedAgentBudget && <section className="agent-budget-panel" aria-labelledby="agent-runtime-budget-title">
+                <h3 id="agent-runtime-budget-title" className="agent-budget-panel-heading">运行限制</h3>
+                {agentBudgetFields.map(item => (
+                  <AgentBudgetField
+                    key={item.key}
+                    field={item}
+                    value={agentSettingsDraft.budgets?.[item.key]}
+                    defaultValue={agentSettings?.budgetDefaults?.[item.key]}
+                    limits={currentAgentBudgetLimits[item.key]}
+                    onChange={updateAgentBudget}
+                  />
+                ))}
+              </section>}
+            </div>
+            {agentBudgetError && <Alert type="error" showIcon title="运行参数无效" description={agentBudgetError} />}
+            {unifiedAgentBudget && (
+              <footer className="agent-budget-summary">
+                <strong>当前预算边界</strong>
+                <output>
+                  {agentBudgetError ? '请补全有效预算参数' : (
+                    <>最多 <b>{groupedReview.concurrency}</b> 组并行 · 单组累计上限 <b>{groupedReview.maxPasses * groupedReview.maxTurns}</b> 回合 / <b>{groupedReview.timeoutMinutesPerPass === -1
+                      ? '不限时'
+                      : `${groupedReview.maxPasses * groupedReview.timeoutMinutesPerPass} 分钟`}</b></>
+                  )}
+                </output>
+                {dirtySettingsDraftTokens.has('agent-budget-settings:budgets') && <Text type="secondary">有未保存的修改</Text>}
+              </footer>
+            )}
+          </section>
         </div>
       )
     },
@@ -9544,14 +9510,14 @@ function TemplateConfig() {
           {activeSettingsSection?.key === 'global-settings' && (
             <header className="settings-page-heading">
               <span className="settings-card-icon" aria-hidden="true"><GlobalOutlined /></span>
-              <Title level={4}>平台全局能力</Title>
+              <Title level={4}>全局设置</Title>
             </header>
           )}
           {activeSettingsSection?.key === 'ai-review-settings' && (
             <>
               <header className="settings-page-heading">
                 <span className="settings-card-icon" aria-hidden="true"><ApiOutlined /></span>
-                <Title level={4}>模型连接与 Review 配置</Title>
+                <Title level={4}>AI Review 配置</Title>
               </header>
               <Tabs
                 aria-label="AI Review 配置页签"
@@ -11082,7 +11048,7 @@ function HelpPage() {
           <div className="help-section-content">
             <Title level={3}>配置平台项目</Title>
             <Paragraph>进入平台：</Paragraph>
-            <HelpCodeBlock>设置 -&gt; 项目 / 端类型配置</HelpCodeBlock>
+            <HelpCodeBlock>设置 -&gt; 项目配置</HelpCodeBlock>
             <Paragraph>
               在机器人库中保存上一步复制的 Webhook URL 并启用机器人，再为需要接收通知的项目选择对应机器人。
               平台只按项目配置发送通知；项目未关联可用机器人时，本次通知会记录为跳过。

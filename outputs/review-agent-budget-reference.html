@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent 执行预算 · 布局参考</title>
+<style>
+:root { color-scheme:light; --ink:#202b3a; --muted:#606d80; --line:#dee4ec; --blue:#1669c6; color:var(--ink); background:#f6f8fb; font:14px/1.55 Inter,"Segoe UI","Microsoft YaHei",sans-serif }
+* { box-sizing:border-box }
+body,h1,h2,h3,p { margin:0 }
+main { width:min(100%,1450px); padding:0 clamp(14px,3vw,42px); margin:clamp(20px,3.5vw,52px) auto }
+h1 { font-size:clamp(22px,2vw,28px); line-height:1.3; margin-bottom:18px }
+nav { display:flex; gap:clamp(12px,2.6vw,34px); align-items:center; border-bottom:1px solid var(--line); margin-bottom:18px; overflow-x:auto; white-space:nowrap }
+nav > * { padding:0 1px 10px; color:var(--muted); font-weight:550; text-decoration:none }
+nav [aria-current] { color:var(--blue); box-shadow:inset 0 -3px currentColor }
+nav a:hover { color:var(--blue) }
+form { background:white; border:1px solid var(--line); border-radius:12px; overflow:hidden; box-shadow:0 2px 7px #25334a08 }
+header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:20px 24px; border-bottom:1px solid var(--line) }
+.heading,.actions,.summary { display:flex; align-items:center; gap:10px }
+.heading { gap:12px }
+.heading p,.field p { font-size:13px; color:var(--muted) }
+h2 { font-size:18px; line-height:1.5 }
+.icon { display:grid; place-items:center; height:38px; width:38px; border-radius:9px; background:#eaf3ff; color:var(--blue); flex:none }
+button,input { font:inherit }
+button { padding:6px 13px; color:var(--ink); border:1px solid #cad3df; border-radius:6px; background:white; cursor:pointer }
+button:hover { border-color:#77a6de; color:var(--blue) }
+button.primary { background:var(--blue); border-color:var(--blue); color:white }
+button.primary:hover { background:#1259aa }
+:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+.panels { padding:20px 24px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px }
+.group { border:1px solid var(--line); border-radius:9px; overflow:hidden }
+h3 { font-size:15px; padding:12px 18px; background:#f7f9fc; border-bottom:1px solid var(--line) }
+.field { display:grid; grid-template-columns:minmax(0,1fr) 128px; align-items:center; gap:3px 14px; padding:14px 0; margin:0 18px }
+.field + .field { border-top:1px solid #e9edf3 }
+.field label { font-weight:600 }
+.field p { grid-column:1/-1 }
+.number { width:128px; height:34px; display:flex; align-items:center; gap:4px; padding:0 10px; border:1px solid #c9d2df; border-radius:6px; background:white }
+.number:focus-within { border-color:var(--blue); box-shadow:0 0 0 2px #1677ff19 }
+.number input { appearance:textfield; -moz-appearance:textfield; min-width:0; width:100%; padding:0; border:0; outline:0; color:var(--ink); background:transparent; font-variant-numeric:tabular-nums }
+.number input::-webkit-inner-spin-button,.number input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0 }
+.number span { flex:none; color:#65748a; font-size:12px; text-align:right }
+.summary { flex-wrap:wrap; padding:14px 24px; border-top:1px solid var(--line); background:#f8faff; font-variant-numeric:tabular-nums }
+.summary b { color:#174f90 }
+#notice { margin-inline-start:auto; font-size:13px; color:var(--muted) }
+@media (width < 1100px) { main { max-width:760px } .panels { grid-template-columns:minmax(0,1fr) } }
+@media (max-width:580px) { header,.summary,.panels { padding:14px } .panels { gap:12px } .field { margin:0 12px; gap:4px 8px } h3 { padding-inline:12px } nav { font-size:13px } .summary { gap:4px 8px } }
+</style>
+</head>
+<body>
+<main>
+  <h1>AI Review 配置</h1>
+  <nav aria-label="AI Review 配置">
+    <a href="review-model-runtime-reference.html">模型与运行</a><a href="review-profile-prompt-reference.html">策略与 Prompt</a><a href="review-severity-rules-reference.html">评级规则</a><span aria-current="page">Agent 执行预算</span>
+  </nav>
+  <form id="budget" aria-labelledby="title">
+    <header>
+      <div class="heading">
+        <span class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 3v10m0 4v4m7-18v3m0 4v11m7-18v9m0 4v5"/><circle cx="5" cy="15" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="19" cy="14" r="2"/></svg></span>
+        <div><h2 id="title">Agent 执行预算</h2><p>保存后应用于新建 Agent Review 任务。</p></div>
+      </div>
+      <div class="actions"><button type="reset">恢复默认运行参数</button><button type="submit" class="primary">保存执行预算</button></div>
+    </header>
+    <div class="panels">
+      <section class="group" aria-labelledby="loop">
+        <h3 id="loop">并发与循环控制</h3>
+          <div class="field">
+            <label for="concurrency">并发组数</label>
+            <div class="number"><input type="number" id="concurrency" min="1" max="9007199254740991" value="8" step="1" required aria-describedby="concurrency-help concurrency-unit"><span id="concurrency-unit">组</span></div>
+            <p id="concurrency-help">同时并行审查的变更分组数量。</p>
+          </div>
+          <div class="field">
+            <label for="passes">每组最多遍数</label>
+            <div class="number"><input type="number" id="passes" min="1" max="3" value="2" step="1" required aria-describedby="passes-help passes-unit"><span id="passes-unit">遍</span></div>
+            <p id="passes-help">单组尚未收敛时，最多执行的审查遍数。</p>
+          </div>
+      </section>
+      <section class="group" aria-labelledby="limits">
+        <h3 id="limits">单遍资源与上下文限额</h3>
+          <div class="field">
+            <label for="turns">每遍模型回合</label>
+            <div class="number"><input type="number" id="turns" min="6" max="100" value="100" step="1" required aria-describedby="turns-help turns-unit"><span id="turns-unit">回合</span></div>
+            <p id="turns-help">单组单遍最多执行的模型推理回合数。</p>
+          </div>
+          <div class="field">
+            <label for="tokens">上下文 Token 软上限</label>
+            <div class="number"><input type="number" id="tokens" min="-1" max="199999" value="-1" step="1" required aria-describedby="tokens-help tokens-unit"><span id="tokens-unit">Token</span></div>
+            <p id="tokens-help">−1 关闭软上限。硬上限为 200,000 Token，达到 80% 时尝试自动压缩。</p>
+          </div>
+          <div class="field">
+            <label for="minutes">审查组每遍时间上限</label>
+            <div class="number"><input type="number" id="minutes" min="-1" max="1440" value="15" step="1" required aria-describedby="minutes-help minutes-unit"><span id="minutes-unit">分钟</span></div>
+            <p id="minutes-help">用于计算整组期限。−1 关闭时间限制。</p>
+          </div>
+      </section>
+    </div>
+    <footer class="summary">
+      <strong>当前预算边界</strong>
+      <output id="boundary" for="concurrency passes turns minutes"></output>
+      <span id="notice" role="status"></span>
+    </footer>
+  </form>
+</main>
+<script>
+const form = document.getElementById('budget');
+const boundary = document.getElementById('boundary');
+const notice = document.getElementById('notice');
+function updateBoundary() {
+  for (const input of [form.elements.tokens, form.elements.minutes]) {
+    input.setCustomValidity(input.valueAsNumber === 0 ? '请输入 −1 或范围内的正整数。' : '');
+  }
+  if (!form.matches(':valid')) {
+    boundary.textContent = '请补全有效预算参数';
+    return;
+  }
+  const { concurrency, passes, turns, minutes } = form.elements;
+  const maxTurns = passes.valueAsNumber * turns.valueAsNumber;
+  const time = minutes.valueAsNumber === -1 ? '不限时' : passes.valueAsNumber * minutes.valueAsNumber + ' 分钟';
+  boundary.innerHTML = '最多 <b>' + concurrency.valueAsNumber + '</b> 组并行 · 单组累计上限 <b>' + maxTurns + '</b> 回合 / <b>' + time + '</b>';
+}
+form.addEventListener('input', () => { notice.textContent = '有未保存的修改'; updateBoundary(); });
+form.addEventListener('reset', () => { requestAnimationFrame(updateBoundary); notice.textContent = '已恢复示例默认值'; });
+form.addEventListener('submit', event => { event.preventDefault(); notice.textContent = '已保存本页示例预算'; });
+updateBoundary();
+</script>
+</body>
+</html>

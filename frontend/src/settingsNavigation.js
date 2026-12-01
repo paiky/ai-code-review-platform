@@ -23,6 +23,12 @@ export const AI_REVIEW_SETTINGS_TABS = Object.freeze([
     route: '/settings/ai-review/severity',
     label: '评级规则',
     contentKey: 'severity-settings'
+  },
+  {
+    key: 'budgets',
+    route: '/settings/ai-review/budgets',
+    label: 'Agent 执行预算',
+    contentKey: 'agent-budget-settings'
   }
 ]);
 
@@ -42,7 +48,7 @@ export const SETTINGS_SECTIONS = Object.freeze([
   {
     key: 'project-target-configs',
     route: '/settings/project-targets',
-    label: '项目 / 端类型配置'
+    label: '项目配置'
   },
   {
     key: 'ai-review-settings',

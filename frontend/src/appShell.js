@@ -1,4 +1,4 @@
-import { REVIEW_MEMORY_UI_ENABLED } from './settingsNavigation.js';
+import { AI_REVIEW_SETTINGS_TABS, REVIEW_MEMORY_UI_ENABLED } from './settingsNavigation.js';
 
 export const APP_SHELL_SIDEBAR_PREFERENCE_KEY = 'ai-code-review.app-shell.sidebar-collapsed.v1';
 
@@ -16,11 +16,11 @@ const GOVERNANCE_ROUTES = Object.freeze([
 ]);
 
 export const SETTINGS_NAVIGATION_ROUTES = Object.freeze([
-  { key: '/settings/project-targets', label: '项目 / 端类型配置' },
+  { key: '/settings/project-targets', label: '项目配置' },
   {
     key: '/settings/ai-review/models',
     label: 'AI Review 配置',
-    matchRoutes: ['/settings/ai-review/models', '/settings/ai-review/policies', '/settings/ai-review/severity']
+    matchRoutes: AI_REVIEW_SETTINGS_TABS.map(tab => tab.route)
   },
   ...(REVIEW_MEMORY_UI_ENABLED ? [{
     key: '/settings/review-memory',
