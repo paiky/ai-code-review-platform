@@ -39,6 +39,7 @@ README 只提供项目入口和最短运行方式。详细配置、部署、验�
 - `docs/37-review-platform-target-product-roadmap.md`：长期产品目标和完整验收标准；仅在目标或验收标准变化时更新。
 - `docs/38-review-lifecycle-and-frontend-entrypoints.md`：Review 生命周期、任务、反馈和前端入口。
 - [83 号退役方案](docs/83-quality-governance-retirement-plan.md)说明质量治理旧页面、保留接口与历史数据的范围。
+- [84 号退役计划](docs/84-risk-card-and-project-target-retirement-plan.md)说明风险提醒卡和项目端类型的退役顺序，以及 Profile、项目记忆和历史任务的验收方式。
 - `docs/40-review-evidence-pipeline-and-multi-target-roadmap.md`：确定性检查、Planner 多端感知和证据链专项。
 - `docs/41-server-side-readonly-agent-review-plan.md`：服务器侧只读 Agent Review、安全边界和生产验收。
 - `docs/47-agent-review-multi-worker-pool-and-queue-governance-plan.md`：Agent Worker 池化、并发领取、扩缩容和队列治理。
