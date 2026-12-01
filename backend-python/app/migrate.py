@@ -592,7 +592,8 @@ def _migration_statement_already_satisfied(
         for column in inspect(connection).get_columns(table):
             if column["name"] == name:
                 expected_type = "mediumtext" if migration.version == 71 else "text"
-                if not column["nullable"] or str(column["type"]).lower() != expected_type:
+                base_type = str(column["type"]).lower().split(" collate ", 1)[0]
+                if not column["nullable"] or base_type != expected_type:
                     raise MigrationError(f"Existing {table}.{name} is incompatible with V{migration.version}")
                 return True
         return False

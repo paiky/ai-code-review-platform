@@ -363,6 +363,8 @@ $env:DATABASE_URL="mysql+pymysql://root:root@localhost:3306/ai_code_review?chars
 - `/api/health` 不访问数据库，不能仅凭 health 判断数据库链路可用；还应访问 `/api/review-tasks` 或 `/api/projects`。
 - Python 后端以 `backend-python/migrations/bootstrap_sql/` 为 schema 基准，日常不要依赖 legacy Java Flyway 迁移。
 - V62 遇到已由运行期补齐的 `review_snapshot_json` 时，MySQL 反射可能返回带 `COLLATE` 后缀的 `TEXT`。先核对实际列类型、可空性和默认值，迁移器按基本类型识别等价列并登记 V62。保留已有列和数据。
+- V69–V72 同样可能遇到运行期已补齐的文本列。若 V72 提示 `severity_policy_json is incompatible`，先核对实际列是否为可空 TEXT；SQLAlchemy 在 MySQL 8 上可能将其显示为 `TEXT COLLATE "utf8mb4_unicode_ci"`。按基本类型核对，V71 的排除项列仍须为 MEDIUMTEXT。
+- Windows 用 MySQL 8 客户端还原含中文的 UTF-8 备份时，若提示 `Unknown command '\n'`，在还原命令中显式指定 `--default-character-set=utf8mb4`。先在独立空库验证还原与数据行数。
 - Agent Worker 上线后若出现 `1064 ... near 'SKIP LOCKED'`，通常是后端连接到了 MySQL 5.7。Agent Job claim 在 MySQL 5.7 下必须使用带行锁的普通 `FOR UPDATE` 串行领取，在 MySQL 8.0+ 才使用 `FOR UPDATE SKIP LOCKED`；不要通过移除行锁来规避语法错误。生产仍推荐 MySQL 8.0+。
 - MySQL 5.7 不支持 `COUNT(*) OVER (...)`、`ROW_NUMBER() OVER (...)` 等窗口函数；列表接口出现 `1064 ... near '(PARTITION BY ...'` 时，先从后端实际数据库连接执行 `SELECT VERSION()`，不能用同机其它 MySQL 容器的镜像版本代替。关联摘要使用分组计数与有序、有限条数的标量子查询兼容，保留总数与预览上限，无需迁移数据库。
 - 手动 SQL 使用 `@变量` 与 `utf8mb4_unicode_ci` 列比较时，只有 `SET NAMES utf8mb4` 可能让变量采用 `utf8mb4_general_ci`，在 MySQL 5.7 报 `1267 Illegal mix of collations ... for operation '='`。`SET NAMES ... COLLATE ...` 不会追溯修改已有变量的排序规则；客户端单独重跑语句或恢复连接设置时，仅设置会话规则仍可能报错。核对目标列规则后，在比较及混合文本拼接处显式使用 `CONVERT(@变量 USING utf8mb4) COLLATE utf8mb4_unicode_ci`，创建、查询、回滚均需覆盖，不需要修改表结构；事务中报错后先在同一会话 rollback，再完整重跑。
