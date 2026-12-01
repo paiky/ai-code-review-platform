@@ -251,6 +251,8 @@ def confirm_feedback(
     db: Session, project_id: int, feedback_id: int, request: MemoryCaseConfirmation
 ) -> MemoryWritebackSummary:
     request = MemoryCaseConfirmation.model_validate(request.model_dump())
+    if request.target_type is not None:
+        raise AppError("MEMORY_TARGET_RETIRED", "反馈案例请使用项目与路径范围", 409)
     case_entry(request)
     feedback = lock_feedback(db, project_id, feedback_id)
     source = source_for_feedback(db, feedback_id, lock=True)

@@ -284,6 +284,7 @@ class MemoryBindingQuery(MemorySchema):
 
 
 class MemoryBindingSummary(MemorySchema):
+    entry_ids: list[int] | None = Field(default=None, alias="entryIds")
     id: int
     project_id: int = Field(alias="projectId")
     state: BindingState
@@ -293,6 +294,7 @@ class MemoryBindingSummary(MemorySchema):
 
 
 class MemoryBindingUpdate(MemorySchema):
+    entry_ids: list[int] | None = Field(default=None, alias="entryIds", max_length=MAX_SOURCE_ENTRIES)
     expected_source_version: int = Field(alias="expectedSourceVersion", gt=0, strict=True)
     expected_binding_version: int | None = Field(
         default=None, alias="expectedBindingVersion", gt=0, strict=True

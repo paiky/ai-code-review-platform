@@ -3,6 +3,8 @@ from datetime import datetime
 from sqlalchemy import (
     CHAR,
     BigInteger,
+    Boolean,
+    ForeignKey,
     DateTime,
     Index,
     Integer,
@@ -12,7 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.dialects.mysql import DATETIME, MEDIUMBLOB, MEDIUMTEXT
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.core.json_utils import utc_now
@@ -89,10 +91,21 @@ class ReviewMemoryProjectSource(Base):
         String(16), nullable=False, default="ACTIVE", server_default="ACTIVE"
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    entry_selection_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    selected_entries: Mapped[list["ReviewMemoryBindingEntry"]] = relationship(
+        cascade="all, delete-orphan", order_by="ReviewMemoryBindingEntry.entry_id"
+    )
     target_type: Mapped[str | None] = mapped_column(String(32))
     path_globs_json: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(MEMORY_DATETIME, nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(MEMORY_DATETIME, nullable=False, default=utc_now)
+
+
+class ReviewMemoryBindingEntry(Base):
+    __tablename__ = "review_memory_binding_entries"
+
+    binding_id: Mapped[int] = mapped_column(ForeignKey("review_memory_project_sources.id", ondelete="CASCADE"), primary_key=True)
+    entry_id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True)
 
 
 class ReviewMemoryEntry(Base):

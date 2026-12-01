@@ -560,6 +560,13 @@ def _migration_statement_already_satisfied(
     connection, migration: MigrationFile, statement: str
 ) -> bool:
     """Reconcile migration effects that already exist outside the migration ledger."""
+    if migration.version == 75 and "ADD COLUMN entry_selection_enabled" in statement:
+        column = next((c for c in inspect(connection).get_columns("review_memory_project_sources")
+                       if c["name"] == "entry_selection_enabled"), None)
+        if column is not None and (column["nullable"] or str(column["default"]).strip("'") != "0"
+                                   or str(column["type"]).upper() not in {"TINYINT(1)", "BOOL", "BOOLEAN"}):
+            raise MigrationError("Incompatible review_memory_project_sources.entry_selection_enabled")
+        return column is not None
     if migration.version == 73 and "DROP COLUMN standard_review_enabled" in statement:
         columns = inspect(connection).get_columns("code_quality_review_settings")
         return all(column["name"] != "standard_review_enabled" for column in columns)

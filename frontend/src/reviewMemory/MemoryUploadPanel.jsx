@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Collapse, Form, Input, Select, Space, Table, Tag, Typography, Upload } from 'antd';
 import { CloudUploadOutlined } from '@ant-design/icons';
 import { uploadSource } from './api.js';
-import { allowsCore, blankEntry, DOCUMENT_ERRORS, KIND_OPTIONS, labelFor, TARGET_TYPE_OPTIONS, uploadProblem } from './model.js';
+import { allowsCore, blankEntry, DOCUMENT_ERRORS, KIND_OPTIONS, labelFor, uploadProblem } from './model.js';
 import MemoryEntryFields from './MemoryEntryFields.jsx';
 
 const { Paragraph, Text, Title } = Typography;
 const kinds = KIND_OPTIONS.filter((item) => ['STANDARD', 'SKILL', 'ARCHITECTURE'].includes(item.value));
-const targets = [{ value: '', label: '不限' }, ...TARGET_TYPE_OPTIONS];
 const states = { pending: '待上传', uploading: '上传与解析中', succeeded: '已上传（生成草稿）', failed: '上传失败', unknown: '结果待确认' };
 
 export default function MemoryUploadPanel({
@@ -47,7 +46,7 @@ export default function MemoryUploadPanel({
   }
 
   function addFiles(files) {
-    const addedRows = files.map((file) => ({ id: ++nextRowId.current, file, kind: null, targetType: null, status: 'pending' }));
+    const addedRows = files.map((file) => ({ id: ++nextRowId.current, file, kind: null, status: 'pending' }));
     setRows((current) => {
       if (current.length + files.length > 20 || [...current.map((row) => row.file), ...files].reduce((sum, file) => sum + file.size, 0) > 50 * 1024 * 1024) {
         setError(new Error('队列最多 20 个文件、合计 50 MiB；本次选择未添加，请减少文件后重选。'));
@@ -69,7 +68,6 @@ export default function MemoryUploadPanel({
     const batch = selected.map((row) => {
       const kind = row.kind || metadata.kind;
       return { ...row, metadata: { ...metadata, ...scope, kind,
-        targetType: row.targetType === null ? labels.targetType : row.targetType || null,
         loadMode: allowsCore(kind) ? scope.loadMode : 'ON_DEMAND',
         title: metadata.title.trim() || row.file.name } };
     });
@@ -138,11 +136,6 @@ export default function MemoryUploadPanel({
                 setLabels((current) => ({ ...current, loadMode: allowsCore(kind) ? current.loadMode : 'ON_DEMAND' }));
               }} />
           </Form.Item>
-          <Form.Item label="适用端" extra="“不限”包含所有端；“通用”是独立端。">
-            <Select aria-label="适用端" value={labels.targetType || ''}
-              options={[{ value: '', label: '不限' }, ...TARGET_TYPE_OPTIONS]}
-              onChange={(targetType) => { setLabels((current) => ({ ...current, targetType: targetType || null })); setTouched(true); }} />
-          </Form.Item>
         </Form>
         <Collapse items={[{ key: 'advanced', label: '高级设置', children: <>
           <Form layout="vertical" disabled={busy}>
@@ -151,7 +144,7 @@ export default function MemoryUploadPanel({
             <Form.Item label="简介"><Input.TextArea aria-label="资料简介" maxLength={4000} value={metadata.description}
               onChange={(event) => changeMetadata({ description: event.target.value })} /></Form.Item>
           </Form>
-          <MemoryEntryFields kind={metadata.kind} content={false} showTargetType={false} value={labels}
+          <MemoryEntryFields kind={metadata.kind} content={false} value={labels}
             disabled={busy} onChange={(value) => { setLabels(value); setTouched(true); }} />
         </> }]} />
         <Paragraph type="secondary" className="memory-top-space">上传无需选择项目。核对并发布后，到“项目关联”选择使用项目；不会自动关联或开启记忆。</Paragraph>
@@ -168,10 +161,6 @@ export default function MemoryUploadPanel({
             ? <Select aria-label={`${row.file.name} 资料类型`} disabled={busy} value={row.kind || ''} style={{ width: '100%' }}
               options={[{ value: '', label: '跟随批次' }, ...kinds]} onChange={(kind) => changeRow(row.id, { kind: kind || null })} />
             : labelFor(kinds, row.submitted?.kind || row.kind || metadata.kind) },
-          { title: '适用端', width: 150, render: (_, row) => ['pending', 'failed'].includes(row.status)
-            ? <Select aria-label={`${row.file.name} 适用端`} disabled={busy} value={row.targetType === null ? 'DEFAULT' : row.targetType} style={{ width: '100%' }}
-              options={[{ value: 'DEFAULT', label: '跟随批次' }, ...targets]} onChange={(targetType) => changeRow(row.id, { targetType: targetType === 'DEFAULT' ? null : targetType })} />
-            : labelFor(targets, row.submitted?.targetType || '') },
           { title: '状态 / 错误', width: 300, render: (_, row) => <>
             <Tag color={row.status === 'succeeded' ? 'green' : ['unknown', 'failed'].includes(row.status) ? 'orange' : 'default'}>{states[row.status]}</Tag>
             {row.error && <div className="memory-feedback-summary">{row.error}</div>}

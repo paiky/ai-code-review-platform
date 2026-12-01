@@ -141,3 +141,7 @@ export const DOCUMENT_ERRORS = {
   MEMORY_PARSE_FAILED: '文档解析未能完成，请重试或转换为文本格式；旧发布资料仍有效。',
   MEMORY_PARSER_UNAVAILABLE: '服务端文档解析依赖尚未就绪，请联系维护人员；仍可导入 MD／TXT。'
 };
+
+export function bindingEntryLabel(binding) {
+  return Array.isArray(binding?.entryIds) ? `已选 ${binding.entryIds.length} 个章节` : '全部章节';
+}

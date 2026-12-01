@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Drawer, Modal, Select, Table, Tag, Typography } from 'antd';
 import { getSource, listSourceProjects } from './api.js';
-import { labelFor, STATE_LABELS, TARGET_TYPE_OPTIONS, sourceUseProblem } from './model.js';
+import { labelFor, STATE_LABELS, bindingEntryLabel, sourceUseProblem } from './model.js';
 import MemoryAssociationDrawer from './MemoryAssociationDrawer.jsx';
 
 const { Paragraph, Text, Title } = Typography;
@@ -96,7 +96,7 @@ export default function MemorySourceProjectsDrawer({
         columns={[
           { title: '使用项目', dataIndex: 'projectId', render: projectLabel },
           { title: '关系', dataIndex: 'state', render: (state) => <Tag>{state === 'ACTIVE' ? '已添加' : '已移除'}</Tag> },
-          { title: '该项目适用范围', render: (_, row) => <>{row.targetType ? labelFor(TARGET_TYPE_OPTIONS, row.targetType) : '所有端'}<div>{row.pathGlobs.join('、') || '所有路径'}</div></> },
+          { title: '该项目适用范围', render: (_, row) => <>{bindingEntryLabel(row)}<div>{row.pathGlobs.join('、') || '所有路径'}</div></> },
           { title: '操作', render: (_, row) => <Button disabled={loading || Boolean(error)} onClick={() => setEditor({ projectId: String(row.projectId), binding: row })}>{row.state === 'ACTIVE' ? '修改范围 / 移除' : '查看 / 恢复'}</Button> }
         ]}
         locale={{ emptyText: error ? '加载失败，请重试' : '暂无该状态的使用项目' }}

@@ -13,7 +13,7 @@ import './reviewMemory.css';
 const { Text, Paragraph } = Typography;
 
 export default function MemoryFeedbackDrawer({
-  projectId, feedbackId, targetType, onClose, onDirtyChange, onBusyChange, onSaved
+  projectId, feedbackId, onClose, onDirtyChange, onBusyChange, onSaved
 }) {
   const [detail, setDetail] = useState(null);
   const [source, setSource] = useState(null);
@@ -52,10 +52,9 @@ export default function MemoryFeedbackDrawer({
     (async () => {
       try {
         const data = await getMemoryFeedback(projectId, feedbackId, controller.signal);
-        const [current, writeback, task, policies] = await Promise.all([
+        const [current, writeback, policies] = await Promise.all([
           data.memorySourceId ? getSource(projectId, data.memorySourceId, controller.signal) : null,
           data.writebackId ? getWriteback(projectId, data.writebackId, controller.signal) : null,
-          !data.memorySourceId && !targetType ? fetchApi(`/api/review-tasks/${data.taskId}`, { signal: controller.signal }) : null,
           data.status === 'CONVERTED' ? fetchApi(`/api/projects/${projectId}/review-policies`, { signal: controller.signal }) : []
         ]);
         if (controller.signal.aborted) return;
@@ -65,11 +64,11 @@ export default function MemoryFeedbackDrawer({
         setJob(writeback);
         setConflict(false);
         if (hydratePendingCase.current && current && writeback?.state === 'SUCCEEDED') {
-          setDraft(caseDraft(data, current, targetType || task?.targetType));
+          setDraft(caseDraft(data, current));
           hydratePendingCase.current = false;
         } else if (draftRef.current) { setNeedsCompare(true); setCompared(false); }
         else {
-          setDraft(caseDraft(data, current, targetType || task?.targetType));
+          setDraft(caseDraft(data, current));
           hydratePendingCase.current = !current && isWritebackPending(writeback?.state);
         }
         setPollCycle((value) => value + 1);
@@ -80,7 +79,7 @@ export default function MemoryFeedbackDrawer({
       }
     })();
     return () => controller.abort();
-  }, [projectId, feedbackId, targetType, refresh]);
+  }, [projectId, feedbackId, refresh]);
 
   const jobId = job?.id;
   const pending = isWritebackPending(job?.state);

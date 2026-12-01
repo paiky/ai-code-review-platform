@@ -23,7 +23,7 @@ from app.review_memory.models import (
     ReviewMemoryProjectSource,
     ReviewMemorySource,
 )
-from app.review_memory.repository import shared_source_conditions
+from app.review_memory.repository import binding_includes_entry, shared_source_conditions
 from app.review_memory.schemas import (
     CoreBudgetItem,
     IssueType,
@@ -92,7 +92,7 @@ def _hints(paths: list[str], diff: str, hints: list[str]) -> tuple[list[str], se
     return words, issues
 
 
-def _query(project_id: int, target_type: TargetType | None, *, all_targets: bool = False):
+def _query(project_id: int):
     query = (
         select(ReviewMemorySource, ReviewMemoryEntry, ReviewMemoryProjectSource, ReviewItemFeedback)
         .join(ReviewMemoryEntry, ReviewMemoryEntry.source_id == ReviewMemorySource.id)
@@ -113,18 +113,7 @@ def _query(project_id: int, target_type: TargetType | None, *, all_targets: bool
         .options(undefer(ReviewMemoryEntry.content))
         .order_by(ReviewMemoryEntry.updated_at.desc(), ReviewMemoryEntry.id.desc())
     )
-    if not all_targets:
-        query = query.where(
-            or_(
-                ReviewMemoryEntry.target_type.is_(None),
-                ReviewMemoryEntry.target_type == target_type,
-            ),
-            or_(
-                ReviewMemoryProjectSource.target_type.is_(None),
-                ReviewMemoryProjectSource.target_type == target_type,
-            ),
-        )
-    return query
+    return query.where(binding_includes_entry())
 
 
 def _matching_paths(row, paths: list[str]) -> set[str]:
@@ -340,7 +329,7 @@ def _select(db, project_id, target_type, paths, diff, issue_hints, policy_contex
     if not settings.enabled:
         return MemorySelection("", snapshot)
     snapshot.disabled_reason = None
-    query = _query(project_id, target_type)
+    query = _query(project_id)
     # No LIKE/topK limit on CORE. Invalid required data must fail before any job is persisted.
     core_rows = list(db.execute(query.where(ReviewMemoryEntry.load_mode == "CORE")).all())
     skips = Counter()
@@ -383,7 +372,7 @@ def _select(db, project_id, target_type, paths, diff, issue_hints, policy_contex
         has_entries = db.scalar(
             select(
                 exists(
-                    _query(project_id, target_type, all_targets=True)
+                    _query(project_id)
                     .order_by(None)
                     .with_only_columns(ReviewMemoryEntry.id)
                 )

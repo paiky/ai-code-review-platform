@@ -43,11 +43,11 @@ export function memoryFeedbackState(row) {
   return '尚未沉淀';
 }
 
-export function caseDraft(detail, source, targetType) {
+export function caseDraft(detail, source) {
   const entry = source?.entries?.[0];
   const draft = {
     title: (source?.title || detail.riskTitle || detail.itemSnapshot?.title || '误报案例').slice(0, 255),
-    targetType: entry ? entry.targetType : targetType || null,
+    targetType: null,
     issueType: entry ? entry.issueType : ISSUE_OPTIONS.some((o) => o.value === detail.riskType) ? detail.riskType : null,
     pathGlobs: entry?.pathGlobs || [], keywords: entry?.keywords || [], loadMode: 'ON_DEMAND',
     applicability: '', misjudgmentCause: detail.reasonText || '', correctApproach: '',

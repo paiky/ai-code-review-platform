@@ -1,7 +1,6 @@
 import hashlib
 import json
 import re
-from typing import get_args
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -9,10 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.json_utils import utc_now
-from app.project_integration.schemas import TargetType
 from app.review_memory import repository
 from app.review_memory.capabilities import require_library_schema
 from app.review_memory.models import (
+    ReviewMemoryBindingEntry,
     ReviewMemoryEntry,
     ReviewMemoryProjectSource,
     ReviewMemorySource,
@@ -159,6 +158,8 @@ def create_manual_draft(
         raise AppError("RESOURCE_NOT_FOUND", "Project not found", 404)
     # Revalidate at the service boundary, including models constructed without validation.
     draft = MemorySourceDraft.model_validate(draft.model_dump())
+    if any(entry.target_type for entry in draft.entries):
+        raise AppError("MEMORY_TARGET_RETIRED", "新章节请使用项目关联与路径范围", 409)
     if project_id is None:
         require_library_schema(db)
         if draft.kind not in {MemoryKind.STANDARD, MemoryKind.ARCHITECTURE, MemoryKind.SKILL}:
@@ -360,32 +361,39 @@ def update_source_binding(
             "Replacement bindings are inherited at first publication",
             409,
         )
-    old_paths = _string_list(binding.path_globs_json) if binding is not None else []
-    reducing = request.state == BindingState.DISABLED or (
-        binding is not None
-        and binding.state == BindingState.ACTIVE
-        and (binding.target_type is None or binding.target_type == request.target_type)
-        and (
-            not old_paths
-            or bool(request.path_globs)
-            and set(request.path_globs).issubset(old_paths)
-        )
-        and (
-            binding.target_type != request.target_type or set(old_paths) != set(request.path_globs)
-        )
+    if request.target_type is not None and (binding is None or request.target_type != binding.target_type):
+        raise AppError("MEMORY_TARGET_RETIRED", "请使用项目章节选择与路径范围", 409)
+    selection = request.entry_ids
+    activating = request.state == BindingState.ACTIVE and (binding is None or binding.state != BindingState.ACTIVE)
+    if activating and not selection:
+        raise AppError("MEMORY_ENTRY_SELECTION_REQUIRED", "关联或恢复时请显式选择已发布章节", 400)
+    previous = {row.entry_id for row in binding.selected_entries} if binding and binding.entry_selection_enabled else None
+    old_paths = set(_string_list(binding.path_globs_json)) if binding else set()
+    new_paths = set(request.path_globs)
+    shrinking = binding is not None and binding.state == BindingState.ACTIVE and (
+        not old_paths or bool(new_paths) and new_paths.issubset(old_paths)
+    ) and (selection is None or previous is None or set(selection).issubset(previous)) and (
+        old_paths != new_paths or selection is not None and set(selection) != previous
     )
+    if selection is not None and request.state == BindingState.ACTIVE:
+        entries = repository.list_entries(db, source.project_id, source_id)
+        available = {row.id for row in entries if row.state == EntryState.ACTIVE or row.id in (previous or set())}
+        if not set(selection).issubset(available):
+            raise AppError("MEMORY_ENTRY_SELECTION_INVALID", "选择包含其他资料或未发布章节", 400)
     if binding is None:
         binding = ReviewMemoryProjectSource(project_id=project_id, source_id=source_id, version=1)
         db.add(binding)
     else:
         binding.version += 1
     binding.state = request.state
-    binding.target_type = request.target_type
+    if selection is not None and request.state == BindingState.ACTIVE:
+        binding.entry_selection_enabled = True
+        binding.selected_entries = [ReviewMemoryBindingEntry(entry_id=i) for i in sorted(set(selection))]
     binding.path_globs_json = json.dumps(request.path_globs, ensure_ascii=False)
     binding.updated_at = utc_now()
     _touch(source)
     db.flush()
-    if not reducing:
+    if request.state == BindingState.ACTIVE and not shrinking:
         _validate_project_budgets(
             db, _active_project_ids(repository.list_source_bindings(db, source.id, lock=True))
         )
@@ -602,7 +610,9 @@ def _validate_source_entries(source: ReviewMemorySource, entries: list[MemoryEnt
 
 
 def _apply_entry(record: ReviewMemoryEntry, kind: MemoryKind, draft: MemoryEntryDraft) -> None:
-    for field in ("heading", "content", "target_type", "issue_type", "load_mode"):
+    if draft.target_type is not None and draft.target_type != record.target_type:
+        raise AppError("MEMORY_TARGET_RETIRED", "章节范围由项目关联与路径决定", 409)
+    for field in ("heading", "content", "issue_type", "load_mode"):
         setattr(record, field, getattr(draft, field))
     record.path_globs_json = json.dumps(draft.path_globs, ensure_ascii=False)
     record.keywords_json = json.dumps(draft.keywords, ensure_ascii=False)
@@ -783,6 +793,22 @@ def publish_source(
                 db.add(new_binding)
             else:
                 new_binding.version += 1
+            if old_binding.entry_selection_enabled:
+                new_binding.entry_selection_enabled = True
+                old_ids = {row.entry_id for row in old_binding.selected_entries}
+                old_entries = repository.list_entries(db, old.project_id, old.id)
+                replacement_ids = []
+                for item in old_entries:
+                    if item.id not in old_ids:
+                        continue
+                    matches = [row.id for row in records if row.id in selected and row.heading == item.heading
+                               and row.content_sha256 == item.content_sha256 and row.path_globs_json == item.path_globs_json]
+                    if len(matches) != 1 and old_binding.state == BindingState.ACTIVE:
+                        raise AppError("MEMORY_REPLACEMENT_SCOPE_CHANGED",
+                                       f"项目 {old_binding.project_id} 的章节 {item.id} 无法唯一承接，请独立发布新资料并重新选择章节", 409)
+                    if len(matches) == 1:
+                        replacement_ids.extend(matches)
+                new_binding.selected_entries = [ReviewMemoryBindingEntry(entry_id=i) for i in sorted(set(replacement_ids))]
             new_binding.state = old_binding.state
             new_binding.target_type = old_binding.target_type
             new_binding.path_globs_json = old_binding.path_globs_json
@@ -872,28 +898,19 @@ def validate_core_budget(items: list[CoreBudgetItem]) -> dict[str, int]:
         if item.load_mode != LoadMode.CORE or (item.source_id, item.entry_id) in seen:
             raise AppError("MEMORY_CORE_INVALID", "CORE budget requires unique CORE entries", 409)
         seen.add((item.source_id, item.entry_id))
-    sizes = {}
-    for target in get_args(TargetType):
-        applicable = [item for item in validated if item.target_type in (None, target)]
-        # Stored versions are signed MySQL INTs. Reserve their full width so a binding
-        # update (for example 9 -> 10) cannot make another project's CORE overflow.
-        budget_items = [
-            item.model_copy(update={"source_version": 2147483647, "entry_version": 2147483647})
-            for item in applicable
-        ]
-        size = len(render_core_context(budget_items).encode("utf-8"))
-        if len(applicable) > MAX_CORE_ENTRIES or size > MAX_CORE_BYTES:
-            raise AppError(
-                "MEMORY_CORE_BUDGET_EXCEEDED",
-                f"CORE budget exceeds 20 entries or 8000 bytes for {target}",
-                409,
-            )
-        sizes[target] = size
-    return sizes
+    budget_items = [
+        item.model_copy(update={"source_version": 2147483647, "entry_version": 2147483647})
+        for item in validated
+    ]
+    size = len(render_core_context(budget_items).encode("utf-8"))
+    if len(validated) > MAX_CORE_ENTRIES or size > MAX_CORE_BYTES:
+        raise AppError("MEMORY_CORE_BUDGET_EXCEEDED", "Project CORE budget exceeds 20 entries or 8000 bytes", 409)
+    return {"project": size}
 
 
 def _binding_summary(record: ReviewMemoryProjectSource) -> MemoryBindingSummary:
     return MemoryBindingSummary(
+        entry_ids=[row.entry_id for row in record.selected_entries] if record.entry_selection_enabled else None,
         id=record.id,
         project_id=record.project_id,
         state=record.state,

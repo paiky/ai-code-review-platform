@@ -28,7 +28,7 @@ import { KIND_OPTIONS, labelFor, TARGET_TYPE_OPTIONS, STATE_LABELS, sourceUsePro
 
 const { Paragraph, Text, Title } = Typography;
 const draftFor = (binding) => ({
-  targetType: binding?.targetType || null,
+  entryIds: binding ? binding.entryIds ?? null : [],
   pathGlobs: binding?.pathGlobs || []
 });
 
@@ -209,8 +209,9 @@ export default function MemoryAssociationDrawer({
       setSnapshot(next);
       setDetail((current) => current ? { ...current, version: next.sourceVersion } : current);
       setSaved(true);
-      setDraft(value);
-      setBaseline(JSON.stringify(value));
+      const savedScope = draftFor(next.binding);
+      setDraft(savedScope);
+      setBaseline(JSON.stringify(savedScope));
       onSaved();
     } catch (err) {
       if (mounted.current) { setError(err); setConflict(err.status === 409); }
@@ -243,7 +244,7 @@ export default function MemoryAssociationDrawer({
             <Button
               type="primary"
               aria-label={saveLabel}
-              disabled={loading || conflict || Boolean(useProblem)}
+              disabled={loading || conflict || Boolean(useProblem) || (snapshot.binding?.state !== 'ACTIVE' && !draft.entryIds?.length)}
               loading={busy}
               onClick={() => save('ACTIVE')}
             >
@@ -392,24 +393,16 @@ export default function MemoryAssociationDrawer({
                   项目范围与章节范围取交集；实际按本次变更匹配。添加资料不会开启记忆或触发审查。
                 </Paragraph>
                 <Button className="memory-top-space" disabled={busy || loading} onClick={requestRefresh}>刷新关联状态</Button>
-                <Paragraph className="memory-top-space" type="secondary">当前范围：{draft.targetType ? labelFor(TARGET_TYPE_OPTIONS, draft.targetType) : '所有端'} / {draft.pathGlobs.join('、') || '所有路径'}。默认无需修改。</Paragraph>
                 <Form layout="vertical" disabled={busy || loading}>
-                  <Collapse className="memory-top-space" items={[{ key: 'scope', label: '高级范围（适用端 / 路径）', children: <>
-                  <Form.Item label="本项目适用端">
-                    <Select
-                      aria-label="本项目适用端"
-                      allowClear
-                      value={draft.targetType || undefined}
-                      placeholder="本项目所有端"
-                      options={TARGET_TYPE_OPTIONS}
-                      onChange={(targetType) =>
-                        setDraft((v) => ({
-                          ...v,
-                          targetType: targetType || null
-                        }))
-                      }
-                    />
+                  <Form.Item label="本项目使用的章节">
+                    <Select mode="multiple" aria-label="本项目使用的章节"
+                      placeholder={draft.entryIds === null && snapshot.binding?.state === 'ACTIVE' ? '已关联全部章节' : '选择已发布章节'}
+                      value={draft.entryIds || []}
+                      options={(detail?.entries || []).filter(entry => entry.state === 'ACTIVE' || draft.entryIds?.includes(entry.id))
+                        .map(entry => ({ value: entry.id, label: entry.heading }))}
+                      onChange={entryIds => setDraft(value => ({ ...value, entryIds }))} />
                   </Form.Item>
+                  <Collapse className="memory-top-space" items={[{ key: 'scope', label: '路径范围', children: <>
                   <Form.Item
                     label="本项目路径范围"
                     extra="每行一个相对 glob，最多 8 条；留空不限。"

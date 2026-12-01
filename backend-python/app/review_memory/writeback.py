@@ -15,6 +15,8 @@ from sqlalchemy.orm import undefer
 from app.core.database import SessionLocal
 from app.core.errors import AppError
 from app.core.json_utils import utc_now
+from app.project_integration.models import Project
+from app.review_memory.repository import get_project_source_binding
 from app.review_memory.feedback import (
     case_entry,
     feedback_digest,
@@ -24,6 +26,7 @@ from app.review_memory.feedback import (
     source_for_feedback,
 )
 from app.review_memory.models import (
+    ReviewMemoryBindingEntry,
     ReviewMemoryEntry,
     ReviewMemoryProjectSource,
     ReviewMemorySource,
@@ -223,6 +226,18 @@ def _write_claim(session_factory, claim) -> tuple[str, str | None]:
         record.content_sha256 = hashlib.sha256(entry.content.encode()).hexdigest()
         record.validation_errors_json = "[]"
         record.updated_at = now
+        # A confirmation queued before V75 can still carry the old project target.
+        if request.target_type is not None:
+            db.flush()
+            binding = get_project_source_binding(db, feedback.project_id, source.id, lock=True)
+            if binding is not None:
+                project = db.get(Project, feedback.project_id)
+                if request.target_type != (project.target_type or "GENERAL"):
+                    binding.entry_selection_enabled = True
+                    binding.selected_entries = []
+                elif not binding.entry_selection_enabled:
+                    binding.entry_selection_enabled = True
+                    binding.selected_entries = [ReviewMemoryBindingEntry(entry_id=record.id)]
         job.source_id = source.id
         finish_job(job, "SUCCEEDED", None, now)
         db.commit()

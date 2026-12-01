@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { listProjectBindings, mutateSource } from './api.js';
-import { KIND_OPTIONS, labelFor, STATE_LABELS, TARGET_TYPE_OPTIONS, sourceUseProblem } from './model.js';
+import { KIND_OPTIONS, labelFor, STATE_LABELS, bindingEntryLabel, sourceUseProblem } from './model.js';
 
 const { Text } = Typography;
 
@@ -77,7 +77,7 @@ export default function MemoryProjectBindings({ projectId, memoryEnabled, refres
           <Tag>{row.binding.state === 'ACTIVE' ? '已添加' : '已移除'}</Tag>
         </> },
         { title: '该项目适用范围', width: 200, render: (_, row) => <>
-          {row.binding.targetType ? labelFor(TARGET_TYPE_OPTIONS, row.binding.targetType) : '所有端'}
+          {bindingEntryLabel(row.binding)}
           <div>{row.binding.pathGlobs.join('、') || '所有路径'}</div>
         </> },
         { title: '审查背景状态', width: 250, render: (_, row) => {

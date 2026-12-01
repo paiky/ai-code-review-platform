@@ -5,6 +5,7 @@ from app.project_integration.models import Project
 from app.project_review_policy.models import ProjectReviewPolicy
 from app.review_feedback.models import ReviewItemFeedback
 from app.review_memory.models import (
+    ReviewMemoryBindingEntry,
     ReviewMemoryEntry,
     ReviewMemoryProjectSource,
     ReviewMemorySource,
@@ -20,6 +21,18 @@ from app.review_memory.schemas import (
     SourceState,
     SourceVisibility,
 )
+
+
+def binding_includes_entry():
+    selected = exists(select(ReviewMemoryBindingEntry.entry_id).where(
+        ReviewMemoryBindingEntry.binding_id == ReviewMemoryProjectSource.id,
+        ReviewMemoryBindingEntry.entry_id == ReviewMemoryEntry.id,
+    ))
+    return or_(
+        and_(ReviewMemoryProjectSource.entry_selection_enabled.is_(True), selected),
+        and_(ReviewMemoryProjectSource.entry_selection_enabled.is_(False),
+             ReviewMemoryProjectSource.target_type.is_(None), ReviewMemoryEntry.target_type.is_(None)),
+    )
 
 
 def shared_source_conditions() -> list:
@@ -400,11 +413,7 @@ def list_project_core_entries(
             ReviewMemorySource.deleted_at.is_(None),
             ReviewMemoryEntry.state == "ACTIVE",
             ReviewMemoryEntry.load_mode == LoadMode.CORE,
-            or_(
-                ReviewMemoryProjectSource.target_type.is_(None),
-                ReviewMemoryEntry.target_type.is_(None),
-                ReviewMemoryProjectSource.target_type == ReviewMemoryEntry.target_type,
-            ),
+            binding_includes_entry(),
         )
         .options(undefer(ReviewMemoryEntry.content))
         .order_by(ReviewMemorySource.id, ReviewMemoryEntry.ordinal, ReviewMemoryEntry.id)

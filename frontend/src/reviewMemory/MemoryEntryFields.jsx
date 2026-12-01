@@ -1,12 +1,11 @@
 import { Form, Input, Select, Typography } from 'antd';
-import { allowsCore, bytes, ISSUE_OPTIONS, TARGET_TYPE_OPTIONS } from './model.js';
+import { allowsCore, bytes, ISSUE_OPTIONS } from './model.js';
 
 export default function MemoryEntryFields({
   value,
   onChange,
   kind,
   content = true,
-  showTargetType = true,
   disabled = false
 }) {
   const change = (key, next) => onChange({ ...value, [key]: next });
@@ -44,16 +43,6 @@ export default function MemoryEntryFields({
         </>
       )}
       <div className="memory-field-grid">
-        {showTargetType && <Form.Item label="适用端" extra="留空不限定端；“通用”是独立端。">
-          <Select
-            aria-label="适用端"
-            allowClear
-            value={value.targetType || undefined}
-            options={TARGET_TYPE_OPTIONS}
-            placeholder="所有端"
-            onChange={(next) => change('targetType', next || null)}
-          />
-        </Form.Item>}
         <Form.Item label="问题类型">
           <Select
             aria-label="问题类型"

@@ -25,6 +25,7 @@ import {
   blankEntry,
   bytes,
   entryDraft,
+  bindingEntryLabel,
   KIND_OPTIONS,
   labelFor,
   ORIGIN_LABELS,
@@ -780,9 +781,7 @@ export default function MemorySourceDrawer({
                 {source.description || '未填写简介'} ·{' '}
                 {source.projectId == null ? '公共资料；使用项目请在“管理使用项目”查看' : `归属项目：${projectLabel(source.projectId)}`} {source.projectId != null && <>· {ownerOptions ? '归属项目关联' : '本项目关联'}：
                 {source.binding?.state === 'ACTIVE' ? '已关联' : '已解除 / 未关联'} · 范围：
-                {source.binding?.targetType
-                  ? labelFor(TARGET_TYPE_OPTIONS, source.binding.targetType)
-                  : '所有端'}{' '}
+                {bindingEntryLabel(source.binding)}{' '}
                 / {source.binding?.pathGlobs?.join('、') || '所有路径'}</>}
               </Paragraph>
               <Space wrap className="memory-detail-project-actions">
