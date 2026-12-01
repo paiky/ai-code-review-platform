@@ -4,7 +4,6 @@ from sqlalchemy.orm import Session
 from app.code_quality import service
 from app.code_quality.model_presets import list_agent_model_presets
 from app.code_quality.schemas import (
-    CreateProviderRequest,
     CreateReviewProfileRequest,
     CreateReviewModelConnectionRequest,
     ReviewType,
@@ -186,11 +185,6 @@ async def reset_default_prompt(profile_code: str, db: Session = Depends(get_db))
 @provider_router.get("")
 async def list_providers(db: Session = Depends(get_db)) -> dict:
     return ok(service.list_provider_response(db))
-
-
-@provider_router.post("")
-async def create_provider(request: CreateProviderRequest, db: Session = Depends(get_db)) -> dict:
-    return ok(service.create_provider_response(db, request.model_dump(by_alias=True)))
 
 
 @provider_router.delete("/{provider_code}")

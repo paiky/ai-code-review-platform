@@ -5,11 +5,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.errors import AppError
 
 
-ProviderType = Literal[
-    "OPENAI_CHAT_COMPATIBLE",
-    "OPENAI_RESPONSES",
-    "ANTHROPIC_MESSAGES",
-]
 ReasoningEffort = Literal["low", "medium", "high"]
 ReviewType = Literal["AGENT"]
 ReviewModelConnectionProtocol = Literal[
@@ -108,7 +103,7 @@ class CreateReviewModelConnectionRequest(BaseModel):
     @classmethod
     def reject_retired_engine(cls, value: object) -> object:
         if isinstance(value, str) and value.strip().upper() == "STANDARD":
-            raise AppError("STANDARD_REVIEW_RETIRED", "Standard Review 已退役，修复连接请使用 Provider 接口", 409)
+            raise AppError("STANDARD_REVIEW_RETIRED", "Standard Review 已退役，新增模型连接仅支持 Agent Review", 409)
         return value
 
     @field_validator("review_type", "preset_code", "protocol", mode="before")
@@ -128,44 +123,4 @@ class CreateReviewModelConnectionRequest(BaseModel):
             raise ValueError(
                 "reasoningEffort is only supported by ANTHROPIC_COMPATIBLE or OPENAI_RESPONSES"
             )
-        return self
-
-
-class CreateProviderRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="forbid")
-
-    provider_code: str = Field(alias="providerCode", pattern=r"^[A-Z][A-Z0-9_]{0,63}$")
-    provider_name: str = Field(alias="providerName", min_length=1, max_length=128)
-    provider_type: ProviderType = Field(alias="providerType")
-    endpoint_url: str | None = Field(default=None, alias="endpointUrl", max_length=512)
-    model_name: str | None = Field(default=None, alias="modelName", max_length=128)
-    timeout_seconds: int | None = Field(default=None, alias="timeoutSeconds", ge=1, le=3600)
-    reasoning_effort: ReasoningEffort | None = Field(default=None, alias="reasoningEffort")
-    tls_verify: bool = Field(default=True, alias="tlsVerify")
-    api_key: str | None = Field(default=None, alias="apiKey", max_length=1024)
-    # Compatibility-only. Repair Providers are available by configuration completeness.
-    enabled: bool = True
-
-    @field_validator("provider_code", mode="before")
-    @classmethod
-    def normalize_provider_code(cls, value: object) -> object:
-        return value.strip().upper() if isinstance(value, str) else value
-
-    @field_validator("provider_name", mode="before")
-    @classmethod
-    def normalize_provider_name(cls, value: object) -> object:
-        return value.strip() if isinstance(value, str) else value
-
-    @field_validator("endpoint_url", "model_name", "api_key", mode="before")
-    @classmethod
-    def normalize_optional_text(cls, value: object) -> object:
-        if not isinstance(value, str):
-            return value
-        normalized = value.strip()
-        return normalized or None
-
-    @model_validator(mode="after")
-    def validate_protocol_configuration(self) -> "CreateProviderRequest":
-        if self.reasoning_effort is not None and self.provider_type != "OPENAI_RESPONSES":
-            raise ValueError("reasoningEffort is only supported by OPENAI_RESPONSES")
         return self

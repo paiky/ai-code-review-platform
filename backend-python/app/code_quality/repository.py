@@ -1031,55 +1031,6 @@ def list_provider_responses(db: Session) -> list[dict[str, Any]]:
     ]
 
 
-def create_provider(db: Session, request: dict[str, Any]) -> dict[str, Any]:
-    ensure_defaults(db)
-    provider_code = str(request["providerCode"]).strip().upper()
-    existing = db.scalars(
-        select(CodeQualityModelProvider).where(
-            CodeQualityModelProvider.provider_code == provider_code
-        )
-    ).first()
-    if existing is not None:
-        raise AppError(
-            "PROVIDER_ALREADY_EXISTS",
-            f"Model provider already exists: {provider_code}",
-            409,
-        )
-
-    max_sort_order = db.scalar(select(func.max(CodeQualityModelProvider.sort_order))) or 0
-    now = datetime.now()
-    provider = CodeQualityModelProvider(
-        provider_code=provider_code,
-        provider_name=str(request["providerName"]).strip(),
-        provider_type=str(request["providerType"]),
-        endpoint_url=_blank_to_none(request.get("endpointUrl")),
-        model_name=_blank_to_none(request.get("modelName")),
-        api_key=_blank_to_none(request.get("apiKey")),
-        timeout_seconds=_normalize_provider_timeout(request.get("timeoutSeconds")),
-        reasoning_effort=_normalize_provider_reasoning_effort(
-            request.get("reasoningEffort"), str(request["providerType"])
-        ),
-        tls_verify=request.get("tlsVerify") is not False,
-        catalog_visible=True,
-        enabled=True,
-        built_in=False,
-        sort_order=int(max_sort_order) + 10,
-        created_at=now,
-        updated_at=now,
-    )
-    db.add(provider)
-    try:
-        db.flush()
-    except IntegrityError as exception:
-        db.rollback()
-        raise AppError(
-            "PROVIDER_ALREADY_EXISTS",
-            f"Model provider already exists: {provider_code}",
-            409,
-        ) from exception
-    return provider_to_response(provider, get_settings_record(db).default_provider_code)
-
-
 def delete_provider(db: Session, provider_code: str) -> dict[str, Any]:
     ensure_defaults(db)
     normalized_code = str(provider_code or "").strip().upper()

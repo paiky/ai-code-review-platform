@@ -30,7 +30,6 @@ from app.code_quality.repository import (
     cancel_active_scheduler_jobs_for_task,
     cancel_scheduler_job,
     create_profile,
-    create_provider,
     create_scheduler_job,
     delete_provider,
     delete_progress,
@@ -1423,12 +1422,6 @@ def reset_default_prompt_response(db: Session, profile_code: str) -> dict[str, A
 
 def list_provider_response(db: Session) -> list[dict[str, Any]]:
     return list_provider_responses(db)
-
-
-def create_provider_response(db: Session, request: dict[str, Any]) -> dict[str, Any]:
-    response = create_provider(db, request)
-    db.commit()
-    return response
 
 
 def delete_provider_response(db: Session, provider_code: str) -> dict[str, Any]:
