@@ -1,6 +1,6 @@
 # 83 · 质量治理后台退役方案
 
-2026-12-01，以 `main@58581fd` 为基线。**当前状态：阶段 0 已在 `feat/quality-governance-retirement` 完成开发和隔离验收，质量治理退役停在阶段一之前。** 本文承接 [82 号 Standard Review 退役方案](82-standard-review-retirement-plan.md) 留下的质量治理议题。原始设计见 [35 号质量评估与规则缺口方案](35-review-quality-evaluation-and-rule-gap-governance.md)。
+2026-12-01，以 `main@58581fd` 为基线。**当前状态：阶段 0 已交付，阶段一已在 `feat/quality-governance-retirement` 完成隔离验收与调用方盘点，停在阶段二之前。** 本文承接 [82 号 Standard Review 退役方案](82-standard-review-retirement-plan.md) 留下的质量治理议题。原始设计见 [35 号质量评估与规则缺口方案](35-review-quality-evaluation-and-rule-gap-governance.md)。
 
 **实施顺序：先修复任务详情返回列表（0A），再收敛模型连接入口（0B），随后进入质量治理退役的阶段一至三。** 两项优化可分别交付。下文的 4,185 行和 14 个拟撤 API 仅统计质量治理部分。
 
@@ -95,6 +95,26 @@
 - **目标与范围。** 在隔离库用现有 API 录入至少一条误报、一条真问题，修订并读回裁决。用固定提交与 diff 执行离线复核，核对报告分母、逐条裁决、批次及明细。记录诊断页的空库与有数据响应，以及任务详情反馈和记忆入口的行为，作为后续对照。
 - **授权边界与非目标。** 此阶段限隔离数据和模拟 Provider；模拟结果只验证链路。部署用量沿用上文盘点。核对已知脚本、CI 或访问记录是否调用拟撤的 14 个接口；82 号关于审查及设置 API 的结论不自动覆盖这批地址。
 - **验收与停止点。** 从新增样本到报告可以复现，明确列出已知外部依赖和访问记录覆盖范围。发现仍在用的接口时，在撤销该接口前与调用方明确迁移方式；该阶段可单独结束，线上行为照旧。
+
+#### 阶段一验收记录 · 2026-12-01
+
+验收基线为本地提交 `f98ab2b`。在临时 SQLite 库创建一个项目、一个有两条高风险 Finding 的合成任务，使用 FastAPI 的样本维护、反馈和诊断入口。离线执行走 [74 号说明](74-agent-review-fact-check-rollout-plan.md) 中的 `app.evaluation.fact_check` CLI，使用隔离库中选定的 Chat Completions Runtime，仅将模型 HTTP 响应替换为固定裁决。生产库与真实模型均未参与本阶段。
+
+| 链路 | 验收结果 |
+|---|---|
+| 样本维护 | 以同一个 `taskId/reviewKey` 和两个不同 `findingId` 创建 `AI_FINDING` 样本。第一条从 `UNKNOWN` 修订为 `FALSE_POSITIVE`，第二条为 `TRUE_POSITIVE`。按项目列表找回两条记录，逐条按 ID 读回裁决及原 Finding 快照。 |
+| 固定 diff 与裁决 | 临时 Git 仓库中将 `total(values)` 从求和改为“空输入返回 0，其余返回平均值”。对“空输入除零”返回 `CONTRADICTED`，证据为 `amount.py` 新侧第 2～3 行；对“求和变成求平均”返回 `KEEP`。可裁决误报 1 条，正确排除 1 条；真问题 1 条，误删 0 条。该结果用于核对分母、证据定位和写入链路。 |
+| 回放落库 | 两个样本提交同一 base、head 和 diff。CLI 发出 2 次模拟请求，报告中的 80 Token 来自模拟响应。按报告的 `evaluationRunId` 读回 1 个 `COMPLETED` 批次，完成 2、失败 0；两条明细的 caseId、裁决、证据、提交及 diff 摘要与 CLI 逐条相符。 |
+| 诊断页 | 空库治理响应中样本、批次、验收、反馈均为 0。录入上述数据、1 条关联样本和批次的 `PASSED` 验收记录及 1 条待处理反馈后，同项目四项为 2、1、1、1，样本门槛为 2/30。Chrome 用两次实际 API 响应加载构建后的 `/?view=diagnostics`，“发现问题数 / 受影响任务”分别显示 0/0 和 2/1。两次均请求保留的 `/api/command-center/governance`。 |
+| 任务反馈与项目记忆 | 用任务结果中的 Finding 指纹提交误报反馈；任务反馈列表及详情所用结果接口均读回同一反馈 ID。全局记忆反馈列表和项目记忆反馈列表各返回 1 条，项目反馈详情返回原任务链接及 `findingAvailable=true`。 |
+
+复验时，在隔离库按上述两个 Finding 建样并导出实际 caseId；用 [74 号输入格式](74-agent-review-fact-check-rollout-plan.md) 为每条填入同一份固定 diff，再按批次 ID 核对两条明细。本次合成输入指纹为 base `4a981a21b808464f689a4a8254328830eecf9314`、head `ce628404f3af1fe0502b6501c407f229c6861c24`、diff SHA-256 `4c09dd44895e7bd7c27351a0c4a7a4e61ac7482580545620fe63b859558abdd8`。这些提交属于演练仓库。
+
+**调用方与证据覆盖**
+
+- 当前分支可定位的业务 HTTP 调用来自五个治理页面及详情。通用回放的创建和明细更新另有公开契约示例与契约用例；离线 CLI 通过 Python service 写入批次和明细。仓库内启动、部署脚本和可见 CI 配置未检出对拟撤 14 个操作的直接请求。[现有 HTTP 契约](03-api-contract.md) · [离线入口](../backend-python/app/evaluation/fact_check.py)
+- 独立分支 `feat/review-quality-monitoring@17d6342` 的问题详情有两个旧页面深链：`/evaluation-cases?caseId=…` 和 `/evaluation-runs/:id`。本机监测验收脚本也模拟缺口归因 API、断言回放链接。若后续合入该分支，须同步改为保留样本/回放编号，样本按保留的读取 API 查询，并调整验收预期；旧链接在阶段二后会返回首页。该分支未合入本次提交。
+- 本机 `.local` 顶层 85 个日志文件中没有匹配标准 HTTP access 格式的记录。本次未取得生产反向代理访问日志或仓库外 CI 清单；部署写入量沿用第 1 节，外部只读调用量未知。进入阶段三前，对实际部署另核对调用方或访问记录，发现使用中的接口先落实迁移。
 
 ### 阶段二 · 撤下五页及专属交互
 
