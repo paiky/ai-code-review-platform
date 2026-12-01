@@ -7248,10 +7248,10 @@ function TaskDetail({ taskId, onBack, onOpen }) {
       detailActionItems.push({ key: 'clone-current', label: '按当前 MR 提交新建 Agent 审查', disabled: rerunning, onClick: () => confirmHistoricalRerun('current') });
     }
   } else if (canRerunTask) {
-    detailActionItems.push(
-      { key: 'rerun', label: '重新执行审阅', disabled: rerunning, onClick: rerunReviewTask },
-      { key: 'clone', label: '复制为新任务重跑', disabled: rerunning, onClick: () => cloneAndRerunReviewTask() }
-    );
+    if (!detail.targetType && !detail.targetTypes?.length) {
+      detailActionItems.push({ key: 'rerun', label: '重新执行审阅', disabled: rerunning, onClick: rerunReviewTask });
+    }
+    detailActionItems.push({ key: 'clone', label: '复制为新任务重跑', disabled: rerunning, onClick: () => cloneAndRerunReviewTask() });
   }
   const taskHeaderTitle = detail ? taskTitle(detail) : `任务 #${taskId}`;
   const taskHeaderDescription = detail
@@ -7261,7 +7261,7 @@ function TaskDetail({ taskId, onBack, onOpen }) {
     <Space wrap size={[8, 8]} className="task-detail-header-meta">
       <Tag>#{detail.id}</Tag>
       <Tag>{taskTypeLabel(detail.triggerType)}</Tag>
-      <Tag>{targetTypeLabel(detail.targetType)}</Tag>
+      {detail.targetType && <Tag>{targetTypeLabel(detail.targetType)}</Tag>}
       <Text>{detail.authorName || detail.authorUsername || '-'}</Text>
       <Text type="secondary"><ClockCircleOutlined /> {formatDateTime(detail.eventTime)}</Text>
       {detail.reviewStatus === 'REVIEWING' || activeJourney?.running
@@ -10222,21 +10222,8 @@ function HelpPage() {
               alt="平台项目与钉钉机器人配置示例"
             />
             <Paragraph>
-              首次收到某个 GitLab 项目的 Webhook 后，平台可以自动创建项目记录，并根据路径规则识别端类型。
+              首次收到 GitLab Webhook 后，平台自动创建项目并绑定文件审查模板。可在项目配置中修改 AI Review Profile、触发策略和通知机器人。审查时按每个变更文件的路径选择检查清单。
             </Paragraph>
-            <HelpImage
-              src="https://seeworld-internal-gn.oss-cn-beijing.aliyuncs.com/images/temp/cd00250a14cb455e95f79c07f7cd6a03.png"
-              alt="平台项目配置示例"
-            />
-            <Paragraph>
-              项目会自动匹配变更路径到具体端类型，并使用端类型对应的 AI Review Profile 与默认路径规则。
-              注意，结合各端项目实际目录判断，确认映射规则能覆盖项目日常提交的主要代码路径，避免多端路径存在冲突，否则平台可能无法准确识别端类型和 AI Review 审查模板。
-              识别后仍可在项目配置中手动调整端类型、Profile、路径规则、触发策略和通知机器人。
-            </Paragraph>
-            <HelpImage
-              src="https://seeworld-internal-gn.oss-cn-beijing.aliyuncs.com/images/temp/screenshot_2026-05-28_19-50-37.png"
-              alt="端类型路径映射配置示例"
-            />
           </div>
         </section>
         </div>

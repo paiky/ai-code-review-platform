@@ -452,10 +452,8 @@ export default function MemoryAssociationDrawer({
               <div key={entry.id} className="memory-top-space">
                 <Text strong>{entry.heading}</Text>
                 <Paragraph type="secondary">
-                  章节范围：
-                  {entry.targetType
-                    ? labelFor(TARGET_TYPE_OPTIONS, entry.targetType)
-                    : '所有端'} · {entry.pathGlobs.join('、') || '所有路径'}
+                  {entry.targetType && <>历史端标签：{labelFor(TARGET_TYPE_OPTIONS, entry.targetType)} · </>}
+                  {entry.pathGlobs.join('、') || '所有路径'}
                 </Paragraph>
                 <pre className="memory-plain-text">{entry.content}</pre>
               </div>

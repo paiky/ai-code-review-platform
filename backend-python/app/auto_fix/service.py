@@ -437,8 +437,8 @@ def _review_round(db: Session, run: FixRun, round_: FixRound, remote: GitLab) ->
         task = ReviewTask(
             project_id=run.project_id, trigger_type="AUTO_FIX_REVIEW", source_branch=branch_name(run),
             target_branch=run.developer_branch, before_sha=run.base_sha, after_sha=round_.commit_sha,
-            commit_sha=round_.commit_sha, template_code=source.template_code, target_type=source.target_type,
-            target_types_json=source.target_types_json, code_quality_profile_code=inputs["profileCode"],
+            commit_sha=round_.commit_sha, template_code=source.template_code, target_type=None,
+            target_types_json="[]", code_quality_profile_code=inputs["profileCode"],
             status="PENDING", review_status="REVIEWING", created_at=datetime.now(), updated_at=datetime.now(),
         )
         db.add(task)

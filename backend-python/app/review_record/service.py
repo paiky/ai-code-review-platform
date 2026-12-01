@@ -16,7 +16,8 @@ from app.code_quality.models import (
 )
 from app.code_quality.repository import has_historical_review, protect_historical_review
 from app.core.errors import AppError
-from app.project_integration.repository import find_project_by_id, resolve_project_target_config
+from app.core.json_utils import read_json_array
+from app.project_integration.repository import find_project_by_id, project_review_binding
 from app.project_integration.service import (
     _build_gitlab_changed_files_summary,
     handle_gitlab_webhook,
@@ -44,15 +45,9 @@ def create_manual_review(db: Session, request: dict[str, Any]) -> dict:
         raise AppError("RESOURCE_NOT_FOUND", f"Project not found: {project_id}", 404)
 
     changed_files = request.get("changedFiles") or []
-    target_config = resolve_project_target_config(
-        db,
-        project,
-        changed_files,
-        request.get("targetType"),
-        request.get("targetTypes"),
-    )
-    template_code = request.get("templateCode") or target_config["templateCode"]
-    profile_code = request.get("profileCode") or target_config["profileCode"]
+    binding = project_review_binding(db, project.id)
+    template_code = request.get("templateCode") or project.default_template_code
+    profile_code = request.get("profileCode") or binding.profile_code
     task = create_review_task(
         db,
         project_id=project.id,
@@ -67,8 +62,6 @@ def create_manual_review(db: Session, request: dict[str, Any]) -> dict:
         author_name=request.get("authorName"),
         author_username=request.get("authorUsername"),
         template_code=template_code,
-        target_type=target_config["targetType"],
-        target_types=target_config["targetTypes"],
         code_quality_profile_code=profile_code,
     )
 
@@ -81,8 +74,8 @@ def create_manual_review(db: Session, request: dict[str, Any]) -> dict:
             "taskId": task.id,
             "status": "SUCCESS",
             "templateCode": template_code,
-            "targetType": target_config["targetType"],
-            "targetTypes": target_config["targetTypes"],
+            "targetType": None,
+            "targetTypes": [],
             "profileCode": profile_code,
             "reminderCardEnabled": result.reminder_card_enabled,
             "riskLevel": result.rule_risk_level,
@@ -143,7 +136,7 @@ def rerun_review_task(db: Session, source_task_id: int, revision: dict | None = 
             raise AppError("REVIEW_VERSION_UNAVAILABLE", "无法取得所选提交的完整 diff", 409)
         result = create_agent_review(db, {
             "projectId": task.project_id, "profileCode": task.code_quality_profile_code,
-            "targetType": task.target_type, "reviewEngine": "AGENT",
+            "reviewEngine": "AGENT",
             "baseRef": base, "commitSha": head, "title": f"任务 #{task.id} 的独立审查",
             "changedFiles": files, "diffText": "\n".join(_single_file_diff_text(file) for file in files),
         }, confirmed_base_sha=base)
@@ -173,6 +166,8 @@ def rerun_review_task_in_place(db: Session, task_id: int) -> dict:
         ).limit(1)
     ) is not None:
         raise AppError("HISTORICAL_RULE_CARD", "原任务保留历史规则卡，请选择「复制为新任务重跑」。", 409)
+    if task.target_type or read_json_array(task.target_types_json):
+        raise AppError("HISTORICAL_TARGET_SNAPSHOT", "请复制为新任务重跑，以保留原端类型快照", 409)
     changed_files = _refresh_mr_task_for_in_place_rerun(db, task) or _changed_files_for_task(db, task)
     _reset_task_for_in_place_rerun(db, task)
     try:

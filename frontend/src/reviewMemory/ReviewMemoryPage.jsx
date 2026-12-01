@@ -346,11 +346,11 @@ export default function ReviewMemoryPage() {
       render: (value) => labelFor(KIND_OPTIONS, value)
     },
     {
-      title: '适用端',
+      title: '历史端标签',
       width: isCases ? 135 : 96,
       render: (_, record) => <>
         {!record.hasEntries ? '未设置' : <>
-          {record.hasUnrestrictedTarget && <Tag>不限</Tag>}
+          {record.hasUnrestrictedTarget && <Tag>未标注</Tag>}
           {record.targetTypes?.map((target) => <Tag key={target} color={isCases ? undefined : 'purple'}>{labelFor(TARGET_TYPE_OPTIONS, target)}</Tag>)}
         </>}
       </>
@@ -419,8 +419,8 @@ export default function ReviewMemoryPage() {
   const issueTypeFilter = <Select aria-label="问题类型筛选" allowClear value={filters.issueType || undefined} placeholder="全部问题"
     options={ISSUE_OPTIONS} onChange={(issueType) => changeFilter({ issueType: issueType || '' })} />;
   const sourceFilters = <>
-    <label><Text strong>适用端</Text><Select aria-label="适用端筛选" allowClear
-      value={filters.targetType || undefined} placeholder="全部端" options={TARGET_TYPE_OPTIONS}
+    <label><Text strong>历史端标签</Text><Select aria-label="历史端标签筛选" allowClear
+      value={filters.targetType || undefined} placeholder="全部标签" options={TARGET_TYPE_OPTIONS}
       onChange={(targetType) => changeFilter({ targetType: targetType || '' })} /></label>
     <label><Text strong>{isCases ? '案例类型' : '资料类型'}</Text><Select aria-label={isCases ? '案例类型筛选' : '资料类型筛选'} allowClear
       value={selectedKind} placeholder="全部类型"
@@ -481,7 +481,7 @@ export default function ReviewMemoryPage() {
         <Title level={4}>记忆资料列表</Title>
         {sourceActions}
       </div>
-      <Paragraph type="secondary">适用端汇总所有管理章节（含草稿和停用）；资料发布、项目开启且匹配本次变更后才可能采用。</Paragraph>
+      <Paragraph type="secondary">历史端标签包含草稿和停用章节。审查按项目已关联的章节和路径选择资料。</Paragraph>
     </>}
     {error && <Alert type="error" showIcon title="资料加载失败" description={error}
       action={<Button onClick={() => setRefresh((value) => value + 1)}>重试</Button>} />}

@@ -3,36 +3,21 @@ import {
   Alert,
   Button,
   Input,
-  message,
   Modal,
   Select,
   Space,
-  Switch,
-  Table,
   Tabs,
-  Tag,
   Typography
 } from 'antd';
 import {
   CloseOutlined,
   FolderOpenOutlined,
-  ReloadOutlined,
   RobotOutlined,
   SearchOutlined
 } from '@ant-design/icons';
 
-import {
-  fetchProjects,
-  fetchTargetPathMappings,
-  saveTargetPathMappings
-} from './projectConfigurationApi.js';
-import {
-  DEFAULT_TARGET_PATHS,
-  EMPTY_PROJECT_FILTERS,
-  normalizePage,
-  TARGET_TYPE_OPTIONS,
-  targetTypeMeta
-} from './projectConfigurationModel.js';
+import { fetchProjects } from './projectConfigurationApi.js';
+import { EMPTY_PROJECT_FILTERS, normalizePage } from './projectConfigurationModel.js';
 import BatchWebhookDrawer from './BatchWebhookDrawer.jsx';
 import ProjectConfigurationDrawer from './ProjectConfigurationDrawer.jsx';
 import ProjectConfigurationTable from './ProjectConfigurationTable.jsx';
@@ -40,26 +25,7 @@ import WebhookLibrary from './WebhookLibrary.jsx';
 import './projectConfiguration.css';
 
 const { Text, Title } = Typography;
-const PATH_MAPPING_TARGET_TYPES = TARGET_TYPE_OPTIONS.filter(
-  item => !['APP_CROSS_PLATFORM', 'GENERAL'].includes(item.value)
-);
-
-function normalizeMappings(items) {
-  const source = Array.isArray(items) ? items : [];
-  return PATH_MAPPING_TARGET_TYPES.map((option, index) => {
-    const existing = source.find(item => item.targetType === option.value);
-    return existing || {
-      targetType: option.value,
-      pathPatterns: DEFAULT_TARGET_PATHS[option.value],
-      enabled: true,
-      sortOrder: (index + 1) * 10,
-      description: '系统默认端类型路径映射'
-    };
-  });
-}
-
 export default function ProjectConfigurationPage({ onDirtyChange }) {
-  const [messageApi, contextHolder] = message.useMessage();
   const [activeTab, setActiveTab] = useState('projects');
   const [filters, setFilters] = useState({ ...EMPTY_PROJECT_FILTERS });
   const [appliedFilters, setAppliedFilters] = useState({ ...EMPTY_PROJECT_FILTERS });
@@ -72,9 +38,6 @@ export default function ProjectConfigurationPage({ onDirtyChange }) {
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchDirty, setBatchDirty] = useState(false);
   const [webhookLibraryDirty, setWebhookLibraryDirty] = useState(false);
-  const [mappings, setMappings] = useState([]);
-  const [mappingsLoading, setMappingsLoading] = useState(false);
-  const [savingTargetType, setSavingTargetType] = useState(null);
   const hasDirtyDraft = projectDrawerDirty || batchDirty || webhookLibraryDirty;
 
   useEffect(() => onDirtyChange?.(hasDirtyDraft), [hasDirtyDraft, onDirtyChange]);
@@ -95,14 +58,6 @@ export default function ProjectConfigurationPage({ onDirtyChange }) {
   useEffect(() => {
     loadProjects(1, page.pageSize);
   }, [appliedFilters]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    setMappingsLoading(true);
-    fetchTargetPathMappings()
-      .then(data => setMappings(normalizeMappings(data)))
-      .catch(err => messageApi.error(err.message))
-      .finally(() => setMappingsLoading(false));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedProjects = useMemo(
     () => page.items.filter(project => selectedRowKeys.includes(project.id)),
@@ -154,27 +109,6 @@ export default function ProjectConfigurationPage({ onDirtyChange }) {
     });
   };
 
-  const saveMapping = async (row, changes) => {
-    if (savingTargetType) return;
-    const mapping = { ...row, ...changes };
-    setSavingTargetType(row.targetType);
-    try {
-      const saved = await saveTargetPathMappings([{
-        targetType: mapping.targetType,
-        pathPatterns: mapping.pathPatterns || [],
-        enabled: mapping.enabled !== false,
-        sortOrder: mapping.sortOrder,
-        description: mapping.description || null
-      }]);
-      setMappings(normalizeMappings(saved));
-      messageApi.success('端类型自动识别规则已保存');
-    } catch (err) {
-      messageApi.error(err.message);
-    } finally {
-      setSavingTargetType(null);
-    }
-  };
-
   const openProjectFromLibrary = project => {
     setActiveTab('projects');
     setSelectedRowKeys([]);
@@ -184,13 +118,6 @@ export default function ProjectConfigurationPage({ onDirtyChange }) {
   const projectsPanel = (
     <section className="project-config-tab-panel project-config-list-panel" aria-label="项目配置">
       <div className="project-config-filter-bar">
-        <Select
-          allowClear
-          value={filters.targetType}
-          placeholder="全部端类型"
-          options={TARGET_TYPE_OPTIONS}
-          onChange={value => setFilters(current => ({ ...current, targetType: value }))}
-        />
         <Input
           allowClear
           prefix={<SearchOutlined />}
@@ -250,58 +177,8 @@ export default function ProjectConfigurationPage({ onDirtyChange }) {
     </section>
   );
 
-  const rulesPanel = (
-    <section className="project-config-tab-panel" aria-label="端类型自动识别规则">
-      <div className="project-config-table-shell">
-        <Table
-          rowKey="targetType"
-          size="small"
-          loading={mappingsLoading}
-          pagination={false}
-          dataSource={mappings}
-          scroll={{ x: 820 }}
-          columns={[
-            { title: '端类型', dataIndex: 'targetType', width: 140, render: value => {
-              const meta = targetTypeMeta(value);
-              return <Tag color={meta.color}>{meta.label}</Tag>;
-            } },
-            { title: '路径匹配', dataIndex: 'pathPatterns', render: (_, row) => (
-              <Select
-                mode="tags"
-                className="full-width"
-                value={row.pathPatterns}
-                disabled={Boolean(savingTargetType)}
-                onChange={pathPatterns => saveMapping(row, { pathPatterns })}
-              />
-            ) },
-            { title: '启用', dataIndex: 'enabled', width: 90, render: (_, row) => (
-              <Switch
-                aria-label={`${targetTypeMeta(row.targetType).label}自动识别`}
-                checked={row.enabled !== false}
-                disabled={Boolean(savingTargetType)}
-                loading={savingTargetType === row.targetType}
-                onChange={enabled => saveMapping(row, { enabled })}
-              />
-            ) },
-            { title: '操作', width: 90, render: (_, row) => (
-              <Button
-                type="link"
-                icon={<ReloadOutlined />}
-                disabled={Boolean(savingTargetType)}
-                onClick={() => saveMapping(row, { pathPatterns: DEFAULT_TARGET_PATHS[row.targetType] })}
-              >
-                重置
-              </Button>
-            ) }
-          ]}
-        />
-      </div>
-    </section>
-  );
-
   return (
     <div className="project-config-page">
-      {contextHolder}
       <header className="settings-page-heading">
         <span className="settings-card-icon" aria-hidden="true"><FolderOpenOutlined /></span>
         <Title level={4}>项目配置</Title>
@@ -316,8 +193,7 @@ export default function ProjectConfigurationPage({ onDirtyChange }) {
             key: 'webhooks',
             label: '钉钉机器人库',
             children: <WebhookLibrary onOpenProject={openProjectFromLibrary} onDirtyChange={setWebhookLibraryDirty} />
-          },
-          { key: 'rules', label: '端类型自动识别规则', children: rulesPanel }
+          }
         ]}
       />
 

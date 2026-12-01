@@ -1010,8 +1010,8 @@ export default function MemorySourceDrawer({
                   ) : active ? (
                     <>
                       <Title level={5}>{active.heading}</Title>
-                      <Text type="secondary">{active.targetType ? labelFor(TARGET_TYPE_OPTIONS, active.targetType) : '本项目所有端'}
-                        {' · '}{active.issueType || '不限问题'} · {active.loadMode === 'CORE' ? '核心约定' : '按需背景'} · 章节 v{active.version}</Text>
+                      <Text type="secondary">{active.targetType && <>历史端标签：{labelFor(TARGET_TYPE_OPTIONS, active.targetType)} · </>}
+                        {active.issueType || '不限问题'} · {active.loadMode === 'CORE' ? '核心约定' : '按需背景'} · 章节 v{active.version}</Text>
                       <Paragraph type="secondary" className="memory-chapter-properties">
                         <span>路径：{active.pathGlobs.join('、') || '整个项目'}</span>
                         <span>关键词：{active.keywords.join('、') || '无'}</span>
@@ -1089,8 +1089,8 @@ export default function MemorySourceDrawer({
             {publishPreview.entries.map((item) => (
               <Paragraph key={item.id}>
                 {item.heading} ·{' '}
-                {item.targetType ? labelFor(TARGET_TYPE_OPTIONS, item.targetType) : '本项目所有端'}{' '}
-                · {item.pathGlobs.join('、') || '整个项目'} ·{' '}
+                {item.targetType && <>历史端标签：{labelFor(TARGET_TYPE_OPTIONS, item.targetType)} · </>}
+                {item.pathGlobs.join('、') || '整个项目'} ·{' '}
                 {item.loadMode === 'CORE' ? '核心约定' : '按需背景'}
               </Paragraph>
             ))}

@@ -76,7 +76,7 @@ from app.project_integration.repository import (
     find_project_by_id,
     get_project_review_policy,
     list_project_ai_review_models,
-    resolve_project_target_config,
+    project_review_binding,
 )
 from app.review_context.service import build_review_context_pack
 from app.notification.service import send_review_summary
@@ -229,18 +229,8 @@ def create_manual_review(
     if project is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Project not found: {project_id}", 404)
     _validate_review_target(request)
-    changed_files = [
-        item if isinstance(item, dict) else {"path": item}
-        for item in request.get("changedFiles") or []
-    ]
-    target_config = resolve_project_target_config(
-        db,
-        project,
-        changed_files,
-        request.get("targetType"),
-        request.get("targetTypes"),
-    )
-    profile = _resolve_profile(db, request.get("profileCode") or target_config["profileCode"], project)
+    binding = project_review_binding(db, project.id)
+    profile = _resolve_profile(db, request.get("profileCode") or binding.profile_code, project)
     if not profile.enabled:
         raise AppError(
             "BAD_REQUEST",
@@ -265,9 +255,7 @@ def create_manual_review(
         after_sha=request.get("commitSha") if confirmed_base_sha else None,
         author_name=None,
         author_username=None,
-        template_code=target_config["templateCode"],
-        target_type=target_config["targetType"],
-        target_types=target_config["targetTypes"],
+        template_code=project.default_template_code,
         code_quality_profile_code=profile.profile_code,
     )
     append_progress(db, task.id, "QUEUED", "INFO", "手动 Agent Review 已创建", profile.profile_code)
@@ -619,9 +607,8 @@ def trigger_auto_review(
         return False
     ai_policy = get_project_review_policy(db, project)
     _LOGGER.info(
-        "Project review trigger decision projectId=%s targetType=%s trigger=MR enabled=%s source=%s",
+        "Project review trigger decision projectId=%s trigger=MR enabled=%s source=%s",
         project.id,
-        project.target_type or task.target_type,
         bool(ai_policy.get("triggerOnMr")),
         ai_policy.get("source"),
     )
@@ -721,9 +708,8 @@ def _trigger_push_auto_review(
     ai_policy = get_project_review_policy(db, project)
     trigger_enabled = bool(ai_policy.get("triggerOnPush"))
     _LOGGER.info(
-        "Project review trigger decision projectId=%s targetType=%s trigger=PUSH enabled=%s source=%s",
+        "Project review trigger decision projectId=%s trigger=PUSH enabled=%s source=%s",
         project.id,
-        project.target_type or task.target_type,
         trigger_enabled,
         ai_policy.get("source"),
     )
@@ -783,9 +769,8 @@ def _trigger_push_auto_review(
         focus_rule_codes=focus_rule_codes,
     )
     _LOGGER.info(
-        "Project Push gate decision projectId=%s targetType=%s decision=%s reasonCode=%s source=%s",
+        "Project Push gate decision projectId=%s decision=%s reasonCode=%s source=%s",
         project.id,
-        project.target_type or task.target_type,
         gate.get("decision"),
         gate.get("reason_code"),
         ai_policy.get("source"),
@@ -2041,17 +2026,13 @@ def _save_missing_profile_failure(db: Session, task: ReviewTask, project: Projec
 
 
 def _resolve_provider(db: Session, project: Project, profile, target_type: str | None = None):
-    from app.project_integration.models import ProjectReviewBinding
-
-    binding = db.get(ProjectReviewBinding, project.id)
-    provider_code = None
-    if binding is not None and (not target_type or target_type == project.target_type):
-        provider_code = binding.provider_code
-    elif target_type:
+    if target_type:
         from app.project_integration.repository import find_target_config
 
         target_config = find_target_config(db, project.id, target_type)
         provider_code = target_config.provider_code if target_config and target_config.enabled else None
+    else:
+        provider_code = project_review_binding(db, project.id).provider_code
     if not provider_code:
         project_models = list_project_ai_review_models(db, int(project.id), enabled_only=True)
         provider_code = project_models[0]["providerCode"] if project_models else None

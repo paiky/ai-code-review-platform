@@ -180,7 +180,6 @@ def _filters(
             or_(
                 ReviewTask.target_type == target_type,
                 ReviewTask.target_types_json.like(f"%{target_type}%"),
-                Project.target_type == target_type,
             )
         )
     if trigger_type:

@@ -1,5 +1,4 @@
 from datetime import datetime
-from fnmatch import fnmatchcase
 import hashlib
 import json
 import re
@@ -71,19 +70,6 @@ DEFAULT_PUSH_REVIEW_POLICY = {
     "pushMaxDiffBytes": -1,
     "pushDebounceSeconds": 300,
 }
-PATH_DETECTION_RULES = [
-    ("APP_IOS", ["ios/**", "**/*.swift", "**/*.m", "**/*.mm", "Podfile"]),
-    ("APP_ANDROID", ["android/**", "**/*.kt", "**/*.kts", "build.gradle", "settings.gradle", "**/*.gradle"]),
-    ("WEB_PC", ["frontend/**", "web/**", "src/**/*.tsx", "src/**/*.jsx", "src/**/*.vue", "package.json"]),
-    ("BACKEND", ["src/main/java/**", "src/main/resources/**", "src/*.java", "src/**/*.java", "pom.xml", "backend-python/**", "backend/**"]),
-]
-PATH_MAPPING_TARGET_TYPES = {target_type for target_type, _patterns in PATH_DETECTION_RULES}
-SYSTEM_DETECTED_TARGET_CONFIG_DESCRIPTIONS = {
-    "自动识别创建的端类型配置",
-    "路径映射创建的端类型配置",
-    "恢复自动识别的端类型配置",
-}
-
 _SCHEMA_LOCK = Lock()
 _SCHEMA_ENSURED_ENGINE_IDS: set[int] = set()
 
@@ -101,11 +87,7 @@ def ensure_project_config_schema(db: Session) -> None:
             return
         connection = db.connection()
         inspector = inspect(connection)
-        if not inspector.has_table("target_type_path_mappings"):
-            TargetTypePathMapping.__table__.create(connection, checkfirst=True)
         _ensure_project_ai_review_model_schema(db, inspector)
-        if not inspector.has_table("project_target_configs"):
-            ProjectTargetConfig.__table__.create(connection, checkfirst=True)
         _ensure_project_review_settings_schema(db, inspector)
         project_columns = {column["name"] for column in inspector.get_columns("projects")} if inspector.has_table("projects") else set()
         _add_column_if_missing(db, project_columns, "projects", "target_type", "VARCHAR(32) NULL")
@@ -121,7 +103,6 @@ def ensure_project_config_schema(db: Session) -> None:
         _add_column_if_missing(db, result_columns, "review_results", "target_type", "VARCHAR(32) NULL")
         _add_column_if_missing(db, result_columns, "review_results", "reminder_card_enabled", "BOOLEAN NULL")
         db.flush()
-        _ensure_default_target_type_path_mappings(db)
         _SCHEMA_ENSURED_ENGINE_IDS.add(engine_id)
 
 
@@ -166,44 +147,6 @@ def _ensure_nullable_column(
     if db.get_bind().dialect.name != "mysql":
         return
     db.execute(text(f"ALTER TABLE {table_name} MODIFY COLUMN {column_name} {column_type} NULL"))
-    db.flush()
-
-
-def _default_path_mapping_rows() -> list[dict[str, Any]]:
-    return [
-        {
-            "targetType": target_type,
-            "pathPatterns": list(patterns),
-            "enabled": True,
-            "sortOrder": index * 10,
-            "description": "系统默认端类型路径映射",
-        }
-        for index, (target_type, patterns) in enumerate(PATH_DETECTION_RULES, start=1)
-    ]
-
-
-def _ensure_default_target_type_path_mappings(db: Session) -> None:
-    existing = db.scalars(select(TargetTypePathMapping)).all()
-    existing_by_type = {mapping.target_type: mapping for mapping in existing}
-    now = datetime.now()
-    for row in _default_path_mapping_rows():
-        if row["targetType"] in existing_by_type:
-            continue
-        db.add(
-            TargetTypePathMapping(
-                target_type=row["targetType"],
-                path_patterns=json.dumps(row["pathPatterns"], ensure_ascii=False),
-                enabled=bool(row["enabled"]),
-                sort_order=int(row["sortOrder"]),
-                description=row["description"],
-                created_at=now,
-                updated_at=now,
-            )
-        )
-    for mapping in existing:
-        if mapping.target_type not in PATH_MAPPING_TARGET_TYPES and mapping.enabled:
-            mapping.enabled = False
-            mapping.updated_at = now
     db.flush()
 
 
@@ -309,22 +252,6 @@ def _project_list_items(db: Session, projects: list[Project]) -> list[dict[str, 
     from app.notification.repository import mask_webhook
 
     project_ids = [int(project.id) for project in projects]
-    current_target_types = {
-        int(project.id): effective_project_target_type(project)
-        for project in projects
-    }
-    configs = db.scalars(
-        select(ProjectTargetConfig).where(
-            ProjectTargetConfig.project_id.in_(project_ids),
-            ProjectTargetConfig.enabled.is_(True),
-        )
-    ).all()
-    config_by_project: dict[int, ProjectTargetConfig] = {}
-    for config in configs:
-        project_id = int(config.project_id)
-        if config.target_type == current_target_types[project_id]:
-            config_by_project[project_id] = config
-
     settings_by_project = {
         int(settings.project_id): settings
         for settings in db.scalars(
@@ -376,13 +303,7 @@ def _project_list_items(db: Session, projects: list[Project]) -> list[dict[str, 
     bindings = {binding.project_id: binding for binding in db.scalars(
         select(ProjectReviewBinding).where(ProjectReviewBinding.project_id.in_(project_ids))
     )}
-    profile_code_by_project = {
-        int(project.id): bindings[project.id].profile_code if project.id in bindings else _project_list_profile_code(
-            project,
-            config_by_project.get(int(project.id)),
-        )
-        for project in projects
-    }
+    profile_code_by_project = {pid: binding.profile_code for pid, binding in bindings.items()}
     profile_codes = {
         profile_code
         for profile_code in profile_code_by_project.values()
@@ -409,7 +330,7 @@ def _project_list_items(db: Session, projects: list[Project]) -> list[dict[str, 
     )
     provider_codes = {
         str(config.provider_code).upper()
-        for config in [*configs, *bindings.values()]
+        for config in bindings.values()
         if _blank_to_none(config.provider_code)
     }
     provider_codes.update(
@@ -440,8 +361,7 @@ def _project_list_items(db: Session, projects: list[Project]) -> list[dict[str, 
     items = []
     for project in projects:
         project_id = int(project.id)
-        config = config_by_project.get(project_id)
-        profile_code = profile_code_by_project[project_id]
+        profile_code = profile_code_by_project.get(project_id)
         profile = profiles_by_code.get(profile_code)
         profile_available = bool(
             profile is not None
@@ -449,7 +369,7 @@ def _project_list_items(db: Session, projects: list[Project]) -> list[dict[str, 
             and profile.status == "ENABLED"
         )
         review_model_names = _project_review_model_names(
-            bindings.get(project_id) or config,
+            bindings.get(project_id),
             models_by_project.get(project_id, []),
             profile,
             default_provider_code,
@@ -487,21 +407,8 @@ def _project_list_items(db: Session, projects: list[Project]) -> list[dict[str, 
     return items
 
 
-def _project_list_profile_code(
-    project: Project,
-    config: ProjectTargetConfig | None,
-) -> str | None:
-    if config is not None and _blank_to_none(config.code_quality_profile_code):
-        return _blank_to_none(config.code_quality_profile_code)
-    defaults = TARGET_TYPE_DEFAULTS.get(
-        effective_project_target_type(project),
-        TARGET_TYPE_DEFAULTS["GENERAL"],
-    )
-    return _blank_to_none(defaults.get("profileCode"))
-
-
 def _project_review_model_names(
-    config: ProjectTargetConfig | ProjectReviewBinding | None,
+    config: ProjectReviewBinding | None,
     project_models: list[ProjectAiReviewModel],
     profile,
     default_provider_code: str | None,
@@ -600,19 +507,16 @@ def create_project(db: Session, request: dict) -> dict:
     ).first()
     if existing is not None:
         raise AppError("VALIDATION_ERROR", f"Project already exists: {git_provider}/{git_project_id}", 400)
-    requested_target = _blank_to_none(request.get("targetType"))
-    primary = normalize_target_type(requested_target or "GENERAL")
-    defaults = TARGET_TYPE_DEFAULTS.get(primary, TARGET_TYPE_DEFAULTS["BACKEND"])
     now = datetime.now()
     project = Project(
         name=name,
         git_provider=git_provider,
         git_project_id=git_project_id,
         repository_url=_blank_to_none(request.get("repositoryUrl")),
-        target_type=primary,
+        target_type="GENERAL",
         detected_target_types=None,
         target_detection_json=None,
-        default_template_code=request.get("defaultTemplateCode") or defaults["templateCode"],
+        default_template_code=request.get("defaultTemplateCode") or "general-default",
         default_code_quality_profile_code=(
             request.get("defaultCodeQualityProfileCode")
             or FILE_REVIEW_PROFILE_CODE
@@ -631,10 +535,6 @@ def create_project(db: Session, request: dict) -> dict:
         provider_code=project.default_code_quality_provider_code,
     ))
     _create_default_project_review_settings(db, project)
-    if requested_target:
-        _create_manual_target_config(db, project, primary)
-    else:
-        ensure_default_target_configs(db, project)
     db.commit()
     return project_to_dict(project)
 
@@ -656,33 +556,28 @@ def upsert_gitlab_project(
     git_project_id: str,
     project_name: str,
     repository_url: str | None,
-    changed_files: list[dict[str, Any]] | None = None,
 ) -> Project:
     ensure_project_config_schema(db)
     now = datetime.now()
-    detection = detect_project_target_types(db, changed_files or [])
     project = find_project_by_git_project_id(db, git_project_id)
     if project:
         project.name = project_name
         project.repository_url = repository_url
         project.status = "ENABLED"
-        _store_target_detection(project, detection)
         _get_or_create_project_review_settings(db, project)
         project.updated_at = now
         db.flush()
         return project
 
-    primary = detection["targetTypes"][0]
-    defaults = TARGET_TYPE_DEFAULTS[primary]
     project = Project(
         name=project_name,
         git_provider="GITLAB",
         git_project_id=git_project_id,
         repository_url=repository_url,
-        target_type=primary,
-        detected_target_types=json.dumps(detection["targetTypes"], ensure_ascii=False),
-        target_detection_json=json.dumps(detection, ensure_ascii=False),
-        default_template_code=defaults["templateCode"],
+        target_type="GENERAL",
+        detected_target_types=None,
+        target_detection_json=None,
+        default_template_code="general-default",
         default_code_quality_profile_code=FILE_REVIEW_PROFILE_CODE,
         default_code_quality_provider_code=None,
         dingtalk_webhook_id=None,
@@ -698,48 +593,6 @@ def upsert_gitlab_project(
         provider_code=project.default_code_quality_provider_code,
     ))
     _create_default_project_review_settings(db, project)
-    _create_detected_target_configs(db, project, [primary])
-    return project
-
-
-def update_project_target_detection(
-    db: Session,
-    project: Project,
-    project_name: str | None,
-    changed_files: list[dict[str, Any]] | None,
-) -> Project:
-    previous_detection = read_json(project.target_detection_json, {}) or {}
-    existing_configs = db.scalars(
-        select(ProjectTargetConfig).where(ProjectTargetConfig.project_id == project.id)
-    ).all()
-    can_complete_initial_detection = (
-        project.target_type == "GENERAL"
-        and not any(
-            evidence.get("source") != "FALLBACK"
-            for evidence in previous_detection.get("evidences") or []
-            if isinstance(evidence, dict)
-        )
-        and existing_configs
-        and all(
-            config.description in SYSTEM_DETECTED_TARGET_CONFIG_DESCRIPTIONS
-            for config in existing_configs
-        )
-    )
-    detection = detect_project_target_types(db, changed_files or [])
-    _store_target_detection(project, detection)
-    detected_types = detection.get("targetTypes") or ["GENERAL"]
-    primary = normalize_target_type(detected_types[0])
-    if can_complete_initial_detection and primary != "GENERAL":
-        defaults = TARGET_TYPE_DEFAULTS.get(primary, TARGET_TYPE_DEFAULTS["GENERAL"])
-        for config in existing_configs:
-            db.delete(config)
-        db.flush()
-        _set_project_target_type(db, project, primary)
-        project.default_template_code = defaults["templateCode"]
-        if project.default_code_quality_profile_code != FILE_REVIEW_PROFILE_CODE:
-            project.default_code_quality_profile_code = defaults["profileCode"]
-        _create_detected_target_configs(db, project, [primary])
-    project.updated_at = datetime.now()
     db.flush()
     return project
 
@@ -748,59 +601,10 @@ def list_target_type_path_mappings(db: Session) -> list[dict[str, Any]]:
     ensure_project_config_schema(db)
     mappings = db.scalars(
         select(TargetTypePathMapping)
-        .where(TargetTypePathMapping.target_type.in_(PATH_MAPPING_TARGET_TYPES))
+        .where(TargetTypePathMapping.target_type.in_(("APP_IOS", "APP_ANDROID", "WEB_PC", "BACKEND")))
         .order_by(TargetTypePathMapping.sort_order.asc(), TargetTypePathMapping.id.asc())
     ).all()
     return [target_type_path_mapping_to_dict(mapping) for mapping in mappings]
-
-
-def update_target_type_path_mappings(db: Session, request: dict[str, Any]) -> list[dict[str, Any]]:
-    ensure_project_config_schema(db)
-    items = request.get("items") if isinstance(request, dict) else None
-    if not isinstance(items, list):
-        raise AppError("VALIDATION_ERROR", "items must be a list", 400)
-    existing_by_type = {
-        mapping.target_type: mapping
-        for mapping in db.scalars(select(TargetTypePathMapping)).all()
-    }
-    now = datetime.now()
-    seen: set[str] = set()
-    for index, item in enumerate(items):
-        if not isinstance(item, dict):
-            raise AppError("VALIDATION_ERROR", "items must contain mapping objects", 400)
-        target_type = normalize_target_type(item.get("targetType"))
-        if target_type not in PATH_MAPPING_TARGET_TYPES:
-            raise AppError("VALIDATION_ERROR", f"{target_type} does not support path mapping", 400)
-        if target_type in seen:
-            raise AppError("VALIDATION_ERROR", f"Duplicate target type mapping: {target_type}", 400)
-        seen.add(target_type)
-        path_patterns = item.get("pathPatterns") or []
-        if not isinstance(path_patterns, list):
-            raise AppError("VALIDATION_ERROR", "pathPatterns must be a list", 400)
-        mapping = existing_by_type.get(target_type)
-        if mapping is None:
-            mapping = TargetTypePathMapping(
-                target_type=target_type,
-                path_patterns=json.dumps(path_patterns, ensure_ascii=False),
-                enabled=bool(item.get("enabled", True)),
-                sort_order=int(item.get("sortOrder") if item.get("sortOrder") is not None else (index + 1) * 10),
-                description=_blank_to_none(item.get("description")),
-                created_at=now,
-                updated_at=now,
-            )
-            db.add(mapping)
-        else:
-            mapping.path_patterns = json.dumps(path_patterns, ensure_ascii=False)
-            mapping.enabled = bool(item.get("enabled", True))
-            mapping.sort_order = int(item.get("sortOrder") if item.get("sortOrder") is not None else mapping.sort_order)
-            mapping.description = _blank_to_none(item.get("description"))
-            mapping.updated_at = now
-    for target_type, mapping in existing_by_type.items():
-        if target_type not in PATH_MAPPING_TARGET_TYPES and mapping.enabled:
-            mapping.enabled = False
-            mapping.updated_at = now
-    db.commit()
-    return list_target_type_path_mappings(db)
 
 
 def target_type_path_mapping_to_dict(mapping: TargetTypePathMapping) -> dict[str, Any]:
@@ -957,23 +761,11 @@ def project_review_settings_to_dict(settings: ProjectReviewSettings) -> dict[str
     }
 
 
-def resolve_project_review_profile_code(db: Session, project: Project, target_type: str | None) -> str | None:
-    ensure_project_config_schema(db)
-    binding = db.get(ProjectReviewBinding, project.id)
-    if binding is not None:
-        return binding.profile_code
-    normalized_target_type = normalize_target_type(target_type or effective_project_target_type(project))
-    config = db.scalars(
-        select(ProjectTargetConfig).where(
-            ProjectTargetConfig.project_id == project.id,
-            ProjectTargetConfig.target_type == normalized_target_type,
-            ProjectTargetConfig.enabled.is_(True),
-        )
-    ).first()
-    if config is not None and _blank_to_none(config.code_quality_profile_code):
-        return _blank_to_none(config.code_quality_profile_code)
-    defaults = TARGET_TYPE_DEFAULTS.get(normalized_target_type, TARGET_TYPE_DEFAULTS["GENERAL"])
-    return defaults.get("profileCode")
+def project_review_binding(db: Session, project_id: int) -> ProjectReviewBinding:
+    binding = db.get(ProjectReviewBinding, project_id)
+    if binding is None:
+        raise AppError("PROJECT_REVIEW_BINDING_MISSING", "项目审查配置缺失，请核对 V74 转换", 409)
+    return binding
 
 
 def list_project_target_configs(db: Session, project_id: int) -> list[dict]:
@@ -985,96 +777,7 @@ def list_project_target_configs(db: Session, project_id: int) -> list[dict]:
         .where(ProjectTargetConfig.project_id == project_id)
         .order_by(ProjectTargetConfig.target_type.asc())
     ).all()
-    if not configs:
-        return [_default_target_config_response(project)]
     return [target_config_to_dict(config) for config in configs]
-
-
-def upsert_project_target_config(db: Session, project_id: int, target_type: str, request: dict) -> dict:
-    project = find_project_by_id(db, project_id)
-    if project is None:
-        raise AppError("RESOURCE_NOT_FOUND", f"Project not found: {project_id}", 404)
-    if db.scalar(select(func.count()).select_from(ProjectTargetConfig).where(ProjectTargetConfig.project_id == project_id)) == 0:
-        ensure_default_target_configs(db, project)
-    normalized = normalize_target_type(target_type)
-    defaults = TARGET_TYPE_DEFAULTS.get(normalized, TARGET_TYPE_DEFAULTS["GENERAL"])
-    config = find_target_config(db, project_id, normalized)
-    now = datetime.now()
-    if config is None:
-        config = ProjectTargetConfig(
-            project_id=project_id,
-            target_type=normalized,
-            template_code=defaults["templateCode"],
-            code_quality_profile_code=request.get("codeQualityProfileCode") or defaults["profileCode"],
-            provider_code=_blank_to_none(request.get("providerCode")),
-            path_patterns=json.dumps(request.get("pathPatterns") or defaults["pathPatterns"], ensure_ascii=False),
-            reminder_card_enabled=False,
-            enabled=True,
-            description=_blank_to_none(request.get("description")) or "手动维护的端类型配置",
-            created_at=now,
-            updated_at=now,
-        )
-        db.add(config)
-    else:
-        if "codeQualityProfileCode" in request:
-            config.code_quality_profile_code = request["codeQualityProfileCode"]
-        if "providerCode" in request:
-            config.provider_code = _blank_to_none(request.get("providerCode"))
-        if "pathPatterns" in request:
-            config.path_patterns = json.dumps(request.get("pathPatterns") or [], ensure_ascii=False)
-        config.enabled = True
-        if "description" in request:
-            config.description = _blank_to_none(request.get("description"))
-        elif config.description in SYSTEM_DETECTED_TARGET_CONFIG_DESCRIPTIONS:
-            config.description = "手动维护的端类型配置"
-        config.updated_at = now
-    for existing in db.scalars(
-        select(ProjectTargetConfig).where(ProjectTargetConfig.project_id == project_id)
-    ).all():
-        existing.enabled = existing is config
-        existing.updated_at = now
-    _set_project_target_type(db, project, normalized)
-    binding = db.get(ProjectReviewBinding, project.id)
-    if binding is not None:
-        if "codeQualityProfileCode" in request:
-            binding.profile_code = _blank_to_none(config.code_quality_profile_code)
-        if "providerCode" in request:
-            binding.provider_code = config.provider_code
-    db.commit()
-    return target_config_to_dict(config)
-
-
-def ensure_default_target_configs(db: Session, project: Project) -> None:
-    target_type = effective_project_target_type(project)
-    unset_target = not _blank_to_none(project.target_type)
-    existing_configs = db.scalars(
-        select(ProjectTargetConfig).where(ProjectTargetConfig.project_id == project.id)
-    ).all()
-    selected = next((config for config in existing_configs if config.target_type == target_type), None)
-    if selected is None:
-        defaults = TARGET_TYPE_DEFAULTS.get(target_type, TARGET_TYPE_DEFAULTS["GENERAL"])
-        now = datetime.now()
-        selected = ProjectTargetConfig(
-            project_id=project.id,
-            target_type=target_type,
-            template_code=project.default_template_code or defaults["templateCode"],
-            code_quality_profile_code=project.default_code_quality_profile_code or defaults["profileCode"],
-            provider_code=project.default_code_quality_provider_code,
-            path_patterns=json.dumps(defaults["pathPatterns"], ensure_ascii=False),
-            reminder_card_enabled=bool(defaults["reminderCardEnabled"]),
-            enabled=True,
-            description="单端类型默认配置",
-            created_at=now,
-            updated_at=now,
-        )
-        db.add(selected)
-        existing_configs.append(selected)
-    for config in existing_configs:
-        config.enabled = config is selected
-    if unset_target and not selected.code_quality_profile_code:
-        selected.code_quality_profile_code = FILE_REVIEW_PROFILE_CODE
-    _set_project_target_type(db, project, target_type)
-    db.flush()
 
 
 def find_target_config(db: Session, project_id: int, target_type: str) -> ProjectTargetConfig | None:
@@ -1083,34 +786,6 @@ def find_target_config(db: Session, project_id: int, target_type: str) -> Projec
         select(ProjectTargetConfig)
         .where(ProjectTargetConfig.project_id == project_id, ProjectTargetConfig.target_type == normalize_target_type(target_type))
     ).first()
-
-
-def resolve_project_target_config(
-    db: Session,
-    project: Project,
-    changed_files: list[dict] | None,
-    requested_target_type: str | None = None,
-    requested_target_types: list[str] | None = None,
-) -> dict:
-    del changed_files, requested_target_type, requested_target_types
-    ensure_default_target_configs(db, project)
-    primary = effective_project_target_type(project)
-    config = db.scalars(
-        select(ProjectTargetConfig).where(
-            ProjectTargetConfig.project_id == project.id,
-            ProjectTargetConfig.target_type == primary,
-            ProjectTargetConfig.enabled.is_(True),
-        )
-    ).first()
-    defaults = TARGET_TYPE_DEFAULTS.get(primary, TARGET_TYPE_DEFAULTS["GENERAL"])
-    return {
-        "targetType": primary,
-        "targetTypes": [primary],
-        "templateCode": (config.template_code if config else None) or defaults["templateCode"],
-        "profileCode": resolve_project_review_profile_code(db, project, primary),
-        "providerCode": config.provider_code if config else None,
-        "reminderCardEnabled": False,
-    }
 
 
 def target_config_to_dict(config: ProjectTargetConfig) -> dict:
@@ -1180,8 +855,12 @@ def update_project_configuration(
             from app.review_memory.settings import update_settings
 
             update_settings(db, project_id, MemorySettingsUpdate.model_validate(request["memorySettings"]))
-        target_type = normalize_target_type(request["targetType"])
-        target_request = dict(request["targetConfig"])
+        if request.get("targetType") and request["targetType"] != effective_project_target_type(project):
+            raise AppError("PROJECT_TARGET_RETIRED", "项目选端已退役，请直接设置 Profile", 410)
+        binding = project_review_binding(db, project_id)
+        target_request = dict(request.get("targetConfig") or {})
+        if "providerCode" in request:
+            target_request["providerCode"] = request["providerCode"]
         if "profileCode" in request:
             target_request["codeQualityProfileCode"] = request["profileCode"]
         profile_code = _blank_to_none(target_request.get("codeQualityProfileCode"))
@@ -1196,54 +875,10 @@ def update_project_configuration(
             webhook_ids,
         )
         now = datetime.now()
-        configs = db.scalars(
-            select(ProjectTargetConfig).where(ProjectTargetConfig.project_id == project_id)
-        ).all()
-        config = next((item for item in configs if item.target_type == target_type), None)
-        if config is None:
-            config = ProjectTargetConfig(
-                project_id=project_id,
-                target_type=target_type,
-                template_code=TARGET_TYPE_DEFAULTS[target_type]["templateCode"],
-                code_quality_profile_code=profile_code,
-                provider_code=provider_code,
-                path_patterns=json.dumps(
-                    _normalize_path_patterns(target_request.get("pathPatterns")),
-                    ensure_ascii=False,
-                ),
-                reminder_card_enabled=False,
-                enabled=True,
-                description="项目综合配置维护",
-                created_at=now,
-                updated_at=now,
-            )
-            db.add(config)
-            configs.append(config)
-        else:
-            config.code_quality_profile_code = profile_code
-            if "providerCode" in target_request:
-                config.provider_code = provider_code
-            config.path_patterns = json.dumps(
-                _normalize_path_patterns(target_request.get("pathPatterns")),
-                ensure_ascii=False,
-            )
-            config.description = "项目综合配置维护"
-            config.updated_at = now
-        for item in configs:
-            item.enabled = item is config
-            item.updated_at = now
-        _set_project_target_type(db, project, target_type)
-        binding = db.get(ProjectReviewBinding, project.id)
-        if binding is None:
-            binding = ProjectReviewBinding(project_id=project.id, provider_code=config.provider_code)
-            db.add(binding)
-        binding.profile_code = profile_code
+        if "codeQualityProfileCode" in target_request:
+            binding.profile_code = project.default_code_quality_profile_code = profile_code
         if "providerCode" in target_request:
-            binding.provider_code = provider_code
-        project.default_template_code = config.template_code
-        project.default_code_quality_profile_code = config.code_quality_profile_code
-        if "providerCode" in target_request:
-            project.default_code_quality_provider_code = config.provider_code
+            binding.provider_code = project.default_code_quality_provider_code = provider_code
         settings = _get_or_create_project_review_settings(db, project)
         _apply_project_review_settings(db, settings, request["reviewSettings"])
         if "aiReviewModels" in request:
@@ -1275,7 +910,7 @@ def _project_configuration_to_dict(
     ).first()
     binding = db.get(ProjectReviewBinding, project.id)
     target_config = target_config_to_dict(config) if config else _default_target_config_response(project)
-    profile_code = resolve_project_review_profile_code(db, project, target_type)
+    profile_code = binding.profile_code if binding else None
     target_config["codeQualityProfileCode"] = profile_code
     if binding is not None:
         target_config["providerCode"] = binding.provider_code
@@ -1293,6 +928,7 @@ def _project_configuration_to_dict(
     return {
         "projectId": int(project.id),
         "profileCode": profile_code,
+        "providerCode": binding.provider_code if binding else None,
         "targetType": target_type,
         "targetTypes": [target_type],
         "targetConfig": target_config,
@@ -1317,178 +953,6 @@ def project_configuration_defaults_response(
     }
 
 
-def project_target_type_auto_detection_preview(
-    db: Session,
-    project_id: int,
-) -> dict[str, Any]:
-    project = find_project_by_id(db, project_id)
-    if project is None:
-        raise AppError(
-            "RESOURCE_NOT_FOUND",
-            f"Project not found: {project_id}",
-            404,
-        )
-    detection, detected_target_types, evidence_version = (
-        _project_target_detection_state(project)
-    )
-    detected_target_type = detected_target_types[0]
-    current_target_type = effective_project_target_type(project)
-    current_config = db.scalars(
-        select(ProjectTargetConfig).where(
-            ProjectTargetConfig.project_id == project.id,
-            ProjectTargetConfig.target_type == current_target_type,
-            ProjectTargetConfig.enabled.is_(True),
-        )
-    ).first()
-    current_target_config = (
-        target_config_to_dict(current_config)
-        if current_config is not None
-        else _default_target_config_response(project)
-    )
-    target_config = _target_configuration_defaults(detected_target_type)
-    binding = db.get(ProjectReviewBinding, project_id)
-    if binding is not None:
-        for response in (current_target_config, target_config):
-            response.update(codeQualityProfileCode=binding.profile_code, providerCode=binding.provider_code)
-    changes = []
-    for field in (
-        "targetType",
-        "codeQualityProfileCode",
-        "providerCode",
-        "pathPatterns",
-    ):
-        before = (
-            current_target_type
-            if field == "targetType"
-            else current_target_config.get(field)
-        )
-        after = (
-            detected_target_type
-            if field == "targetType"
-            else target_config.get(field)
-        )
-        if before != after:
-            changes.append(
-                {
-                    "field": field,
-                    "before": before,
-                    "after": after,
-                }
-            )
-    return {
-        "projectId": int(project.id),
-        "currentTargetType": current_target_type,
-        "detectedTargetType": detected_target_type,
-        "detectedTargetTypes": detected_target_types,
-        "evidences": detection["evidences"],
-        "evidenceUpdatedAt": detection.get("updatedAt"),
-        "evidenceVersion": evidence_version,
-        "currentTargetConfig": current_target_config,
-        "targetConfig": target_config,
-        "changes": changes,
-    }
-
-
-def apply_project_target_type_auto_detection(
-    db: Session,
-    project_id: int,
-    request: dict[str, Any],
-) -> dict[str, Any]:
-    try:
-        preview = project_target_type_auto_detection_preview(db, project_id)
-        if request.get("evidenceVersion") != preview["evidenceVersion"]:
-            raise AppError(
-                "PROJECT_TARGET_DETECTION_STALE",
-                "Project target detection evidence changed; refresh the preview",
-                409,
-            )
-        target_type = normalize_target_type(request.get("targetType"))
-        if target_type != preview["detectedTargetType"]:
-            raise AppError(
-                "PROJECT_TARGET_DETECTION_STALE",
-                "Selected target type no longer matches current detection evidence",
-                409,
-            )
-
-        project = find_project_by_id(db, project_id)
-        if project is None:
-            raise AppError(
-                "RESOURCE_NOT_FOUND",
-                f"Project not found: {project_id}",
-                404,
-            )
-        defaults = TARGET_TYPE_DEFAULTS[target_type]
-        configs = db.scalars(
-            select(ProjectTargetConfig).where(
-                ProjectTargetConfig.project_id == project.id
-            )
-        ).all()
-        selected = next(
-            (
-                config
-                for config in configs
-                if config.target_type == target_type
-            ),
-            None,
-        )
-        now = datetime.now()
-        binding = db.get(ProjectReviewBinding, project_id)
-        profile_code = binding.profile_code if binding is not None else defaults["profileCode"]
-        provider_code = binding.provider_code if binding is not None else None
-        if selected is None:
-            selected = ProjectTargetConfig(
-                project_id=project.id,
-                target_type=target_type,
-                template_code=defaults["templateCode"],
-                code_quality_profile_code=profile_code,
-                provider_code=provider_code,
-                path_patterns=json.dumps(
-                    defaults["pathPatterns"],
-                    ensure_ascii=False,
-                ),
-                reminder_card_enabled=bool(defaults["reminderCardEnabled"]),
-                enabled=True,
-                description="恢复自动识别的端类型配置",
-                created_at=now,
-                updated_at=now,
-            )
-            db.add(selected)
-            configs.append(selected)
-        else:
-            selected.code_quality_profile_code = profile_code
-            selected.provider_code = provider_code
-            selected.path_patterns = json.dumps(
-                defaults["pathPatterns"],
-                ensure_ascii=False,
-            )
-            selected.description = "恢复自动识别的端类型配置"
-            selected.updated_at = now
-        for config in configs:
-            config.enabled = config is selected
-            config.updated_at = now
-
-        _set_project_target_type(db, project, target_type)
-        project.default_template_code = selected.template_code
-        project.default_code_quality_profile_code = profile_code
-        project.default_code_quality_provider_code = provider_code
-        project.updated_at = now
-        settings = _get_or_create_project_review_settings(db, project)
-        db.commit()
-        return {
-            "projectId": int(project.id),
-            "appliedTargetType": target_type,
-            "evidenceVersion": preview["evidenceVersion"],
-            "configuration": _project_configuration_to_dict(
-                db,
-                project,
-                settings,
-            ),
-        }
-    except Exception:
-        db.rollback()
-        raise
-
-
 def _target_configuration_defaults(target_type: str) -> dict[str, Any]:
     normalized_target_type = normalize_target_type(target_type)
     defaults = TARGET_TYPE_DEFAULTS.get(
@@ -1503,50 +967,6 @@ def _target_configuration_defaults(target_type: str) -> dict[str, Any]:
         "pathPatterns": list(defaults["pathPatterns"]),
         "reminderCardEnabled": bool(defaults["reminderCardEnabled"]),
     }
-
-
-def _project_target_detection_state(
-    project: Project,
-) -> tuple[dict[str, Any], list[str], str]:
-    detection = read_json(project.target_detection_json, None)
-    if not isinstance(detection, dict):
-        raise AppError(
-            "PROJECT_TARGET_DETECTION_UNAVAILABLE",
-            "Project target detection evidence is unavailable",
-            409,
-        )
-    evidences = [
-        item
-        for item in detection.get("evidences") or []
-        if isinstance(item, dict)
-    ]
-    detected_target_types = []
-    for value in detection.get("targetTypes") or []:
-        normalized = str(value or "").strip().upper().replace("-", "_")
-        if (
-            normalized in TARGET_TYPE_DEFAULTS
-            and normalized not in detected_target_types
-        ):
-            detected_target_types.append(normalized)
-    if not evidences or not detected_target_types:
-        raise AppError(
-            "PROJECT_TARGET_DETECTION_UNAVAILABLE",
-            "Project target detection evidence is incomplete",
-            409,
-        )
-    canonical = json.dumps(
-        detection,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    evidence_version = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    normalized_detection = {
-        **detection,
-        "evidences": evidences,
-        "targetTypes": detected_target_types,
-    }
-    return normalized_detection, detected_target_types, evidence_version
 
 
 def _validate_project_configuration(
@@ -1570,7 +990,6 @@ def _validate_project_configuration(
                 f"Code quality review profile is unavailable: {profile_code}",
                 400,
             )
-    _normalize_path_patterns(target_request.get("pathPatterns"))
     provider_codes = {
         value.upper()
         for value in [_blank_to_none(target_request.get("providerCode"))]
@@ -1689,17 +1108,6 @@ def _replace_project_notification_webhooks(
     db.flush()
 
 
-def _normalize_path_patterns(value: Any) -> list[str]:
-    patterns = []
-    for item in value if isinstance(value, list) else []:
-        pattern = str(item or "").strip()
-        if pattern and pattern not in patterns:
-            patterns.append(pattern)
-    if not patterns:
-        raise AppError("VALIDATION_ERROR", "pathPatterns must contain at least one pattern", 400)
-    return patterns
-
-
 def _default_target_config_response(project: Project) -> dict:
     target_type = effective_project_target_type(project)
     defaults = TARGET_TYPE_DEFAULTS.get(target_type, TARGET_TYPE_DEFAULTS["GENERAL"])
@@ -1726,92 +1134,6 @@ def normalize_target_type(value: str | None) -> str:
     return normalized if normalized in TARGET_TYPE_DEFAULTS else "GENERAL"
 
 
-def _match_target_types(configs: list[ProjectTargetConfig], changed_files: list[dict]) -> list[str]:
-    paths = [str(file.get("path") or file.get("newPath") or file.get("oldPath") or "") for file in changed_files if isinstance(file, dict)]
-    matched: list[str] = []
-    for config in configs:
-        patterns = read_json_array(config.path_patterns)
-        if any(_path_matches(path, pattern) for path in paths for pattern in patterns):
-            matched.append(config.target_type)
-    return matched
-
-
-def detect_project_target_types(db: Session, changed_files: list[dict[str, Any]]) -> dict:
-    evidences: list[dict[str, str]] = []
-    matched: list[str] = []
-    paths = [
-        str(file.get("path") or file.get("newPath") or file.get("oldPath") or "")
-        for file in changed_files
-        if isinstance(file, dict)
-    ]
-    mappings = db.scalars(
-        select(TargetTypePathMapping)
-        .where(TargetTypePathMapping.enabled.is_(True))
-        .where(TargetTypePathMapping.target_type.in_(PATH_MAPPING_TARGET_TYPES))
-        .order_by(TargetTypePathMapping.sort_order.asc(), TargetTypePathMapping.id.asc())
-    ).all()
-    for mapping in mappings:
-        target_type = mapping.target_type
-        patterns = read_json_array(mapping.path_patterns)
-        for path in paths:
-            matched_pattern = next((pattern for pattern in patterns if _path_matches(path, pattern)), None)
-            if not matched_pattern:
-                continue
-            _append_unique_target(matched, target_type)
-            _append_target_detection_evidence(
-                evidences,
-                target_type=target_type,
-                source="PATH_MAPPING",
-                value=path,
-                pattern=matched_pattern,
-                reason=f"{path} matches path mapping {matched_pattern}",
-            )
-            break
-    if not matched:
-        matched = ["GENERAL"]
-        evidences.append(
-            {
-                "targetType": "GENERAL",
-                "source": "FALLBACK",
-                "value": "",
-                "pattern": "no path mapping matched",
-                "reason": "no target type path mapping matched; fallback to GENERAL",
-            }
-        )
-    return {
-        "targetTypes": matched,
-        "evidences": evidences,
-        "updatedAt": datetime.now().isoformat(timespec="seconds"),
-    }
-
-
-def _append_target_detection_evidence(
-    evidences: list[dict[str, str]],
-    *,
-    target_type: str,
-    source: str,
-    value: str,
-    pattern: str,
-    reason: str,
-) -> None:
-    if any(
-        item.get("targetType") == target_type
-        and item.get("value") == value
-        and item.get("pattern") == pattern
-        for item in evidences
-    ):
-        return
-    evidences.append(
-        {
-            "targetType": target_type,
-            "source": source,
-            "value": value,
-            "pattern": pattern,
-            "reason": reason,
-        }
-    )
-
-
 def make_ai_review_model_key(provider_code: str, model_name: str | None, index: int = 0) -> str:
     provider_part = _slug(provider_code or "provider")
     model_part = _slug(model_name or "default")
@@ -1826,19 +1148,6 @@ def _slug(value: str | None) -> str:
     text_value = str(value or "").strip().lower()
     text_value = re.sub(r"[^a-z0-9]+", "-", text_value).strip("-")
     return text_value or "default"
-
-
-def _path_matches(path: str, pattern: str) -> bool:
-    normalized_path = path.replace("\\", "/")
-    normalized_pattern = str(pattern or "").replace("\\", "/")
-    return fnmatchcase(normalized_path, normalized_pattern)
-
-
-def _set_project_target_type(db: Session, project: Project, target_type: str) -> None:
-    normalized = normalize_target_type(target_type)
-    project.target_type = normalized
-    project.updated_at = datetime.now()
-    db.flush()
 
 
 def _blank_to_none(value) -> str | None:
@@ -1882,63 +1191,3 @@ def _int_or_default(value: Any, field: str) -> int:
         return int(value)
     except (TypeError, ValueError):
         return int(DEFAULT_PUSH_REVIEW_POLICY[field])
-
-
-def _store_target_detection(project: Project, detection: dict) -> None:
-    project.detected_target_types = json.dumps(detection.get("targetTypes") or [], ensure_ascii=False)
-    project.target_detection_json = json.dumps(detection, ensure_ascii=False)
-
-
-def _create_detected_target_configs(db: Session, project: Project, detected_types: list[str]) -> None:
-    single_target = len(detected_types) == 1
-    now = datetime.now()
-    for target_type in detected_types:
-        normalized = normalize_target_type(target_type)
-        defaults = TARGET_TYPE_DEFAULTS.get(normalized, TARGET_TYPE_DEFAULTS["GENERAL"])
-        db.add(
-            ProjectTargetConfig(
-                project_id=project.id,
-                target_type=normalized,
-                template_code=defaults["templateCode"],
-                code_quality_profile_code=(
-                    FILE_REVIEW_PROFILE_CODE
-                    if project.default_code_quality_profile_code == FILE_REVIEW_PROFILE_CODE
-                    else defaults["profileCode"]
-                ),
-                provider_code=project.default_code_quality_provider_code,
-                path_patterns=json.dumps(["**/*"] if single_target else defaults["pathPatterns"], ensure_ascii=False),
-                reminder_card_enabled=bool(defaults["reminderCardEnabled"]),
-                enabled=True,
-                description="路径映射创建的端类型配置",
-                created_at=now,
-                updated_at=now,
-            )
-        )
-    db.flush()
-
-
-def _create_manual_target_config(db: Session, project: Project, target_type: str) -> None:
-    now = datetime.now()
-    normalized = normalize_target_type(target_type)
-    defaults = TARGET_TYPE_DEFAULTS.get(normalized, TARGET_TYPE_DEFAULTS["GENERAL"])
-    db.add(
-        ProjectTargetConfig(
-            project_id=project.id,
-            target_type=normalized,
-            template_code=defaults["templateCode"],
-            code_quality_profile_code=project.default_code_quality_profile_code,
-            provider_code=project.default_code_quality_provider_code,
-            path_patterns=json.dumps(defaults["pathPatterns"], ensure_ascii=False),
-            reminder_card_enabled=bool(defaults["reminderCardEnabled"]),
-            enabled=True,
-            description="手动预创建的端类型配置",
-            created_at=now,
-            updated_at=now,
-        )
-    )
-    db.flush()
-
-
-def _append_unique_target(targets: list[str], target_type: str) -> None:
-    if target_type not in targets:
-        targets.append(target_type)

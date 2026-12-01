@@ -6,8 +6,7 @@ import {
 
 import {
   projectDisplayName,
-  projectRepositoryUrl,
-  targetTypeMeta
+  projectRepositoryUrl
 } from './projectConfigurationModel.js';
 
 const { Text } = Typography;
@@ -87,15 +86,6 @@ export default function ProjectConfigurationTable({
             ) : <Text strong>{displayName}</Text>}
           </div>
         );
-      }
-    },
-    {
-      title: '端类型',
-      dataIndex: 'targetType',
-      width: 105,
-      render: value => {
-        const meta = targetTypeMeta(value);
-        return <Tag color={meta.color}>{meta.label}</Tag>;
       }
     },
     {

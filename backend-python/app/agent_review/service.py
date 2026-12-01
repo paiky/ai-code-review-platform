@@ -200,9 +200,8 @@ def require_agent_review(
 ) -> None:
     policy = get_project_review_policy(db, project)
     _LOGGER.info(
-        "Agent review engine policy projectId=%s targetType=%s source=%s",
+        "Agent review engine policy projectId=%s source=%s",
         project.id,
-        project.target_type,
         policy.get("source"),
     )
 

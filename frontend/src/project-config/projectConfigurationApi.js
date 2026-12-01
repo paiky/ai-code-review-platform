@@ -13,7 +13,6 @@ function queryString(params) {
 export function fetchProjects(filters, pagination) {
   return fetchApi(`/api/projects${queryString({
     keyword: filters.keyword?.trim(),
-    targetType: filters.targetType,
     notificationStatus: filters.notificationStatus,
     reviewStatus: filters.reviewStatus,
     pageNo: pagination.pageNo,
@@ -27,21 +26,6 @@ export function fetchProjectConfiguration(projectId) {
 
 export function saveProjectConfiguration(projectId, payload) {
   return fetchApi(`/api/projects/${projectId}/configuration`, {
-    method: 'PUT',
-    body: JSON.stringify(payload)
-  });
-}
-
-export function fetchProjectConfigurationDefaults(targetType) {
-  return fetchApi(`/api/projects/configuration-defaults${queryString({ targetType })}`);
-}
-
-export function fetchTargetDetectionPreview(projectId) {
-  return fetchApi(`/api/projects/${projectId}/target-type-auto-detection/preview`);
-}
-
-export function applyTargetDetection(projectId, payload) {
-  return fetchApi(`/api/projects/${projectId}/target-type-auto-detection`, {
     method: 'PUT',
     body: JSON.stringify(payload)
   });
@@ -94,17 +78,6 @@ export function saveBatchNotificationWebhooks(payload) {
   return fetchApi('/api/projects/notification-webhooks/batch', {
     method: 'PUT',
     body: JSON.stringify(payload)
-  });
-}
-
-export function fetchTargetPathMappings() {
-  return fetchApi('/api/target-type-path-mappings');
-}
-
-export function saveTargetPathMappings(items) {
-  return fetchApi('/api/target-type-path-mappings', {
-    method: 'PUT',
-    body: JSON.stringify({ items })
   });
 }
 

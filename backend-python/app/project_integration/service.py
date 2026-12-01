@@ -17,9 +17,7 @@ from app.project_integration import gitlab_client
 from app.project_integration.models import GitLabMergeRequestEvent, GitLabPushEvent
 from app.project_integration.repository import (
     get_project_push_policy,
-    resolve_project_review_profile_code,
-    resolve_project_target_config,
-    update_project_target_detection,
+    project_review_binding,
     upsert_gitlab_project,
 )
 from app.review_record.repository import (
@@ -101,12 +99,6 @@ def handle_merge_request_webhook(
         event["gitProjectId"],
         event["projectName"],
         event["repositoryUrl"],
-        event["changedFilesSummary"].get("files", []),
-    )
-    target_config = resolve_project_target_config(
-        db,
-        project,
-        event["changedFilesSummary"].get("files", []),
     )
     task = create_review_task(
         db,
@@ -121,10 +113,8 @@ def handle_merge_request_webhook(
         after_sha=event["headSha"],
         author_name=event["authorName"],
         author_username=event["authorUsername"],
-        template_code=target_config["templateCode"],
-        target_type=target_config["targetType"],
-        target_types=target_config["targetTypes"],
-        code_quality_profile_code=target_config["profileCode"],
+        template_code=project.default_template_code,
+        code_quality_profile_code=project_review_binding(db, project.id).profile_code,
     )
     now = datetime.now()
     mr_record = GitLabMergeRequestEvent(
@@ -152,12 +142,6 @@ def handle_merge_request_webhook(
             )
             mr_record.changed_files_summary = json.dumps(
                 event["changedFilesSummary"], ensure_ascii=False
-            )
-            update_project_target_detection(
-                db,
-                project,
-                event["projectName"],
-                event["changedFilesSummary"].get("files", []),
             )
         result = _process_task(
             db, task, event["changedFilesSummary"].get("files", []), None,
@@ -195,13 +179,11 @@ def handle_push_webhook(db: Session, payload: dict[str, Any]) -> dict:
     repository_url = project.get("web_url") or (payload.get("repository") or {}).get("homepage") or (payload.get("repository") or {}).get("git_http_url")
     event = _parse_push_event(payload, git_project_id, project_name, repository_url)
     skip_new_branch_without_diff = _should_skip_new_branch_push_without_diff(event["changedFilesSummary"])
-    files_for_project_detection = [] if skip_new_branch_without_diff else event["changedFilesSummary"].get("files", [])
     project_record = upsert_gitlab_project(
         db,
         git_project_id,
         project_name,
         event["repositoryUrl"],
-        files_for_project_detection,
     )
     branch_gate = _push_webhook_branch_gate(db, project_record, event["branchName"])
     if not branch_gate["allowed"]:
@@ -244,17 +226,6 @@ def handle_push_webhook(db: Session, payload: dict[str, Any]) -> dict:
                 "gitlab_compare_api",
                 commit_count=_push_payload_commit_count(payload),
             )
-            project_record = update_project_target_detection(
-                db,
-                project_record,
-                project_name,
-                event["changedFilesSummary"].get("files", []),
-            )
-        target_config = resolve_project_target_config(
-            db,
-            project_record,
-            event["changedFilesSummary"].get("files", []),
-        )
         task = create_review_task(
             db,
             project_id=project_record.id,
@@ -268,10 +239,8 @@ def handle_push_webhook(db: Session, payload: dict[str, Any]) -> dict:
             after_sha=event["afterSha"],
             author_name=event["authorName"],
             author_username=event["authorUsername"],
-            template_code=target_config["templateCode"],
-            target_type=target_config["targetType"],
-            target_types=target_config["targetTypes"],
-            code_quality_profile_code=target_config["profileCode"],
+            template_code=project_record.default_template_code,
+            code_quality_profile_code=branch_gate["profileCode"],
         )
         now = datetime.now()
         push_record = GitLabPushEvent(
@@ -317,11 +286,6 @@ def _process_task(
     trusted_auto_fix_ingress: bool = False,
 ) -> dict:
     project = task_project(db, task.project_id)
-    target_config = resolve_project_target_config(db, project, changed_files)
-    task.target_type = target_config["targetType"]
-    task.target_types_json = json.dumps(target_config["targetTypes"], ensure_ascii=False)
-    task.template_code = target_config["templateCode"]
-    task.code_quality_profile_code = target_config["profileCode"]
     analysis = summarize_changes_without_rule_matching(changed_files, diff_text)
     result = save_change_analysis(db, task=task, analysis=analysis)
     mark_task_success(task, result.rule_risk_level)
@@ -353,6 +317,7 @@ def process_existing_review_task(
     changed_files: list[dict[str, Any]],
     diff_text: str | None = None,
 ) -> dict:
+    task.code_quality_profile_code = project_review_binding(db, task.project_id).profile_code
     return _process_task(db, task, changed_files, diff_text)
 
 
@@ -485,9 +450,8 @@ def _push_webhook_branch_gate(db: Session, project_record, branch_name: str | No
     patterns = push_policy["pushBranchPatterns"]
     allowed = _branch_matches(branch_name, patterns)
     _LOGGER.info(
-        "Project Push branch gate projectId=%s targetType=%s branch=%s allowed=%s source=%s patterns=%s",
+        "Project Push branch gate projectId=%s branch=%s allowed=%s source=%s patterns=%s",
         project_record.id,
-        project_record.target_type,
         branch_name,
         allowed,
         push_policy.get("source"),
@@ -495,7 +459,7 @@ def _push_webhook_branch_gate(db: Session, project_record, branch_name: str | No
     )
     return {
         "allowed": allowed,
-        "profileCode": resolve_project_review_profile_code(db, project_record, None),
+        "profileCode": project_review_binding(db, project_record.id).profile_code,
         "patterns": patterns,
         "pushPolicy": push_policy,
     }

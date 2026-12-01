@@ -3,7 +3,6 @@ import {
   Alert,
   Button,
   Collapse,
-  Descriptions,
   Divider,
   Drawer,
   InputNumber,
@@ -14,31 +13,23 @@ import {
   Spin,
   Switch,
   Tag,
-  Tooltip,
   Typography
 } from 'antd';
 import {
   PlusOutlined,
-  ReloadOutlined,
   RobotOutlined,
   ThunderboltOutlined
 } from '@ant-design/icons';
 
 import {
-  applyTargetDetection,
   fetchNotificationWebhooks,
   fetchProjectConfiguration,
-  fetchProjectConfigurationDefaults,
   fetchReviewProfiles,
-  fetchTargetDetectionPreview,
   saveProjectConfiguration
 } from './projectConfigurationApi.js';
 import {
-  applyProjectEditorDefaults,
   configurationFingerprint,
   normalizeProjectConfiguration,
-  TARGET_TYPE_OPTIONS,
-  targetTypeMeta,
   webhookTestMeta
 } from './projectConfigurationModel.js';
 import WebhookEditorModal from './WebhookEditorModal.jsx';
@@ -62,12 +53,6 @@ function SectionHeader({ icon, title, description }) {
   );
 }
 
-function ChangeValue({ value }) {
-  if (Array.isArray(value)) return <Text>{value.join('、') || '无'}</Text>;
-  if (typeof value === 'boolean') return <Text>{value ? '开启' : '关闭'}</Text>;
-  return <Text>{value ?? '无'}</Text>;
-}
-
 export default function ProjectConfigurationDrawer({
   open,
   project,
@@ -83,13 +68,8 @@ export default function ProjectConfigurationDrawer({
   const [baseline, setBaseline] = useState('');
   const [profiles, setProfiles] = useState([]);
   const [webhooks, setWebhooks] = useState([]);
-  const [targetChange, setTargetChange] = useState(null);
-  const [defaultLoading, setDefaultLoading] = useState(false);
   const [webhookEditorOpen, setWebhookEditorOpen] = useState(false);
   const [webhookEditorDirty, setWebhookEditorDirty] = useState(false);
-  const [detectionPreview, setDetectionPreview] = useState(null);
-  const [detectionLoading, setDetectionLoading] = useState(false);
-  const [detectionApplying, setDetectionApplying] = useState(false);
   const [memoryConflict, setMemoryConflict] = useState(false);
   const [memoryLoading, setMemoryLoading] = useState(false);
 
@@ -109,21 +89,16 @@ export default function ProjectConfigurationDrawer({
     let active = true;
     setLoading(true);
     setError(null);
-    setTargetChange(null);
-    setDetectionPreview(null);
     setMemoryConflict(false);
-    const configurationRequest = fetchProjectConfiguration(project.id);
     Promise.all([
-      configurationRequest,
-      configurationRequest.then(configuration => fetchProjectConfigurationDefaults(configuration.targetType)),
+      fetchProjectConfiguration(project.id),
       fetchReviewProfiles(),
       fetchNotificationWebhooks({}, { pageNo: 1, pageSize: 100 })
     ])
-      .then(([configuration, defaults, profileData, webhookData]) => {
+      .then(([configuration, profileData, webhookData]) => {
         if (!active) return;
         const normalized = normalizeProjectConfiguration(configuration);
-        const managed = applyProjectEditorDefaults(normalized, defaults);
-        setDraft(managed);
+        setDraft(normalized);
         setBaseline(configurationFingerprint(normalized));
         setProfiles(listItems(profileData));
         setWebhooks(listItems(webhookData));
@@ -148,41 +123,10 @@ export default function ProjectConfigurationDrawer({
   }, [draft?.profileCode, profiles]);
 
   const updateDraft = (field, value) => setDraft(current => ({ ...current, [field]: value }));
-  const updateTargetConfig = (field, value) => setDraft(current => ({
-    ...current,
-    targetConfig: { ...current.targetConfig, [field]: value }
-  }));
   const updateReviewSettings = (field, value) => setDraft(current => ({
     ...current,
     reviewSettings: { ...current.reviewSettings, [field]: value }
   }));
-
-  const changeTargetType = async targetType => {
-    if (targetType === draft?.targetType) return;
-    setDefaultLoading(true);
-    setError(null);
-    try {
-      const defaults = await fetchProjectConfigurationDefaults(targetType);
-      const nextTargetConfig = {
-        codeQualityProfileCode: draft.profileCode,
-        providerCode: defaults.targetConfig.providerCode || null,
-        pathPatterns: defaults.targetConfig.pathPatterns || ['**/*']
-      };
-      setTargetChange({
-        beforeType: draft.targetType,
-        afterType: targetType
-      });
-      setDraft(current => ({
-        ...current,
-        targetType,
-        targetConfig: nextTargetConfig
-      }));
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setDefaultLoading(false);
-    }
-  };
 
   const requestClose = () => {
     if (saving || memoryLoading) return;
@@ -197,17 +141,12 @@ export default function ProjectConfigurationDrawer({
 
   const save = async () => {
     if (saving || memoryLoading || memoryConflict) return;
-    if (!draft.targetConfig.pathPatterns?.length) {
-      setError('至少保留一条项目路径规则');
-      return;
-    }
     setSaving(true);
     setError(null);
     try {
       const saved = await saveProjectConfiguration(project.id, {
         ...draft,
         aiReviewModels: undefined,
-        targetConfig: { ...draft.targetConfig, codeQualityProfileCode: draft.profileCode, providerCode: undefined },
         autoFixEditable: undefined,
         reviewSettings: {
           ...draft.reviewSettings,
@@ -221,7 +160,6 @@ export default function ProjectConfigurationDrawer({
       const normalized = normalizeProjectConfiguration(saved);
       setDraft(normalized);
       setBaseline(configurationFingerprint(normalized));
-      setTargetChange(null);
       messageApi.success('项目配置已保存');
       onSaved?.(saved);
     } catch (err) {
@@ -243,44 +181,6 @@ export default function ProjectConfigurationDrawer({
       setError(err.message);
     } finally {
       setMemoryLoading(false);
-    }
-  };
-
-  const previewDetection = async () => {
-    setDetectionLoading(true);
-    setError(null);
-    try {
-      setDetectionPreview(await fetchTargetDetectionPreview(project.id));
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setDetectionLoading(false);
-    }
-  };
-
-  const applyDetection = async () => {
-    if (!detectionPreview) return;
-    setDetectionApplying(true);
-    try {
-      const result = await applyTargetDetection(project.id, {
-        targetType: detectionPreview.detectedTargetType,
-        evidenceVersion: detectionPreview.evidenceVersion
-      });
-      const normalized = normalizeProjectConfiguration(result.configuration);
-      const managed = applyProjectEditorDefaults(normalized, {
-        targetConfig: normalized.targetConfig
-      });
-      setDraft(managed);
-      setBaseline(configurationFingerprint(normalized));
-      setTargetChange(null);
-      setDetectionPreview(null);
-      messageApi.success('已恢复端类型自动识别结果');
-      onSaved?.(result.configuration);
-    } catch (err) {
-      setError(err.message);
-      setDetectionPreview(null);
-    } finally {
-      setDetectionApplying(false);
     }
   };
 
@@ -315,17 +215,6 @@ export default function ProjectConfigurationDrawer({
             {draft && (
               <>
                 <section className="project-config-drawer-section">
-                  <div className="project-config-form-grid">
-                    <label className="project-config-field">
-                      <Text strong>端类型</Text>
-                      <Select
-                        value={draft.targetType}
-                        loading={defaultLoading}
-                        options={TARGET_TYPE_OPTIONS}
-                        onChange={changeTargetType}
-                      />
-                    </label>
-                  </div>
                   <label className="project-config-field">
                     <Text strong>AI Review Profile</Text>
                     <Select
@@ -335,15 +224,6 @@ export default function ProjectConfigurationDrawer({
                       options={profileOptions}
                       placeholder="当前项目未配置 Review Profile"
                       onChange={value => updateDraft('profileCode', value || null)}
-                    />
-                  </label>
-                  <label className="project-config-field">
-                    <Text strong>项目路径规则</Text>
-                    <Select
-                      mode="tags"
-                      value={draft.targetConfig.pathPatterns}
-                      placeholder="输入路径规则后回车"
-                      onChange={value => updateTargetConfig('pathPatterns', value)}
                     />
                   </label>
                   <div className="project-config-switch-field">
@@ -358,23 +238,6 @@ export default function ProjectConfigurationDrawer({
                   {!draft.memorySettings?.schemaReady && <Alert type="warning" title="记忆设置尚未就绪，请更新后端并完成数据库迁移。" />}
                   {memoryConflict && <Alert type="warning" title="记忆设置已变化，当前选择已保留"
                     action={<Button loading={memoryLoading} onClick={refreshMemorySettings}>读取最新记忆设置并保留选择</Button>} />}
-                  {targetChange && (
-                    <Alert
-                      type="warning"
-                      showIcon
-                      title="端类型和路径规则将在保存后更新"
-                      description={(
-                        <Descriptions size="small" column={1} className="project-config-change-list">
-                          <Descriptions.Item label="端类型">
-                            {targetTypeMeta(targetChange.beforeType).label} → {targetTypeMeta(targetChange.afterType).label}
-                          </Descriptions.Item>
-                        </Descriptions>
-                      )}
-                    />
-                  )}
-                  <Button icon={<ReloadOutlined />} loading={detectionLoading} onClick={previewDetection}>
-                    恢复自动识别
-                  </Button>
                 </section>
 
                 <Divider />
@@ -517,45 +380,6 @@ export default function ProjectConfigurationDrawer({
         }}
       />
 
-      <Modal
-        open={Boolean(detectionPreview)}
-        title="恢复端类型自动识别"
-        width={600}
-        onCancel={() => setDetectionPreview(null)}
-        footer={(
-          <Space>
-            <Button onClick={() => setDetectionPreview(null)}>取消</Button>
-            <Button type="primary" loading={detectionApplying} onClick={applyDetection}>
-              应用识别结果
-            </Button>
-          </Space>
-        )}
-      >
-        {detectionPreview && (
-          <div className="project-config-form-stack">
-            <Alert
-              type="warning"
-              showIcon
-              title={`将采用 ${targetTypeMeta(detectionPreview.detectedTargetType).label}`}
-              description={`当前端类型为 ${targetTypeMeta(detectionPreview.currentTargetType).label}，识别证据变化后需要重新预览。`}
-            />
-            <div>
-              <Text strong>全部候选：</Text>
-              <Space wrap>{detectionPreview.detectedTargetTypes.map(item => <Tag key={item}>{targetTypeMeta(item).label}</Tag>)}</Space>
-            </div>
-            <Descriptions size="small" column={1} bordered>
-              {(detectionPreview.changes || []).map(change => (
-                <Descriptions.Item key={change.field} label={change.field}>
-                  <ChangeValue value={change.before} /> → <ChangeValue value={change.after} />
-                </Descriptions.Item>
-              ))}
-            </Descriptions>
-            <Tooltip title={detectionPreview.evidenceVersion}>
-              <Text type="secondary">证据版本：{detectionPreview.evidenceVersion.slice(0, 12)}...</Text>
-            </Tooltip>
-          </div>
-        )}
-      </Modal>
     </>
   );
 }

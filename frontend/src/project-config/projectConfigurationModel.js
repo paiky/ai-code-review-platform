@@ -7,18 +7,8 @@ export const TARGET_TYPE_OPTIONS = Object.freeze([
   { value: 'GENERAL', label: '通用', color: 'default' }
 ]);
 
-export const DEFAULT_TARGET_PATHS = Object.freeze({
-  BACKEND: ['src/main/java/**', 'src/main/resources/**', 'backend-python/**', 'backend/**', 'pom.xml'],
-  WEB_PC: ['frontend/**', 'web/**', 'src/**/*.tsx', 'src/**/*.jsx', 'src/**/*.vue', 'package.json'],
-  APP_IOS: ['ios/**', '**/*.swift', '**/*.m', '**/*.mm', 'Podfile'],
-  APP_ANDROID: ['android/**', '**/*.kt', '**/*.kts', '**/*.gradle', 'build.gradle'],
-  APP_CROSS_PLATFORM: ['flutter/**', '**/*.dart', 'pubspec.yaml', 'rn/**', 'miniapp/**'],
-  GENERAL: ['**/*']
-});
-
 export const EMPTY_PROJECT_FILTERS = Object.freeze({
   keyword: '',
-  targetType: undefined,
   notificationStatus: undefined,
   reviewStatus: undefined
 });
@@ -28,14 +18,6 @@ export const EMPTY_WEBHOOK_FILTERS = Object.freeze({
   status: undefined,
   lastTestStatus: undefined
 });
-
-export function targetTypeMeta(targetType) {
-  return TARGET_TYPE_OPTIONS.find(item => item.value === targetType) || {
-    value: targetType || 'GENERAL',
-    label: targetType || '通用',
-    color: 'default'
-  };
-}
 
 export function projectDisplayName(project) {
   const raw = String(project?.name || '').trim();
@@ -68,16 +50,8 @@ export function normalizeProjectConfiguration(configuration) {
   const targetConfig = configuration?.targetConfig || {};
   const reviewSettings = configuration?.reviewSettings || {};
   return {
-    targetType: configuration?.targetType || 'GENERAL',
     profileCode: configuration && 'profileCode' in configuration
       ? configuration.profileCode : targetConfig.codeQualityProfileCode || null,
-    targetConfig: {
-      codeQualityProfileCode: targetConfig.codeQualityProfileCode || null,
-      providerCode: targetConfig.providerCode || null,
-      pathPatterns: Array.isArray(targetConfig.pathPatterns) && targetConfig.pathPatterns.length
-        ? targetConfig.pathPatterns
-        : ['**/*']
-    },
     aiReviewModels: Array.isArray(configuration?.aiReviewModels)
       ? configuration.aiReviewModels.map((item, index) => ({
         reviewKey: item.reviewKey || `${String(item.providerCode || 'provider').toLowerCase()}-${index + 1}`,
@@ -109,21 +83,6 @@ export function normalizeProjectConfiguration(configuration) {
       schemaReady: configuration.memorySettings.schemaReady === true
     } : null,
     webhookIds: Array.isArray(configuration?.webhookIds) ? configuration.webhookIds.map(Number) : []
-  };
-}
-
-export function applyProjectEditorDefaults(configuration, defaultsResponse) {
-  const normalized = normalizeProjectConfiguration(configuration);
-  const defaults = defaultsResponse?.targetConfig || {};
-  const defaultPaths = Array.isArray(defaults.pathPatterns) && defaults.pathPatterns.length
-    ? defaults.pathPatterns
-    : normalized.targetConfig.pathPatterns;
-  return {
-    ...normalized,
-    targetConfig: {
-      ...normalized.targetConfig,
-      pathPatterns: [...defaultPaths]
-    }
   };
 }
 
