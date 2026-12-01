@@ -15,6 +15,7 @@ from app.core.json_utils import read_json, read_json_array
 from app.project_integration.models import (
     Project,
     ProjectAiReviewModel,
+    ProjectReviewBinding,
     ProjectReviewSettings,
     ProjectTargetConfig,
     TargetTypePathMapping,
@@ -372,8 +373,11 @@ def _project_list_items(db: Session, projects: list[Project]) -> list[dict[str, 
             (relation, webhook)
         )
 
+    bindings = {binding.project_id: binding for binding in db.scalars(
+        select(ProjectReviewBinding).where(ProjectReviewBinding.project_id.in_(project_ids))
+    )}
     profile_code_by_project = {
-        int(project.id): _project_list_profile_code(
+        int(project.id): bindings[project.id].profile_code if project.id in bindings else _project_list_profile_code(
             project,
             config_by_project.get(int(project.id)),
         )
@@ -405,7 +409,7 @@ def _project_list_items(db: Session, projects: list[Project]) -> list[dict[str, 
     )
     provider_codes = {
         str(config.provider_code).upper()
-        for config in configs
+        for config in [*configs, *bindings.values()]
         if _blank_to_none(config.provider_code)
     }
     provider_codes.update(
@@ -445,7 +449,7 @@ def _project_list_items(db: Session, projects: list[Project]) -> list[dict[str, 
             and profile.status == "ENABLED"
         )
         review_model_names = _project_review_model_names(
-            config,
+            bindings.get(project_id) or config,
             models_by_project.get(project_id, []),
             profile,
             default_provider_code,
@@ -497,7 +501,7 @@ def _project_list_profile_code(
 
 
 def _project_review_model_names(
-    config: ProjectTargetConfig | None,
+    config: ProjectTargetConfig | ProjectReviewBinding | None,
     project_models: list[ProjectAiReviewModel],
     profile,
     default_provider_code: str | None,
@@ -611,7 +615,7 @@ def create_project(db: Session, request: dict) -> dict:
         default_template_code=request.get("defaultTemplateCode") or defaults["templateCode"],
         default_code_quality_profile_code=(
             request.get("defaultCodeQualityProfileCode")
-            or (defaults["profileCode"] if requested_target else FILE_REVIEW_PROFILE_CODE)
+            or FILE_REVIEW_PROFILE_CODE
         ),
         default_code_quality_provider_code=_blank_to_none(request.get("defaultCodeQualityProviderCode")),
         dingtalk_webhook_id=None,
@@ -622,6 +626,10 @@ def create_project(db: Session, request: dict) -> dict:
     )
     db.add(project)
     db.flush()
+    db.add(ProjectReviewBinding(
+        project_id=project.id, profile_code=project.default_code_quality_profile_code,
+        provider_code=project.default_code_quality_provider_code,
+    ))
     _create_default_project_review_settings(db, project)
     if requested_target:
         _create_manual_target_config(db, project, primary)
@@ -685,6 +693,10 @@ def upsert_gitlab_project(
     )
     db.add(project)
     db.flush()
+    db.add(ProjectReviewBinding(
+        project_id=project.id, profile_code=project.default_code_quality_profile_code,
+        provider_code=project.default_code_quality_provider_code,
+    ))
     _create_default_project_review_settings(db, project)
     _create_detected_target_configs(db, project, [primary])
     return project
@@ -947,6 +959,9 @@ def project_review_settings_to_dict(settings: ProjectReviewSettings) -> dict[str
 
 def resolve_project_review_profile_code(db: Session, project: Project, target_type: str | None) -> str | None:
     ensure_project_config_schema(db)
+    binding = db.get(ProjectReviewBinding, project.id)
+    if binding is not None:
+        return binding.profile_code
     normalized_target_type = normalize_target_type(target_type or effective_project_target_type(project))
     config = db.scalars(
         select(ProjectTargetConfig).where(
@@ -1019,6 +1034,12 @@ def upsert_project_target_config(db: Session, project_id: int, target_type: str,
         existing.enabled = existing is config
         existing.updated_at = now
     _set_project_target_type(db, project, normalized)
+    binding = db.get(ProjectReviewBinding, project.id)
+    if binding is not None:
+        if "codeQualityProfileCode" in request:
+            binding.profile_code = _blank_to_none(config.code_quality_profile_code)
+        if "providerCode" in request:
+            binding.provider_code = config.provider_code
     db.commit()
     return target_config_to_dict(config)
 
@@ -1160,7 +1181,9 @@ def update_project_configuration(
 
             update_settings(db, project_id, MemorySettingsUpdate.model_validate(request["memorySettings"]))
         target_type = normalize_target_type(request["targetType"])
-        target_request = request["targetConfig"]
+        target_request = dict(request["targetConfig"])
+        if "profileCode" in request:
+            target_request["codeQualityProfileCode"] = request["profileCode"]
         profile_code = _blank_to_none(target_request.get("codeQualityProfileCode"))
         provider_code = _blank_to_none(target_request.get("providerCode"))
         provider_code = provider_code.upper() if provider_code else None
@@ -1210,6 +1233,13 @@ def update_project_configuration(
             item.enabled = item is config
             item.updated_at = now
         _set_project_target_type(db, project, target_type)
+        binding = db.get(ProjectReviewBinding, project.id)
+        if binding is None:
+            binding = ProjectReviewBinding(project_id=project.id, provider_code=config.provider_code)
+            db.add(binding)
+        binding.profile_code = profile_code
+        if "providerCode" in target_request:
+            binding.provider_code = provider_code
         project.default_template_code = config.template_code
         project.default_code_quality_profile_code = config.code_quality_profile_code
         if "providerCode" in target_request:
@@ -1243,6 +1273,12 @@ def _project_configuration_to_dict(
             ProjectTargetConfig.enabled.is_(True),
         )
     ).first()
+    binding = db.get(ProjectReviewBinding, project.id)
+    target_config = target_config_to_dict(config) if config else _default_target_config_response(project)
+    profile_code = resolve_project_review_profile_code(db, project, target_type)
+    target_config["codeQualityProfileCode"] = profile_code
+    if binding is not None:
+        target_config["providerCode"] = binding.provider_code
     webhook_ids = [
         int(value)
         for value in db.scalars(
@@ -1256,13 +1292,10 @@ def _project_configuration_to_dict(
     ]
     return {
         "projectId": int(project.id),
+        "profileCode": profile_code,
         "targetType": target_type,
         "targetTypes": [target_type],
-        "targetConfig": (
-            target_config_to_dict(config)
-            if config is not None
-            else _default_target_config_response(project)
-        ),
+        "targetConfig": target_config,
         "aiReviewModels": list_project_ai_review_models(db, int(project.id)),
         "autoFixEditable": project_auto_fix_schema_ready(db),
         "reviewSettings": {
@@ -1313,6 +1346,10 @@ def project_target_type_auto_detection_preview(
         else _default_target_config_response(project)
     )
     target_config = _target_configuration_defaults(detected_target_type)
+    binding = db.get(ProjectReviewBinding, project_id)
+    if binding is not None:
+        for response in (current_target_config, target_config):
+            response.update(codeQualityProfileCode=binding.profile_code, providerCode=binding.provider_code)
     changes = []
     for field in (
         "targetType",
@@ -1395,13 +1432,16 @@ def apply_project_target_type_auto_detection(
             None,
         )
         now = datetime.now()
+        binding = db.get(ProjectReviewBinding, project_id)
+        profile_code = binding.profile_code if binding is not None else defaults["profileCode"]
+        provider_code = binding.provider_code if binding is not None else None
         if selected is None:
             selected = ProjectTargetConfig(
                 project_id=project.id,
                 target_type=target_type,
                 template_code=defaults["templateCode"],
-                code_quality_profile_code=defaults["profileCode"],
-                provider_code=None,
+                code_quality_profile_code=profile_code,
+                provider_code=provider_code,
                 path_patterns=json.dumps(
                     defaults["pathPatterns"],
                     ensure_ascii=False,
@@ -1415,8 +1455,8 @@ def apply_project_target_type_auto_detection(
             db.add(selected)
             configs.append(selected)
         else:
-            selected.code_quality_profile_code = defaults["profileCode"]
-            selected.provider_code = None
+            selected.code_quality_profile_code = profile_code
+            selected.provider_code = provider_code
             selected.path_patterns = json.dumps(
                 defaults["pathPatterns"],
                 ensure_ascii=False,
@@ -1429,8 +1469,8 @@ def apply_project_target_type_auto_detection(
 
         _set_project_target_type(db, project, target_type)
         project.default_template_code = selected.template_code
-        project.default_code_quality_profile_code = defaults["profileCode"]
-        project.default_code_quality_provider_code = None
+        project.default_code_quality_profile_code = profile_code
+        project.default_code_quality_provider_code = provider_code
         project.updated_at = now
         settings = _get_or_create_project_review_settings(db, project)
         db.commit()
@@ -1515,19 +1555,16 @@ def _validate_project_configuration(
     model_requests: list[dict[str, Any]],
     webhook_ids: list[int],
 ) -> None:
-    from app.code_quality.models import CodeQualityModelProvider, CodeQualityReviewProfile
+    from app.code_quality.models import CodeQualityModelProvider
+    from app.code_quality.repository import DEFAULT_PROFILE_DEFINITIONS, find_profile_by_code
     from app.notification.models import NotificationWebhook
 
     profile_code = _blank_to_none(target_request.get("codeQualityProfileCode"))
     if profile_code:
-        profile = db.scalars(
-            select(CodeQualityReviewProfile).where(
-                CodeQualityReviewProfile.profile_code == profile_code,
-                CodeQualityReviewProfile.enabled.is_(True),
-                CodeQualityReviewProfile.status == "ENABLED",
-            )
-        ).first()
-        if profile is None:
+        profile = find_profile_by_code(db, profile_code, ensure=False)
+        if profile is None and profile_code in DEFAULT_PROFILE_DEFINITIONS:
+            profile = find_profile_by_code(db, profile_code)
+        if profile is None or not profile.enabled or profile.status != "ENABLED":
             raise AppError(
                 "VALIDATION_ERROR",
                 f"Code quality review profile is unavailable: {profile_code}",
@@ -1889,7 +1926,7 @@ def _create_manual_target_config(db: Session, project: Project, target_type: str
             project_id=project.id,
             target_type=normalized,
             template_code=defaults["templateCode"],
-            code_quality_profile_code=defaults["profileCode"],
+            code_quality_profile_code=project.default_code_quality_profile_code,
             provider_code=project.default_code_quality_provider_code,
             path_patterns=json.dumps(defaults["pathPatterns"], ensure_ascii=False),
             reminder_card_enabled=bool(defaults["reminderCardEnabled"]),

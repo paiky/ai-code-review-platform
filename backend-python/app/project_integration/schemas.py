@@ -71,6 +71,7 @@ class ProjectMemorySettingsUpdateRequest(BaseModel):
 class ProjectConfigurationUpdateRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
+    profile_code: str | None = Field(default=None, alias="profileCode", max_length=64)
     target_type: TargetType = Field(alias="targetType")
     target_config: ProjectTargetConfigUpdateRequest = Field(alias="targetConfig")
     ai_review_models: list[ProjectAiReviewModelUpdateRequest] = Field(default_factory=list, alias="aiReviewModels")

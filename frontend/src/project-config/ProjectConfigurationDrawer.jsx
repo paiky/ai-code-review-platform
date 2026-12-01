@@ -136,7 +136,7 @@ export default function ProjectConfigurationDrawer({
   }, [open, project?.id]);
 
   const profileOptions = useMemo(() => {
-    const current = draft?.targetConfig?.codeQualityProfileCode;
+    const current = draft?.profileCode;
     const rows = profiles.map(profile => ({
       value: profile.profileCode,
       label: profile.profileName || profile.displayName || profile.profileCode
@@ -145,7 +145,7 @@ export default function ProjectConfigurationDrawer({
       rows.unshift({ value: current, label: current });
     }
     return rows;
-  }, [draft?.targetConfig?.codeQualityProfileCode, profiles]);
+  }, [draft?.profileCode, profiles]);
 
   const updateDraft = (field, value) => setDraft(current => ({ ...current, [field]: value }));
   const updateTargetConfig = (field, value) => setDraft(current => ({
@@ -164,15 +164,13 @@ export default function ProjectConfigurationDrawer({
     try {
       const defaults = await fetchProjectConfigurationDefaults(targetType);
       const nextTargetConfig = {
-        codeQualityProfileCode: defaults.targetConfig.codeQualityProfileCode || null,
+        codeQualityProfileCode: draft.profileCode,
         providerCode: defaults.targetConfig.providerCode || null,
         pathPatterns: defaults.targetConfig.pathPatterns || ['**/*']
       };
       setTargetChange({
         beforeType: draft.targetType,
-        afterType: targetType,
-        beforeConfig: draft.targetConfig,
-        afterConfig: nextTargetConfig
+        afterType: targetType
       });
       setDraft(current => ({
         ...current,
@@ -209,7 +207,7 @@ export default function ProjectConfigurationDrawer({
       const saved = await saveProjectConfiguration(project.id, {
         ...draft,
         aiReviewModels: undefined,
-        targetConfig: { ...draft.targetConfig, providerCode: undefined },
+        targetConfig: { ...draft.targetConfig, codeQualityProfileCode: draft.profileCode, providerCode: undefined },
         autoFixEditable: undefined,
         reviewSettings: {
           ...draft.reviewSettings,
@@ -333,10 +331,10 @@ export default function ProjectConfigurationDrawer({
                     <Select
                       allowClear
                       showSearch
-                      value={draft.targetConfig.codeQualityProfileCode || undefined}
+                      value={draft.profileCode || undefined}
                       options={profileOptions}
-                      placeholder="当前端类型未配置默认 Profile"
-                      onChange={value => updateTargetConfig('codeQualityProfileCode', value || null)}
+                      placeholder="当前项目未配置 Review Profile"
+                      onChange={value => updateDraft('profileCode', value || null)}
                     />
                   </label>
                   <label className="project-config-field">
@@ -364,14 +362,11 @@ export default function ProjectConfigurationDrawer({
                     <Alert
                       type="warning"
                       showIcon
-                      title="端类型变化将同时调整以下 Review 配置"
+                      title="端类型和路径规则将在保存后更新"
                       description={(
                         <Descriptions size="small" column={1} className="project-config-change-list">
                           <Descriptions.Item label="端类型">
                             {targetTypeMeta(targetChange.beforeType).label} → {targetTypeMeta(targetChange.afterType).label}
-                          </Descriptions.Item>
-                          <Descriptions.Item label="Profile">
-                            <ChangeValue value={targetChange.beforeConfig.codeQualityProfileCode} /> → <ChangeValue value={targetChange.afterConfig.codeQualityProfileCode} />
                           </Descriptions.Item>
                         </Descriptions>
                       )}

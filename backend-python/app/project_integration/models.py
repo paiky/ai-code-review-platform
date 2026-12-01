@@ -27,6 +27,14 @@ class Project(Base):
     created_at: Mapped[object | None] = mapped_column(DateTime)
     updated_at: Mapped[object | None] = mapped_column(DateTime)
 
+class ProjectReviewBinding(Base):
+    __tablename__ = "project_review_bindings"
+
+    project_id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True, autoincrement=False)
+    profile_code: Mapped[str | None] = mapped_column(String(64))
+    provider_code: Mapped[str | None] = mapped_column(String(64))
+
+
 class TargetTypePathMapping(Base):
     __tablename__ = "target_type_path_mappings"
     __table_args__ = (

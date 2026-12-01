@@ -2041,8 +2041,13 @@ def _save_missing_profile_failure(db: Session, task: ReviewTask, project: Projec
 
 
 def _resolve_provider(db: Session, project: Project, profile, target_type: str | None = None):
+    from app.project_integration.models import ProjectReviewBinding
+
+    binding = db.get(ProjectReviewBinding, project.id)
     provider_code = None
-    if target_type:
+    if binding is not None and (not target_type or target_type == project.target_type):
+        provider_code = binding.provider_code
+    elif target_type:
         from app.project_integration.repository import find_target_config
 
         target_config = find_target_config(db, project.id, target_type)

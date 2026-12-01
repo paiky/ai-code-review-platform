@@ -27,6 +27,7 @@ from app.notification.repository import ensure_webhook_schema
 from app.project_integration.models import (
     Project,
     ProjectAiReviewModel,
+    ProjectReviewBinding,
     ProjectTargetConfig,
 )
 from app.review_feedback.service import ai_finding_fingerprint, attach_ai_finding_feedbacks
@@ -1080,18 +1081,19 @@ def delete_provider(db: Session, provider_code: str) -> dict[str, Any]:
 
 def _locking_provider_reference_counts(db: Session, provider_code: str) -> dict[str, int]:
     references = (
-        ("profiles", CodeQualityReviewProfile, CodeQualityReviewProfile.provider_code),
-        ("projects", Project, Project.default_code_quality_provider_code),
-        ("projectModels", ProjectAiReviewModel, ProjectAiReviewModel.provider_code),
-        ("projectTargets", ProjectTargetConfig, ProjectTargetConfig.provider_code),
+        ("profiles", CodeQualityReviewProfile.provider_code),
+        ("projects", Project.default_code_quality_provider_code),
+        ("projectModels", ProjectAiReviewModel.provider_code),
+        ("projectTargets", ProjectTargetConfig.provider_code),
+        ("projectReviewBindings", ProjectReviewBinding.provider_code),
     )
     counts: dict[str, int] = {}
-    for domain, model, column in references:
-        matched_ids = db.scalars(
-            select(model.id).where(column == provider_code).with_for_update()
+    for domain, column in references:
+        matches = db.scalars(
+            select(column).where(column == provider_code).with_for_update()
         ).all()
-        if matched_ids:
-            counts[domain] = len(matched_ids)
+        if matches:
+            counts[domain] = len(matches)
     return counts
 
 

@@ -69,6 +69,8 @@ export function normalizeProjectConfiguration(configuration) {
   const reviewSettings = configuration?.reviewSettings || {};
   return {
     targetType: configuration?.targetType || 'GENERAL',
+    profileCode: configuration && 'profileCode' in configuration
+      ? configuration.profileCode : targetConfig.codeQualityProfileCode || null,
     targetConfig: {
       codeQualityProfileCode: targetConfig.codeQualityProfileCode || null,
       providerCode: targetConfig.providerCode || null,
