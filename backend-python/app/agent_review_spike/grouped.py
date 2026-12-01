@@ -17,6 +17,7 @@ from app.agent_review_spike.chat_completions_runner import (
 from app.agent_review_spike.diff import DiffSection, owned_diff_sections
 from app.agent_review_spike.fact_check import FactCheckOutcome, check_findings
 from app.agent_review_spike.finding_anchor import AnchorPool, FindingAnchorIndex
+from app.agent_review_spike.group_plan import request_group_plan
 from app.agent_review_spike.mr_diff import MISSING_DIFF_REASONS, restore_mr_diff_sections
 from app.agent_review_spike.responses_runner import (
     OpenAIResponsesAgentRunner,
@@ -335,6 +336,7 @@ def run_grouped_review(
     if cancel_event.is_set():
         return {"status": "FAILED", "errorCode": "AGENT_CANCELLED"}
     changes = []
+    plan_enabled = unified and context_review and case.get("groupPlanEnabled") is True
     match_file_rules = case.get("groupRuleCatalogVersion") == built_in_catalog().version
     profile_text = frozen_profile_text(case) if match_file_rules and case.get("ruleConflictRules") else ""
     if missing and not reviewable_paths:
@@ -351,6 +353,11 @@ def run_grouped_review(
         grouped_paths, usage, mode = [paths], {}, "WHOLE_TASK"
         if not unified:
             max_passes = 1
+
+    churn = {}
+    if plan_enabled and complete_diff:
+        for item in changes or _file_changes(reviewable_paths, diff_sections):
+            churn[item["path"]] = item["additions"] + item["deletions"]
 
     def plan_group(
         group: list[str], *, split_from_file_count: int | None = None,
@@ -484,10 +491,8 @@ def run_grouped_review(
                 reason = error = "AGENT_TIMEOUT"
                 break
             update(index, status="RUNNING", passNo=pass_no, lastPassFindingCount=None)
-            pass_started = monotonic()
             pass_progress: dict[str, Any] = {
-                "groupId": index + 1, "passNo": pass_no, "reviewStatus": "RUNNING",
-                "reviewStartedAtMs": int(time() * 1000), "turns": [], "findings": [],
+                "groupId": index + 1, "passNo": pass_no, "reviewStatus": "RUNNING", "turns": [], "findings": [],
             }
             candidates = None
 
@@ -506,8 +511,44 @@ def run_grouped_review(
                 pass_progress["turns"][-1].update(fields)
                 publish_pass()
 
-            publish_pass()
             pass_case = {**group_case, "interruptedCandidates": pending_candidates}
+            if pass_no == 1 and churn and (
+                any(churn[path] >= 50 for path in group) or (len(group) > 1 and sum(churn[p] for p in group) >= 80)
+            ):
+                plan_started = monotonic()
+                started_at = int(time() * 1000)
+                pass_progress.update(reviewStatus="QUEUED", groupPlan={"status": "RUNNING", "startedAtMs": started_at})
+                publish_pass()
+                try:
+                    plan, plan_usage = request_group_plan(runner, pass_case, cancel_event, deadline, options.contextSoftLimit)
+                except Exception:
+                    plan, plan_usage = {"status": "FALLBACK", "reason": "PROVIDER_ERROR"}, {}
+                with lock:
+                    _merge_usage(usage, plan_usage)
+                tokens += _total_tokens(plan_usage)
+                stopped = None
+                if cancel_event.is_set():
+                    plan = {"status": "CANCELLED"}
+                    stopped = "AGENT_CANCELLED"
+                elif deadline is not None and runner.clock() >= deadline:
+                    plan = {"status": "FALLBACK", "reason": "TIME_LIMIT"}
+                    stopped = "AGENT_TIMEOUT"
+                pass_progress["groupPlan"] = {
+                    **plan, "startedAtMs": started_at, "durationMs": int((monotonic() - plan_started) * 1000),
+                    **{target: plan_usage[key] for key, target in (("input_tokens", "inputTokens"),
+                       ("output_tokens", "outputTokens")) if key in plan_usage},
+                }
+                if stopped:
+                    reason = error = stopped
+                    pass_progress.update(reviewStatus="CANCELLED" if stopped == "AGENT_CANCELLED" else "FAILED",
+                                         reviewReason=error)
+                    publish_pass()
+                    break
+                if plan["status"] == "APPLIED":
+                    pass_case["groupPlanItems"] = plan["items"]
+            pass_started = monotonic()
+            pass_progress.update(reviewStatus="RUNNING", reviewStartedAtMs=int(time() * 1000))
+            publish_pass()
             if known:
                 pass_case = {
                     **pass_case,

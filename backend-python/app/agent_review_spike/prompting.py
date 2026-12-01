@@ -59,6 +59,11 @@ def review_input(case: dict[str, Any]) -> str:
     else:
         diff_section = f"Diff:\n{case['diff']}"
     group_context = ""
+    if items := case.get("groupPlanItems"):
+        group_context += (
+            "待核验线索：依据实际代码独立核对。线索本身不能作为证据，审查范围也不限于这些项。\n"
+            + json.dumps(items, ensure_ascii=False) + "\n\n"
+        )
     if isinstance(other_files := case.get("otherChangedFiles"), dict):
         group_context += (
             "Other changed files (evidence only; never submit findings against them):\n"

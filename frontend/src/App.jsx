@@ -4621,7 +4621,7 @@ function AgentModelTurn({ turn }) {
 }
 
 const groupStageStatus = {
-  RUNNING: '进行中', COMPLETED: '已完成', PARTIAL: '部分完成', FAILED: '失败',
+  RUNNING: '进行中', QUEUED: '等待中', COMPLETED: '已完成', PARTIAL: '部分完成', FAILED: '失败',
   SKIPPED: '跳过', CANCELLED: '已取消', PENDING: '待复核'
 };
 
@@ -4689,6 +4689,9 @@ function GroupPassStep({ title, status, started, duration, request, reason, chil
 
 function AgentGroupPassProgress({ pass, groupStatus }) {
   const turns = safeArray(pass.turns);
+  const plan = pass.passNo === 1 && pass.groupPlan;
+  const planReasons = { TIME_LIMIT: '规划时间不足', CONTEXT_LIMIT: '超过上下文预算',
+    INVALID_RESPONSE: '规划输出无效', PROVIDER_ERROR: '规划请求失败' };
   const check = pass.factCheck;
   const anchor = pass.anchorProgress;
   const stageLabel = status => groupStageLabel(status, groupStatus);
@@ -4709,6 +4712,15 @@ function AgentGroupPassProgress({ pass, groupStatus }) {
   ));
   return (
     <div className="review-pass-timeline">
+      {plan && <GroupPassStep title="组前审查计划"
+        status={({ APPLIED: '已注入首审', FALLBACK: pass.reviewReason === 'AGENT_TIMEOUT'
+          && pass.reviewStartedAtMs == null ? '已超时' : '回退直接主审' })[plan.status] || stageLabel(plan.status)}
+        started={plan.startedAtMs} duration={plan.durationMs == null ? null : formatJourneyDuration(plan.durationMs)}
+        request={plan} reason={planReasons[plan.reason]}>
+        {plan.status === 'APPLIED' && safeArray(plan.items).length > 0 && (
+          <ul>{plan.items.map((item, index) => <li key={index}>{item}</li>)}</ul>
+        )}
+      </GroupPassStep>}
       <GroupPassStep title={groupPassLabel(pass.passNo)} status={stageLabel(pass.reviewStatus)}
         started={pass.reviewStartedAtMs} duration={pass.reviewDurationMs == null ? null : formatJourneyDuration(pass.reviewDurationMs)}
         request={turns.at(-1)} reason={groupReviewReasons[pass.reviewReason] || pass.reviewReason}>

@@ -434,6 +434,8 @@ def enqueue_agent_review(
             # Keep the frozen input compatible with Workers already supporting MR retry.
             input_case["fixedMrDiff"] = fixed_diff_snapshot
         if unified_review:
+            if os.getenv("AGENT_REVIEW_GROUP_PLAN", "").lower() == "true":
+                input_case["groupPlanEnabled"] = True
             grouped = repository.effective_grouped_review_settings(settings_record)
             budgets = {**budgets, "maxTurns": grouped.maxTurns, "submitByTurn": grouped.maxTurns - 3}
             input_case["groupedReview"] = grouped.model_dump()

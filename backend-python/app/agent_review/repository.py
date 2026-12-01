@@ -64,6 +64,7 @@ from app.agent_review_spike.retrieval_audit import sanitize_retrieval_detail
 from app.agent_review_spike.diff import owned_diff_sections
 from app.agent_review_spike.finding_anchor import MAX_CANDIDATES, AnchorLocation, AnchorResult
 from app.agent_review_spike.grouped import EFFORT_PASSES
+from app.agent_review_spike.group_plan import plan_items
 from app.agent_review_spike.schema import SEVERITIES
 from app.agent_review_spike.workspace import ReviewToolError, validate_review_path
 from app.code_quality.models import (
@@ -2639,6 +2640,10 @@ def _save_group_pass_progress(
                 if len(detail.encode("utf-8")) > 60_000 and "candidates" in data:
                     data.pop("candidates")
                     detail = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+                if "groupPlan" in data and len(detail.encode("utf-8")) > 60_000:
+                    # Preserve the plan and findings when a long turn history competes for TEXT space.
+                    data["turns"] = [{key: turn[key] for key in ("turn", "status")} for turn in data["turns"]]
+                    detail = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
                 if record is None:
                     db.add(CodeQualityReviewProgressEvent(
                         task_id=run.task_id, review_key=run.review_key, phase=AGENT_GROUP_PASS_PROGRESS,
@@ -2664,11 +2669,23 @@ def _safe_group_pass(
         return None
     stages = ("RUNNING", "COMPLETED", "FAILED", "SKIPPED", "CANCELLED", "PARTIAL")
     review_status = value.get("reviewStatus")
-    if review_status not in stages:
+    if review_status not in (*stages, "QUEUED"):
         return None
     row = {"groupId": group, "passNo": pass_no, "revision": revision, "reviewStatus": review_status,
            "turns": [], "findings": []}
     row.update(_safe_group_pass_metrics(value, ("reviewDurationMs", "reviewStartedAtMs")))
+    plan = value.get("groupPlan")
+    if pass_no == 1 and isinstance(plan, dict) and plan.get("status") in ("RUNNING", "APPLIED", "FALLBACK", "CANCELLED"):
+        safe_plan = {"status": plan["status"], **_safe_group_pass_metrics(
+            plan, ("durationMs", "startedAtMs", "inputTokens", "outputTokens"),
+        )}
+        if plan["status"] == "APPLIED" and (items := plan_items(plan.get("items"))):
+            safe_plan["items"] = items
+        if plan["status"] == "FALLBACK" and plan.get("reason") in (
+            "TIME_LIMIT", "CONTEXT_LIMIT", "PROVIDER_ERROR", "INVALID_RESPONSE",
+        ):
+            safe_plan["reason"] = plan["reason"]
+        row["groupPlan"] = safe_plan
     if reason := _safe_group_pass_reason(value.get("reviewReason")):
         row["reviewReason"] = reason
     anchor_progress = value.get("anchorProgress")

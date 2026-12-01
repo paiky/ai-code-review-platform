@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import perf_counter
@@ -80,6 +81,13 @@ class PaginationTransport:
         self.inputs.append(estimate_context_tokens(payload))
         wire = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
         self.request_hashes.append(hashlib.sha256(wire).hexdigest())
+        if system.startswith("为本组代码审查拟定首遍核验项"):
+            assert "tools" not in payload
+            self.calls.append("plan")
+            content = json.dumps(["核对分页偏移量是否传到实际执行的查询。"], ensure_ascii=False)
+            if responses:
+                return responses_response(1, [{"type": "message", "content": [{"type": "output_text", "text": content}]}])
+            return {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": content}}]}
         if system.startswith("Partition the supplied changed files") or system == FACT_CHECK_PROMPT:
             data = json.loads(history if responses else history[0]["content"])
             if system == FACT_CHECK_PROMPT:
@@ -94,6 +102,7 @@ class PaginationTransport:
                 return responses_response(1, [{"type": "message", "content": [{"type": "output_text", "text": content}]}])
             return {"choices": [{"message": {"content": content}}], "usage": {}}
         if "read" not in self.calls:
+            assert ("核对分页偏移量" in json.dumps(history, ensure_ascii=False)) == ("plan" in self.calls)
             self.calls.append("read")
             tool, args = "read_file_range", {"path": self.read_path, "startLine": 1, "endLine": 5}
         else:
@@ -121,7 +130,7 @@ class PaginationTransport:
         return chat_response(turn, [_call(call_id, tool, args)])
 
 
-def replay(worktree: Path, protocol: str, quote: str | None) -> dict:
+def replay(worktree: Path, protocol: str, quote: str | None, *, group_plan: bool = False) -> dict:
     diff = subprocess.check_output([
         "git", "-C", str(worktree), "diff", "--no-ext-diff", "--no-color", BASE, HEAD, "--",
         *([] if quote else [PAGE]),
@@ -131,6 +140,8 @@ def replay(worktree: Path, protocol: str, quote: str | None) -> dict:
     case = {"id": "order-pagination", "changedFiles": paths, "diff": diff, "baseRef": BASE, "commitSha": HEAD,
             "groupRuleCatalogVersion": built_in_catalog().version, "groupBaseInstructions": profile,
             "baselineContext": ""}
+    if group_plan:
+        case["groupPlanEnabled"] = True
     transport = PaginationTransport(quote)
     runner = (OpenAIResponsesAgentRunner(transport, ResponsesRunnerConfig(model=MODEL)) if protocol == "responses"
               else OpenAIChatCompletionsAgentRunner(transport))
@@ -142,7 +153,8 @@ def replay(worktree: Path, protocol: str, quote: str | None) -> dict:
     assert result["status"] == "SUCCESS", (result["status"], result.get("errorCode"), transport.calls)
     validate_group_coverage(result["groupCoverage"], paths)
     assert len(result["groupCoverage"]) == 1
-    assert transport.calls == (["group", "read", "submit", "fact"] if quote else ["read", "submit"])
+    planned = ["plan"] if group_plan else []
+    assert transport.calls == (["group", *planned, "read", "submit", "fact"] if quote else ["read", "submit"])
     assert len(result["card"]["findings"]) == int(bool(quote))
     anchors = result.get("anchorResults", [])
     if quote:
@@ -194,6 +206,6 @@ if __name__ == "__main__":
         verify_pagination(tree)
         for protocol in ("chat", "responses"):
             for quote in ("    LIMIT #{limit}", "    LIMIT #{limit} OFFSET #{offset}", None):
-                print(json.dumps(replay(tree, protocol, quote)))
+                print(json.dumps(replay(tree, protocol, quote, group_plan="--group-plan" in sys.argv[1:])))
             for repeats in (1, 42000):
                 print(json.dumps(replay_compression(protocol, repeats)))
