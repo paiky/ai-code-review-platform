@@ -1,15 +1,6 @@
-import {
-  agentReviewConnection,
-  fixProviderConnection
-} from './reviewModelConnections.js';
+import { agentReviewConnection } from './reviewModelConnections.js';
 
 export const reasoningEffortOptions = Object.freeze(['low', 'medium', 'high']);
-
-const fixProviderProtocols = Object.freeze([
-  { value: 'OPENAI_RESPONSES', label: 'OpenAI Responses' },
-  { value: 'ANTHROPIC_MESSAGES', label: 'Anthropic Messages' },
-  { value: 'OPENAI_CHAT_COMPATIBLE', label: 'OpenAI Chat Compatible' }
-]);
 
 const agentProtocols = Object.freeze([
   { value: 'ANTHROPIC_COMPATIBLE', label: 'Anthropic Compatible（Claude Code）' },
@@ -22,16 +13,14 @@ function text(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-export function connectionProtocolOptions(reviewType) {
-  return reviewType === fixProviderConnection
-    ? fixProviderProtocols.map(item => ({ ...item }))
-    : agentProtocols.map(item => ({ ...item }));
+export function connectionProtocolOptions() {
+  return agentProtocols.map(item => ({ ...item }));
 }
 
 export function presetProtocolOptions(preset, reviewType, workerPool = null) {
-  const labels = new Map(connectionProtocolOptions(reviewType).map(item => [item.value, item.label]));
+  const labels = new Map(connectionProtocolOptions().map(item => [item.value, item.label]));
   const protocols = preset?.custom
-    ? connectionProtocolOptions(reviewType).map(item => item.value)
+    ? connectionProtocolOptions().map(item => item.value)
     : (preset?.variants || []).map(item => item.protocol);
   if (reviewType !== agentReviewConnection) {
     return protocols.map(value => ({ value, label: labels.get(value) || value, disabled: false }));
@@ -166,7 +155,7 @@ export function validateReviewModelConnectionDraft(draft, presets) {
   if (!preset) return '请选择供应商';
   const protocol = text(draft?.protocol).toUpperCase();
   if (!protocol) return '请选择协议';
-  const knownProtocols = connectionProtocolOptions(draft?.reviewType).map(item => item.value);
+  const knownProtocols = connectionProtocolOptions().map(item => item.value);
   if (!knownProtocols.includes(protocol)) return '请选择受支持的协议';
   if (!preset.custom && !preset.variants.some(item => item.protocol === protocol)) {
     return '当前协议不属于所选供应商';
@@ -184,9 +173,7 @@ export function validateReviewModelConnectionDraft(draft, presets) {
   if (!efforts.length && reasoningEffort) return '当前协议不支持推理强度';
   const apiKey = text(draft?.apiKey);
   if (!apiKey) return 'API Key 为必填项';
-  if (apiKey.length > (draft?.reviewType === fixProviderConnection ? 1024 : 4096)) {
-    return `API Key 最多 ${draft?.reviewType === fixProviderConnection ? 1024 : 4096} 个字符`;
-  }
+  if (apiKey.length > 4096) return 'API Key 最多 4096 个字符';
   return null;
 }
 

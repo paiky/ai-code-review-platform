@@ -197,8 +197,7 @@ import {
   agentReviewConnection,
   buildReviewModelConnectionCatalog,
   connectionConfigurationStatus,
-  resolveReviewModelConnectionSelection,
-  fixProviderConnection
+  resolveReviewModelConnectionSelection
 } from './reviewModelConnections.js';
 import {
   agentRuntimeDeleteAvailability,
@@ -209,21 +208,15 @@ import {
   validateAgentRuntimeDraft as validateDynamicAgentRuntimeDraft
 } from './agentRuntimeLifecycle.js';
 import {
-  matchesProviderDeleteConfirmation,
-  providerDeleteAvailability,
-} from './providerLifecycle.js';
-import {
   applyReviewModelPreset,
   applyReviewModelVariant,
   buildReviewModelConnectionRequest,
-  connectionProtocolOptions,
   createReviewModelConnectionDraft,
   draftModelOptions,
   draftReasoningEfforts,
   normalizeReviewModelPresets,
   presetForDraft,
   presetProtocolOptions,
-  reviewModelConnectionDraftHasInput,
   validateReviewModelConnectionDraft
 } from './reviewModelPresetLifecycle.js';
 import { releaseNotes } from './releaseNotes.js';
@@ -7799,8 +7792,6 @@ function TemplateConfig() {
   const activeSettingsSection = resolveSettingsSection(location.pathname);
   const [profiles, setProfiles] = useState([]);
   const [providers, setProviders] = useState([]);
-  const [selectedProviderCode, setSelectedProviderCode] = useState('DEEPSEEK');
-  const [providerDraft, setProviderDraft] = useState(null);
   const [selectedReviewConnectionId, setSelectedReviewConnectionId] = useState(null);
   const [dirtyReviewConnectionId, setDirtyReviewConnectionId] = useState(null);
   const [dirtySettingsDraftTokens, setDirtySettingsDraftTokens] = useState(() => new Set());
@@ -7823,28 +7814,19 @@ function TemplateConfig() {
   const [agentSettingsSaving, setAgentSettingsSaving] = useState(false);
   const [agentSettingsTesting, setAgentSettingsTesting] = useState(false);
   const [agentSettingsTestResult, setAgentSettingsTestResult] = useState(null);
-  const [providerApiKeyDraft, setProviderApiKeyDraft] = useState('');
-  const [providerCreateModalOpen, setProviderCreateModalOpen] = useState(false);
-  const [connectionCreateReviewType, setConnectionCreateReviewType] = useState(agentReviewConnection);
-  const [reviewModelPresets, setReviewModelPresets] = useState({ AGENT: [], FIX_PROVIDER: [] });
+  const [connectionCreateModalOpen, setConnectionCreateModalOpen] = useState(false);
+  const [reviewModelPresets, setReviewModelPresets] = useState([]);
   const [connectionCreateDraft, setConnectionCreateDraft] = useState(
     () => createReviewModelConnectionDraft(agentReviewConnection, [])
   );
-  const [providerCreateError, setProviderCreateError] = useState(null);
-  const [providerCreating, setProviderCreating] = useState(false);
-  const [providerDeleteTarget, setProviderDeleteTarget] = useState(null);
-  const [providerDeleteConfirmation, setProviderDeleteConfirmation] = useState('');
-  const [providerDeleteError, setProviderDeleteError] = useState(null);
-  const [providerDeleting, setProviderDeleting] = useState(false);
+  const [connectionCreateError, setConnectionCreateError] = useState(null);
+  const [connectionCreating, setConnectionCreating] = useState(false);
   const [agentRuntimeDeleteTarget, setAgentRuntimeDeleteTarget] = useState(null);
   const [agentRuntimeDeleteConfirmation, setAgentRuntimeDeleteConfirmation] = useState('');
   const [agentRuntimeDeleteError, setAgentRuntimeDeleteError] = useState(null);
   const [agentRuntimeDeleting, setAgentRuntimeDeleting] = useState(false);
   const [loading, setLoading] = useState(false);
   const [settingsSaving, setSettingsSaving] = useState(false);
-  const [providerSaving, setProviderSaving] = useState(false);
-  const [providerTesting, setProviderTesting] = useState(false);
-  const [providerTestResult, setProviderTestResult] = useState(null);
   const [profileSaving, setProfileSaving] = useState(false);
   const [error, setError] = useState(null);
   const [messageApi, contextHolder] = message.useMessage();
@@ -7895,7 +7877,6 @@ function TemplateConfig() {
       )
         ? selectedProfileCode
         : profileItems[0]?.profileCode || null;
-      const nextSelectedProviderCode = settingsData?.defaultProviderCode || selectedProviderCode || providerItems[0]?.providerCode || 'DEEPSEEK';
       setAiSettings(settingsData);
       setAgentSettings(agentSettingsData);
       setAgentRuntimes(runtimeItems);
@@ -7910,14 +7891,11 @@ function TemplateConfig() {
         dingtalkNotificationEnabled: settingsData?.dingtalkNotificationEnabled ?? true
       });
       setProviders(providerItems);
-      setReviewModelPresets({ AGENT: agentPresetItems, FIX_PROVIDER: [{ presetCode: 'CUSTOM', vendorName: '自定义修复 Provider', custom: true, variants: [] }] });
+      setReviewModelPresets(agentPresetItems);
       setConnectionCreateDraft(createReviewModelConnectionDraft(
         agentReviewConnection,
         agentPresetItems
       ));
-      setSelectedProviderCode(nextSelectedProviderCode);
-      setProviderDraft(providerItems.find(item => item.providerCode === nextSelectedProviderCode) || providerItems[0] || null);
-      setProviderApiKeyDraft('');
       setDirtyReviewConnectionId(null);
       setDirtySettingsDraftTokens(new Set());
       setProfiles(profileItems);
@@ -7945,21 +7923,17 @@ function TemplateConfig() {
     setDirtyReviewConnectionId(null);
     setDirtySettingsDraftTokens(new Set());
     setProfileCreateOpen(false);
-    setProviderCreateModalOpen(false);
-    setConnectionCreateReviewType(agentReviewConnection);
+    setConnectionCreateModalOpen(false);
     setConnectionCreateDraft(createReviewModelConnectionDraft(
       agentReviewConnection,
-      reviewModelPresets.AGENT
+      reviewModelPresets
     ));
-    setProviderCreateError(null);
-    setProviderDeleteTarget(null);
-    setProviderDeleteConfirmation('');
-    setProviderDeleteError(null);
+    setConnectionCreateError(null);
     setAgentRuntimeDeleteTarget(null);
     setAgentRuntimeDeleteConfirmation('');
     setAgentRuntimeDeleteError(null);
     await loadSettingsRef.current?.();
-  }, [reviewModelPresets.AGENT]);
+  }, [reviewModelPresets]);
 
   useEffect(() => registerSettingsNavigationGuard({
     isDirty: () => dirtySettingsRef.current,
@@ -8395,125 +8369,6 @@ function TemplateConfig() {
     }
   };
 
-  const updateProviderDraft = (field, value) => {
-    setProviderDraft(current => current ? { ...current, [field]: value } : current);
-    setProviderTestResult(null);
-    setDirtyReviewConnectionId(selectedReviewConnectionId);
-  };
-
-  const saveProviderSettings = async () => {
-    if (!providerDraft) return;
-    setProviderSaving(true);
-    try {
-      const providerCode = providerDraft.providerCode;
-      const body = {
-        providerName: providerDraft.providerName,
-        endpointUrl: providerDraft.endpointUrl,
-        modelName: providerDraft.modelName,
-        timeoutSeconds: providerDraft.timeoutSeconds || null
-      };
-      if (providerApiKeyDraft.trim()) body.apiKey = providerApiKeyDraft.trim();
-      const providerData = await fetchApi(`/api/code-quality-review-providers/${providerCode}`, {
-        method: 'PUT',
-        body: JSON.stringify(body)
-      });
-      const providerItems = Array.isArray(providerData) ? providerData : (providerData.items || []);
-      setProviders(providerItems);
-      setProviderDraft(providerItems.find(item => item.providerCode === providerCode) || null);
-      setProviderApiKeyDraft('');
-      setProviderTestResult(null);
-      setDirtyReviewConnectionId(current => (
-        current === `FIX_PROVIDER:${providerCode}` ? null : current
-      ));
-      messageApi.success(
-        providerDraft.defaultProvider
-          ? `${providerDraft.providerName || sourceLabel(providerCode)} 当前连接已保存`
-          : `${providerDraft.providerName || sourceLabel(providerCode)} 已保存；可按需设为默认修复连接`
-      );
-    } catch (err) {
-      messageApi.error(err.message);
-    } finally {
-      setProviderSaving(false);
-    }
-  };
-
-  const clearProviderApiKey = async () => {
-    if (!providerDraft) return;
-    setProviderSaving(true);
-    try {
-      const providerData = await fetchApi(`/api/code-quality-review-providers/${providerDraft.providerCode}`, {
-        method: 'PUT',
-        body: JSON.stringify({ clearApiKey: true })
-      });
-      const providerItems = Array.isArray(providerData) ? providerData : (providerData.items || []);
-      setProviders(providerItems);
-      setProviderDraft(providerItems.find(item => item.providerCode === providerDraft.providerCode) || null);
-      setProviderApiKeyDraft('');
-      setProviderTestResult(null);
-      setDirtyReviewConnectionId(current => (
-        current === `FIX_PROVIDER:${providerDraft.providerCode}` ? null : current
-      ));
-      messageApi.success(`${sourceLabel(providerDraft.providerCode)} Key 已清除`);
-    } catch (err) {
-      messageApi.error(err.message);
-    } finally {
-      setProviderSaving(false);
-    }
-  };
-
-  const saveDefaultFixProvider = async provider => {
-    const providerCode = provider?.providerCode || selectedProviderCode;
-    if (!providerCode || providerSaving || dirtyReviewConnectionId) return;
-    setProviderSaving(true);
-    try {
-      const settings = await fetchApi(
-        `/api/code-quality-review-providers/${providerCode}/set-default`,
-        { method: 'POST' }
-      );
-      setAiSettings(current => current ? { ...current, ...settings } : settings);
-      setProviders(current => current.map(provider => ({
-        ...provider,
-        defaultProvider: provider.providerCode === providerCode
-      })));
-      setProviderDraft(current => current ? {
-        ...current,
-        defaultProvider: current.providerCode === providerCode
-      } : current);
-      messageApi.success(`${provider?.providerName || sourceLabel(providerCode)} 已设为默认修复连接`);
-    } catch (err) {
-      messageApi.error(err.message);
-    } finally {
-      setProviderSaving(false);
-    }
-  };
-
-  const testProviderConnection = async () => {
-    if (!providerDraft || providerTesting) return;
-    setProviderTesting(true);
-    setProviderTestResult(null);
-    try {
-      const body = {
-        endpointUrl: providerDraft.endpointUrl,
-        modelName: providerDraft.modelName
-      };
-      if (providerApiKeyDraft.trim()) body.apiKey = providerApiKeyDraft.trim();
-      const result = await fetchApi(`/api/code-quality-review-providers/${providerDraft.providerCode}/test`, {
-        method: 'POST',
-        body: JSON.stringify(body)
-      });
-      setProviderTestResult(result);
-      if (result?.success) {
-        messageApi.success(`${sourceLabel(providerDraft.providerCode)} 联通性测试成功`);
-      } else {
-        messageApi.error(result?.errorMessage || `${sourceLabel(providerDraft.providerCode)} 联通性测试失败`);
-      }
-    } catch (err) {
-      messageApi.error(err.message);
-    } finally {
-      setProviderTesting(false);
-    }
-  };
-
   const selectProfile = (profileCode) => {
     if (dirtySettingsDraftTokens.has('profile-settings:profile')) {
       messageApi.warning('请先保存当前 Profile 的修改，再切换 Profile');
@@ -8617,30 +8472,18 @@ function TemplateConfig() {
     value: provider.providerCode
   }));
   const profileProviderOptions = [{ label: '使用全局 Provider', value: '' }, ...providerOptions];
-  const providerApiKeyPlaceholder = '留空表示不更新当前 API Key';
   const reviewConnectionRows = useMemo(
     () => buildReviewModelConnectionCatalog({
       agentSettings,
-      agentRuntimes,
-      providers,
-      defaultProviderCode: aiSettings?.defaultProviderCode
+      agentRuntimes
     }),
-    [agentSettings, agentRuntimes, providers, aiSettings?.defaultProviderCode]
+    [agentSettings, agentRuntimes]
   );
   const activeReviewConnection = reviewConnectionRows.find(
     item => item.id === selectedReviewConnectionId
   ) || null;
   const hasUnsavedConnectionChanges = Boolean(dirtyReviewConnectionId)
     && dirtyReviewConnectionId === selectedReviewConnectionId;
-  const currentFixProvider = providers.find(
-    provider => provider.providerCode === aiSettings?.defaultProviderCode
-      || provider.defaultProvider === true
-  ) || null;
-  const currentFixProviderAvailable = Boolean(
-    currentFixProvider?.endpointUrl?.trim()
-      && currentFixProvider?.modelName?.trim()
-      && currentFixProvider?.apiKeyConfigured
-  );
 
   useEffect(() => {
     if (!agentSettings || !aiSettings) return;
@@ -8662,27 +8505,12 @@ function TemplateConfig() {
     setAgentSettingsTestResult(runtime?.configurationTest || null);
   }, [agentRuntimes, dirtyReviewConnectionId, selectedReviewConnectionId]);
 
-  useEffect(() => {
-    if (!selectedReviewConnectionId?.startsWith('FIX_PROVIDER:')) return;
-    const providerCode = selectedReviewConnectionId.slice('FIX_PROVIDER:'.length);
-    setProviderDraft(providers.find(provider => provider.providerCode === providerCode) || null);
-    setProviderApiKeyDraft('');
-    setProviderTestResult(null);
-  }, [providers, selectedReviewConnectionId]);
-
   const restoreReviewConnectionDraft = connectionId => {
     if (connectionId?.startsWith('AGENT:')) {
       const runtimeCode = connectionId.slice('AGENT:'.length);
       setAgentRuntimeDraft(createAgentRuntimeDraft(
         agentRuntimes.find(item => item.runtimeCode === runtimeCode)
       ));
-      return;
-    }
-    if (connectionId?.startsWith('FIX_PROVIDER:')) {
-      const providerCode = connectionId.slice('FIX_PROVIDER:'.length);
-      setProviderDraft(providers.find(provider => provider.providerCode === providerCode) || null);
-      setProviderApiKeyDraft('');
-      setProviderTestResult(null);
     }
   };
 
@@ -8725,243 +8553,99 @@ function TemplateConfig() {
     });
   };
 
-  const closeCreateProviderModal = () => {
-    if (providerCreating) return;
-    setProviderCreateModalOpen(false);
-    setConnectionCreateReviewType(agentReviewConnection);
+  const closeCreateConnectionModal = () => {
+    if (connectionCreating) return;
+    setConnectionCreateModalOpen(false);
     setConnectionCreateDraft(createReviewModelConnectionDraft(
       agentReviewConnection,
-      reviewModelPresets.AGENT
+      reviewModelPresets
     ));
-    setProviderCreateError(null);
-    clearSettingsDraftDirty('review-model-settings:provider-create');
+    setConnectionCreateError(null);
+    clearSettingsDraftDirty('review-model-settings:connection-create');
   };
 
-  const openCreateProviderModal = () => {
+  const openCreateConnectionModal = () => {
     runAfterDiscardingConnectionDraft(() => {
-      setConnectionCreateReviewType(agentReviewConnection);
       setConnectionCreateDraft(createReviewModelConnectionDraft(
         agentReviewConnection,
-        reviewModelPresets.AGENT
+        reviewModelPresets
       ));
-      setProviderCreateError(null);
-      clearSettingsDraftDirty('review-model-settings:provider-create');
-      setProviderCreateModalOpen(true);
+      setConnectionCreateError(null);
+      clearSettingsDraftDirty('review-model-settings:connection-create');
+      setConnectionCreateModalOpen(true);
     });
   };
 
   const updateConnectionCreateDraft = (field, value) => {
     setConnectionCreateDraft(current => ({ ...current, [field]: value }));
-    setProviderCreateError(null);
-    markSettingsDraftDirty('review-model-settings:provider-create');
+    setConnectionCreateError(null);
+    markSettingsDraftDirty('review-model-settings:connection-create');
   };
 
   const selectConnectionCreatePreset = presetCode => {
     setConnectionCreateDraft(current => applyReviewModelPreset(
       current,
-      reviewModelPresets[connectionCreateReviewType],
+      reviewModelPresets,
       presetCode
     ));
-    setProviderCreateError(null);
-    markSettingsDraftDirty('review-model-settings:provider-create');
+    setConnectionCreateError(null);
+    markSettingsDraftDirty('review-model-settings:connection-create');
   };
 
   const selectConnectionCreateProtocol = protocol => {
     const preset = presetForDraft(
-      reviewModelPresets[connectionCreateReviewType],
+      reviewModelPresets,
       connectionCreateDraft
     );
     setConnectionCreateDraft(current => applyReviewModelVariant(current, preset, protocol));
-    setProviderCreateError(null);
-    markSettingsDraftDirty('review-model-settings:provider-create');
-  };
-
-  const switchConnectionCreateReviewType = reviewType => {
-    if (reviewType === connectionCreateReviewType) return;
-    const hasInput = reviewModelConnectionDraftHasInput(
-      connectionCreateDraft,
-      reviewModelPresets[connectionCreateReviewType]
-    );
-    const switchDraft = () => {
-      setConnectionCreateReviewType(reviewType);
-      setConnectionCreateDraft(createReviewModelConnectionDraft(
-        reviewType,
-        reviewModelPresets[reviewType]
-      ));
-      setProviderCreateError(null);
-      clearSettingsDraftDirty('review-model-settings:provider-create');
-    };
-    if (hasInput) {
-      Modal.confirm({
-        title: '切换 Review 类型并丢弃当前输入？',
-        content: 'Agent 与修复 Provider 使用独立连接配置；切换后当前弹窗中的字段和 Key 草稿不会保留。',
-        okText: '丢弃并切换',
-        cancelText: '继续编辑',
-        okButtonProps: { danger: true },
-        onOk: switchDraft
-      });
-      return;
-    }
-    switchDraft();
+    setConnectionCreateError(null);
+    markSettingsDraftDirty('review-model-settings:connection-create');
   };
 
   const createReviewConnection = async () => {
-    const creatingAgent = connectionCreateReviewType === agentReviewConnection;
     const validationError = validateReviewModelConnectionDraft(
       connectionCreateDraft,
-      reviewModelPresets[connectionCreateReviewType]
+      reviewModelPresets
     );
     if (validationError) {
-      setProviderCreateError(validationError);
+      setConnectionCreateError(validationError);
       return;
     }
-    setProviderCreating(true);
-    setProviderCreateError(null);
+    setConnectionCreating(true);
+    setConnectionCreateError(null);
     try {
       const draft = buildReviewModelConnectionRequest(connectionCreateDraft);
-      const created = await fetchApi(creatingAgent ? '/api/review-model-connections' : '/api/code-quality-review-providers', {
+      const created = await fetchApi('/api/review-model-connections', {
         method: 'POST',
-        body: JSON.stringify(creatingAgent ? draft : {
-          providerCode: `FIX_${Date.now().toString(36).toUpperCase()}`,
-          providerName: draft.model,
-          providerType: draft.protocol,
-          endpointUrl: draft.baseUrl,
-          modelName: draft.model,
-          reasoningEffort: draft.reasoningEffort,
-          tlsVerify: draft.tlsVerify,
-          apiKey: draft.apiKey
-        })
+        body: JSON.stringify(draft)
       });
-      if (creatingAgent) {
-        let runtimeItems;
-        try {
-          const refreshed = await fetchApi('/api/code-quality-agent-runtimes');
-          runtimeItems = Array.isArray(refreshed) ? refreshed : (refreshed.items || []);
-        } catch {
-          runtimeItems = [
-            ...agentRuntimes.filter(item => item.runtimeCode !== created.runtimeCode),
-            created
-          ];
-          messageApi.warning('Runtime 已创建，但目录刷新失败；当前页面已使用创建响应更新');
-        }
-        setAgentRuntimes(runtimeItems);
-        setSelectedReviewConnectionId(`AGENT:${created.runtimeCode}`);
-        setAgentRuntimeDraft(createAgentRuntimeDraft(created));
-        setAgentSettingsTestResult(created.configurationTest || null);
-        messageApi.success(`${created.displayName || created.runtimeCode} 已创建；当前连接和配置测试未改变`);
-      } else {
-        let providerItems;
-        try {
-          const refreshed = await fetchApi('/api/code-quality-review-providers');
-          providerItems = Array.isArray(refreshed) ? refreshed : (refreshed.items || []);
-        } catch {
-          providerItems = [
-            ...providers.filter(item => item.providerCode !== created.providerCode),
-            created
-          ];
-          messageApi.warning('Provider 已创建，但目录刷新失败；当前页面已使用创建响应更新');
-        }
-        const connectionId = `FIX_PROVIDER:${created.providerCode}`;
-        setProviders(providerItems);
-        setSelectedReviewConnectionId(connectionId);
-        setProviderDraft(providerItems.find(item => item.providerCode === created.providerCode) || created);
-        setProviderApiKeyDraft('');
-        setProviderTestResult(null);
-        messageApi.success(`${created.providerName || created.providerCode} 已创建；默认连接和联通性测试未改变`);
+      let runtimeItems;
+      try {
+        const refreshed = await fetchApi('/api/code-quality-agent-runtimes');
+        runtimeItems = Array.isArray(refreshed) ? refreshed : (refreshed.items || []);
+      } catch {
+        runtimeItems = [
+          ...agentRuntimes.filter(item => item.runtimeCode !== created.runtimeCode),
+          created
+        ];
+        messageApi.warning('Runtime 已创建，但目录刷新失败；当前页面已使用创建响应更新');
       }
+      setAgentRuntimes(runtimeItems);
+      setSelectedReviewConnectionId(`AGENT:${created.runtimeCode}`);
+      setAgentRuntimeDraft(createAgentRuntimeDraft(created));
+      setAgentSettingsTestResult(created.configurationTest || null);
+      messageApi.success(`${created.displayName || created.runtimeCode} 已创建；当前连接和配置测试未改变`);
       setDirtyReviewConnectionId(null);
-      setProviderCreateModalOpen(false);
-      setConnectionCreateReviewType(agentReviewConnection);
+      setConnectionCreateModalOpen(false);
       setConnectionCreateDraft(createReviewModelConnectionDraft(
         agentReviewConnection,
-        reviewModelPresets.AGENT
+        reviewModelPresets
       ));
-      clearSettingsDraftDirty('review-model-settings:provider-create');
+      clearSettingsDraftDirty('review-model-settings:connection-create');
     } catch (err) {
-      setProviderCreateError(err.message);
+      setConnectionCreateError(err.message);
     } finally {
-      setProviderCreating(false);
-    }
-  };
-
-  const closeDeleteProviderModal = () => {
-    if (providerDeleting) return;
-    setProviderDeleteTarget(null);
-    setProviderDeleteConfirmation('');
-    setProviderDeleteError(null);
-  };
-
-  const requestDeleteProvider = (provider, event) => {
-    event?.stopPropagation?.();
-    const availability = providerDeleteAvailability(provider);
-    if (!availability.visible || availability.disabled) return;
-    runAfterDiscardingConnectionDraft(() => {
-      setProviderDeleteTarget(provider);
-      setProviderDeleteConfirmation('');
-      setProviderDeleteError(null);
-    });
-  };
-
-  const deleteCustomProvider = async () => {
-    if (!providerDeleteTarget || !matchesProviderDeleteConfirmation(
-      providerDeleteTarget.providerCode,
-      providerDeleteConfirmation
-    )) return;
-    setProviderDeleting(true);
-    setProviderDeleteError(null);
-    try {
-      await fetchApi(`/api/code-quality-review-providers/${providerDeleteTarget.providerCode}`, {
-        method: 'DELETE'
-      });
-      let providerItems;
-      try {
-        const refreshed = await fetchApi('/api/code-quality-review-providers');
-        providerItems = Array.isArray(refreshed) ? refreshed : (refreshed.items || []);
-      } catch {
-        providerItems = providers.filter(
-          item => item.providerCode !== providerDeleteTarget.providerCode
-        );
-        messageApi.warning('Provider 已删除，但目录刷新失败；当前页面已移除该连接');
-      }
-      const deletedConnectionId = `FIX_PROVIDER:${providerDeleteTarget.providerCode}`;
-      const nextRows = buildReviewModelConnectionCatalog({
-        agentSettings,
-        agentRuntimes,
-        providers: providerItems,
-        defaultProviderCode: aiSettings?.defaultProviderCode
-      });
-      const previousSelection = selectedReviewConnectionId === deletedConnectionId
-        ? null
-        : selectedReviewConnectionId;
-      const nextSelection = resolveReviewModelConnectionSelection(nextRows, previousSelection);
-      const fallbackProviderCode = providerItems.some(
-        item => item.providerCode === aiSettings?.defaultProviderCode
-      )
-        ? aiSettings.defaultProviderCode
-        : providerItems[0]?.providerCode || null;
-      setProviders(providerItems);
-      setSelectedReviewConnectionId(nextSelection);
-      if (selectedProviderCode === providerDeleteTarget.providerCode) {
-        setSelectedProviderCode(fallbackProviderCode);
-      }
-      if (nextSelection?.startsWith('FIX_PROVIDER:')) {
-        const nextProviderCode = nextSelection.slice('FIX_PROVIDER:'.length);
-        setProviderDraft(providerItems.find(item => item.providerCode === nextProviderCode) || null);
-      } else {
-        setProviderDraft(null);
-      }
-      setProviderApiKeyDraft('');
-      setProviderTestResult(null);
-      setDirtyReviewConnectionId(null);
-      const deletedCode = providerDeleteTarget.providerCode;
-      setProviderDeleteTarget(null);
-      setAgentRuntimeDeleteTarget(null);
-      setProviderDeleteConfirmation('');
-      messageApi.success(`${deletedCode} 已永久删除`);
-    } catch (err) {
-      setProviderDeleteError(err.message);
-    } finally {
-      setProviderDeleting(false);
+      setConnectionCreating(false);
     }
   };
 
@@ -9146,9 +8830,7 @@ function TemplateConfig() {
       });
       const runtimeItems = await refreshAgentRuntimeCatalog();
       const nextRows = buildReviewModelConnectionCatalog({
-        agentRuntimes: runtimeItems,
-        providers,
-        defaultProviderCode: aiSettings?.defaultProviderCode
+        agentRuntimes: runtimeItems
       });
       const nextSelection = resolveReviewModelConnectionSelection(nextRows, null);
       setSelectedReviewConnectionId(nextSelection);
@@ -9173,12 +8855,6 @@ function TemplateConfig() {
       ...current,
       customRuntime: { ...current.customRuntime, [field]: value }
     }));
-    setDirtyReviewConnectionId(selectedReviewConnectionId);
-  };
-
-  const updateProviderKeyDraft = value => {
-    setProviderApiKeyDraft(value);
-    setProviderTestResult(null);
     setDirtyReviewConnectionId(selectedReviewConnectionId);
   };
 
@@ -9246,17 +8922,6 @@ function TemplateConfig() {
       )
     },
     {
-      title: '所属 Review',
-      dataIndex: 'reviewType',
-      key: 'reviewType',
-      width: 90,
-      render: value => (
-        <Tag color={value === agentReviewConnection ? 'purple' : 'blue'}>
-          {value === agentReviewConnection ? 'Agent' : '修复 Provider'}
-        </Tag>
-      )
-    },
-    {
       title: '协议',
       dataIndex: 'protocol',
       key: 'protocol',
@@ -9301,37 +8966,18 @@ function TemplateConfig() {
       width: 50,
       className: 'review-connection-directory-actions',
       render: (_, row) => {
-        if (row.reviewType === agentReviewConnection) {
-          const runtime = agentRuntimes.find(item => item.runtimeCode === row.runtimeCode);
-          const availability = agentRuntimeDeleteAvailability(runtime);
-          if (!availability.visible) return null;
-          const button = (
-            <Button
-              danger
-              type="text"
-              size="small"
-              aria-label={`删除 ${row.runtimeCode}`}
-              disabled={availability.disabled}
-              icon={<DeleteOutlined />}
-              onClick={event => requestDeleteAgentRuntime(runtime, event)}
-            />
-          );
-          return availability.reason
-            ? <Tooltip title={availability.reason}><span>{button}</span></Tooltip>
-            : button;
-        }
-        const provider = providers.find(item => item.providerCode === row.providerCode);
-        const availability = providerDeleteAvailability(provider);
+        const runtime = agentRuntimes.find(item => item.runtimeCode === row.runtimeCode);
+        const availability = agentRuntimeDeleteAvailability(runtime);
         if (!availability.visible) return null;
         const button = (
           <Button
             danger
             type="text"
             size="small"
-            aria-label={`删除 ${row.providerCode}`}
+            aria-label={`删除 ${row.runtimeCode}`}
             disabled={availability.disabled}
             icon={<DeleteOutlined />}
-            onClick={event => requestDeleteProvider(provider, event)}
+            onClick={event => requestDeleteAgentRuntime(runtime, event)}
           />
         );
         return availability.reason
@@ -9341,9 +8987,7 @@ function TemplateConfig() {
     }
   ];
 
-  const activeRuntimeCode = activeReviewConnection?.reviewType === agentReviewConnection
-    ? activeReviewConnection.runtimeCode
-    : null;
+  const activeRuntimeCode = activeReviewConnection?.runtimeCode;
   const activeRuntimeSettings = activeRuntimeCode
     ? agentRuntimes.find(item => item.runtimeCode === activeRuntimeCode) || null
     : null;
@@ -9359,7 +9003,7 @@ function TemplateConfig() {
 
   const reviewConnectionDetail = !activeReviewConnection ? (
     <Empty description="暂无模型连接" />
-  ) : activeReviewConnection.reviewType === agentReviewConnection ? (
+  ) : (
     <Space orientation="vertical" size="middle" className="full-width review-connection-detail-content review-connection-detail-agent">
       <SettingsCardHeader
         compact
@@ -9513,143 +9157,6 @@ function TemplateConfig() {
         </div>
       )}
     </Space>
-  ) : providerDraft ? (
-    <Space orientation="vertical" size="middle" className="full-width review-connection-detail-content">
-      <SettingsCardHeader
-        compact
-        title={providerDraft.providerName || sourceLabel(providerDraft.providerCode)}
-        tags={(
-          <Space wrap>
-            <Tag color={providerDraft.defaultProvider ? 'blue' : 'default'}>
-              {providerDraft.defaultProvider ? '默认修复连接' : '修复连接'}
-            </Tag>
-            <Tag color={providerDraft.apiKeyConfigured ? 'green' : 'gold'}>
-              API Key {providerDraft.apiKeyConfigured ? '已配置' : '未配置'}
-            </Tag>
-          </Space>
-        )}
-      />
-      <Row gutter={[16, 16]}>
-        <Col xs={24} md={12}>
-          <Text strong>配置名称</Text>
-          <Input
-            value={providerDraft.providerName || ''}
-            onChange={event => updateProviderDraft('providerName', event.target.value)}
-          />
-        </Col>
-        <Col xs={24} md={12}>
-          <Text strong>协议</Text>
-          <Input value={reviewConnectionProtocolLabel(providerDraft.providerType)} disabled />
-        </Col>
-        <Col xs={24} md={12}>
-          <Text strong>Endpoint URL</Text>
-          <Input
-            value={providerDraft.endpointUrl || ''}
-            placeholder="https://api.example.com"
-            onChange={event => updateProviderDraft('endpointUrl', event.target.value)}
-          />
-        </Col>
-        <Col xs={24} md={12}>
-          <Text strong>模型名称</Text>
-          <Input
-            value={providerDraft.modelName || ''}
-            onChange={event => updateProviderDraft('modelName', event.target.value)}
-          />
-        </Col>
-        <Col xs={24} md={12}>
-          <Text strong>Review 超时秒数</Text>
-          <InputNumber
-            className="full-width"
-            min={1}
-            max={3600}
-            value={providerDraft.timeoutSeconds ?? null}
-            onChange={value => updateProviderDraft('timeoutSeconds', value || null)}
-          />
-        </Col>
-        <Col xs={24} md={12}>
-          <Text strong>API Key</Text>
-          <Input.Password
-            value={providerApiKeyDraft}
-            placeholder={providerApiKeyPlaceholder}
-            onChange={event => updateProviderKeyDraft(event.target.value)}
-          />
-        </Col>
-      </Row>
-      {providerTestResult && (
-        <Alert
-          showIcon
-          type={providerTestResult.success ? 'success' : 'error'}
-          title={providerTestResult.success ? 'Provider 联通性正常' : 'Provider 联通性失败'}
-          description={providerTestResult.success
-            ? `endpoint=${providerTestResult.endpointUrl || '-'}，model=${providerTestResult.modelName || '-'}，耗时 ${providerTestResult.latencyMs ?? '-'} ms`
-            : (providerTestResult.errorMessage || providerTestResult.responsePreview || '请检查 Key、Endpoint、模型和网络。')}
-        />
-      )}
-      <div className="settings-action-row review-connection-actions">
-        <Space wrap>
-          <Button
-            disabled={
-              providerDraft.defaultProvider === true
-              || Boolean(dirtyReviewConnectionId)
-              || !providerDraft.endpointUrl?.trim()
-              || !providerDraft.modelName?.trim()
-              || !providerDraft.apiKeyConfigured
-            }
-            loading={providerSaving}
-            onClick={() => saveDefaultFixProvider(providerDraft)}
-          >
-            {providerDraft.defaultProvider ? '默认修复连接' : '设为默认修复连接'}
-          </Button>
-          <Button
-            loading={providerTesting}
-            disabled={providerSaving}
-            onClick={testProviderConnection}
-          >
-            测试连接
-          </Button>
-          <Button
-            danger
-            loading={providerSaving}
-            disabled={!providerDraft.apiKeyConfigured}
-            onClick={clearProviderApiKey}
-          >
-            清除 API Key
-          </Button>
-          <Button
-            type="primary"
-            loading={providerSaving}
-            disabled={providerTesting}
-            onClick={saveProviderSettings}
-          >
-            保存修改
-          </Button>
-        </Space>
-      </div>
-      {providerDraft.builtIn === false && (
-        <div className="review-provider-danger-zone">
-          <Divider />
-          <Alert
-            type="warning"
-            showIcon
-            title="危险操作"
-            description={providerDraft.defaultProvider
-              ? '当前 Provider 是 默认修复连接，必须先切换默认连接后才能删除。'
-              : '删除会永久移除该 Provider 及其凭据，且无法恢复。'}
-          />
-          <Button
-            danger
-            block
-            icon={<DeleteOutlined />}
-            disabled={providerDraft.defaultProvider === true}
-            onClick={event => requestDeleteProvider(providerDraft, event)}
-          >
-            删除自定义 Provider
-          </Button>
-        </div>
-      )}
-    </Space>
-  ) : (
-    <Empty description="修复 Provider 不存在或已刷新" />
   );
 
   const collapseItems = [
@@ -9742,82 +9249,43 @@ function TemplateConfig() {
         <Space wrap>
           <Text strong>模型连接与 Review 配置</Text>
           <Tag color="purple">Agent {agentSettings?.enabled ? '已启用' : '未启用'}</Tag>
-          <Tag color="blue">修复 {sourceLabel(aiSettings?.defaultProviderCode || selectedProviderCode)}</Tag>
         </Space>
       ),
       children: (
         <div className="settings-content">
           <Space orientation="vertical" size="middle" className="full-width">
-            <div className="review-runtime-card-grid">
-              <Card className="review-runtime-card review-runtime-card-agent">
-                <Space orientation="vertical" size="small" className="full-width">
-                  <div className="review-runtime-card-heading">
-                    <span className="review-runtime-card-icon" aria-hidden="true"><RobotOutlined /></span>
-                    <div className="review-runtime-card-heading-copy">
-                      <Text strong>Agent Review 运行配置</Text>
-                      <Space wrap size={[4, 4]}>
-                        <Tag color={agentSettings?.enabled ? 'green' : 'default'}>
-                          Agent Review {agentSettings?.enabled ? '已启用' : '已停用'}
-                        </Tag>
-                        <Tag color={agentWorkerPool.status === 'ONLINE' ? 'green' : 'red'}>
-                          Worker Pool {agentWorkerPool.status}
-                        </Tag>
-                      </Space>
-                    </div>
+            <Card className="review-runtime-card review-runtime-card-agent">
+              <Space orientation="vertical" size="small" className="full-width">
+                <div className="review-runtime-card-heading">
+                  <span className="review-runtime-card-icon" aria-hidden="true"><RobotOutlined /></span>
+                  <div className="review-runtime-card-heading-copy">
+                    <Text strong>Agent Review 运行配置</Text>
+                    <Space wrap size={[4, 4]}>
+                      <Tag color={agentSettings?.enabled ? 'green' : 'default'}>
+                        Agent Review {agentSettings?.enabled ? '已启用' : '已停用'}
+                      </Tag>
+                      <Tag color={agentWorkerPool.status === 'ONLINE' ? 'green' : 'red'}>
+                        Worker Pool {agentWorkerPool.status}
+                      </Tag>
+                    </Space>
                   </div>
-                  <Descriptions size="small" column={1}>
-                    <Descriptions.Item label="当前连接">
-                      <Space size={6} wrap>
-                        <Text strong>{currentAgentRuntime?.displayName || '-'}</Text>
-                        {currentAgentRuntime && <Tag color="purple">当前</Tag>}
-                      </Space>
-                    </Descriptions.Item>
-                    <Descriptions.Item label="协议 / 模型">
-                      {reviewConnectionProtocolLabel(currentAgentRuntime?.protocol)} / {currentAgentRuntime?.model || '-'}
-                    </Descriptions.Item>
-                  </Descriptions>
-                  {!agentSettings?.encryptionAvailable && (
-                    <Text type="danger">Agent 加密主密钥不可用</Text>
-                  )}
-                </Space>
-              </Card>
-              <Card className="review-runtime-card review-runtime-card-fix">
-                <Space orientation="vertical" size="small" className="full-width">
-                  <div className="review-runtime-card-heading">
-                    <span className="review-runtime-card-icon" aria-hidden="true"><FileTextOutlined /></span>
-                    <div className="review-runtime-card-heading-copy">
-                      <Text strong>修复 Provider 配置</Text>
-                      <Space wrap size={[4, 4]}>
-                        <Tag color={currentFixProviderAvailable ? 'green' : 'gold'}>
-                          Provider {currentFixProviderAvailable ? '可用' : '配置不完整'}
-                        </Tag>
-                      </Space>
-                    </div>
-                  </div>
-                  <Descriptions size="small" column={1}>
-                    <Descriptions.Item label="当前连接">
-                      <Space size={6} wrap>
-                        <Text strong>
-                          {currentFixProvider?.providerName
-                            || sourceLabel(aiSettings?.defaultProviderCode)
-                            || '-'}
-                        </Text>
-                        {currentFixProvider && <Tag color="blue">当前</Tag>}
-                      </Space>
-                    </Descriptions.Item>
-                    <Descriptions.Item label="协议 / 模型">
-                      {reviewConnectionProtocolLabel(currentFixProvider?.providerType)} / {currentFixProvider?.modelName || '-'}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="超时">
-                      {currentFixProvider?.timeoutSeconds ? `${currentFixProvider.timeoutSeconds} 秒` : '系统默认'}
-                    </Descriptions.Item>
-                  </Descriptions>
-                  {currentFixProvider && !currentFixProviderAvailable && (
-                    <Text type="warning">当前连接不可用，请在下方选择可用连接并设为当前。</Text>
-                  )}
-                </Space>
-              </Card>
-            </div>
+                </div>
+                <Descriptions size="small" column={1}>
+                  <Descriptions.Item label="当前连接">
+                    <Space size={6} wrap>
+                      <Text strong>{currentAgentRuntime?.displayName || '-'}</Text>
+                      {currentAgentRuntime && <Tag color="purple">当前</Tag>}
+                    </Space>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="协议 / 模型">
+                    {reviewConnectionProtocolLabel(currentAgentRuntime?.protocol)} / {currentAgentRuntime?.model || '-'}
+                  </Descriptions.Item>
+                </Descriptions>
+                {!agentSettings?.encryptionAvailable && (
+                  <Text type="danger">Agent 加密主密钥不可用</Text>
+                )}
+              </Space>
+            </Card>
             <div className="review-connection-workbench">
               <section className="settings-subsection review-connection-directory" aria-label="模型连接目录">
                 <SettingsCardHeader
@@ -9825,8 +9293,8 @@ function TemplateConfig() {
                   title="模型连接目录"
                   tags={<Text type="secondary">共 {reviewConnectionRows.length} 条连接</Text>}
                   extra={(
-                    <Button type="primary" icon={<PlusOutlined />} onClick={openCreateProviderModal}>
-                      新增模型连接
+                    <Button type="primary" icon={<PlusOutlined />} onClick={openCreateConnectionModal}>
+                      新增 Agent Review 模型连接
                     </Button>
                   )}
                 />
@@ -10037,14 +9505,13 @@ function TemplateConfig() {
     if (!nextTab || nextTab.route === location.pathname) return;
     requestSettingsNavigation(() => navigate(nextTab.route));
   };
-  const connectionCreatePresets = reviewModelPresets[connectionCreateReviewType] || [];
   const connectionCreatePreset = presetForDraft(
-    connectionCreatePresets,
+    reviewModelPresets,
     connectionCreateDraft
   );
   const connectionCreateProtocolOptions = presetProtocolOptions(
     connectionCreatePreset,
-    connectionCreateReviewType,
+    agentReviewConnection,
     agentWorkerPool
   ).map(item => ({
     value: item.value,
@@ -10137,34 +9604,20 @@ function TemplateConfig() {
         </Space>
       </Modal>
       <Modal
-        title="新增模型连接"
-        open={providerCreateModalOpen}
+        title="新增 Agent Review 模型连接"
+        open={connectionCreateModalOpen}
         okText="创建连接"
         cancelText="取消"
-        confirmLoading={providerCreating}
-        mask={{ closable: !providerCreating }}
-        keyboard={!providerCreating}
+        confirmLoading={connectionCreating}
+        mask={{ closable: !connectionCreating }}
+        keyboard={!connectionCreating}
         onOk={createReviewConnection}
-        onCancel={closeCreateProviderModal}
+        onCancel={closeCreateConnectionModal}
         width={920}
         className="review-model-create-modal"
       >
         <Space orientation="vertical" size="middle" className="full-width">
-          <div>
-            <Text strong>Review 类型</Text>
-            <Radio.Group
-              className="full-width prompt-field"
-              value={connectionCreateReviewType}
-              optionType="button"
-              buttonStyle="solid"
-              options={[
-                { value: agentReviewConnection, label: 'Agent Review' },
-                { value: fixProviderConnection, label: '修复 Provider' }
-              ]}
-              onChange={event => switchConnectionCreateReviewType(event.target.value)}
-            />
-          </div>
-          {providerCreateError && <Alert type="error" showIcon title={providerCreateError} />}
+          {connectionCreateError && <Alert type="error" showIcon title={connectionCreateError} />}
           <div>
             <Text strong>供应商</Text>
             <Select
@@ -10172,7 +9625,7 @@ function TemplateConfig() {
               className="full-width prompt-field"
               value={connectionCreateDraft.presetCode || undefined}
               placeholder="选择供应商"
-              options={connectionCreatePresets.map(item => ({
+              options={reviewModelPresets.map(item => ({
                 value: item.presetCode,
                 label: item.vendorName
               }))}
@@ -10242,12 +9695,12 @@ function TemplateConfig() {
               <Input.Password
                 aria-label="API Key"
                 value={connectionCreateDraft.apiKey}
-                maxLength={connectionCreateReviewType === fixProviderConnection ? 1024 : 4096}
+                maxLength={4096}
                 placeholder="请输入 API Key"
-                status={providerCreateError?.includes('API Key') ? 'error' : undefined}
+                status={connectionCreateError?.includes('API Key') ? 'error' : undefined}
                 onChange={event => updateConnectionCreateDraft('apiKey', event.target.value)}
               />
-              {providerCreateError?.includes('API Key') && (
+              {connectionCreateError?.includes('API Key') && (
                 <Text type="danger" className="review-model-create-field-error">
                   API Key 为必填项，请输入有效的 Key 以完成创建。
                 </Text>
@@ -10309,46 +9762,6 @@ function TemplateConfig() {
             value={agentRuntimeDeleteConfirmation}
             autoComplete="off"
             onChange={event => setAgentRuntimeDeleteConfirmation(event.target.value)}
-          />
-        </Space>
-      </Modal>
-      <Modal
-        title="永久删除自定义 Provider"
-        open={Boolean(providerDeleteTarget)}
-        okText="永久删除"
-        cancelText="取消"
-        okButtonProps={{
-          danger: true,
-          disabled: !matchesProviderDeleteConfirmation(
-            providerDeleteTarget?.providerCode,
-            providerDeleteConfirmation
-          )
-        }}
-        confirmLoading={providerDeleting}
-        mask={{ closable: !providerDeleting }}
-        keyboard={!providerDeleting}
-        onOk={deleteCustomProvider}
-        onCancel={closeDeleteProviderModal}
-      >
-        <Space orientation="vertical" size="middle" className="full-width">
-          <Alert
-            type="error"
-            showIcon
-            title="此操作不可恢复"
-            description="Provider 配置和凭据将被永久删除；Backend 仍会阻止删除默认、内置或被配置引用的 Provider。"
-          />
-          {providerDeleteError && <Alert type="error" showIcon title={providerDeleteError} />}
-          <Text>
-            请输入完整 Provider Code <Text code>{providerDeleteTarget?.providerCode}</Text> 以确认删除：
-          </Text>
-          <Input
-            value={providerDeleteConfirmation}
-            disabled={providerDeleting}
-            placeholder={providerDeleteTarget?.providerCode || ''}
-            onChange={event => {
-              setProviderDeleteConfirmation(event.target.value);
-              setProviderDeleteError(null);
-            }}
           />
         </Space>
       </Modal>

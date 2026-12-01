@@ -1,7 +1,6 @@
 import { customAgentRuntime, defaultAgentRuntime } from './agentReviewRuntime.js';
 
 export const agentReviewConnection = 'AGENT';
-export const fixProviderConnection = 'FIX_PROVIDER';
 
 export const connectionConfigurationStatus = Object.freeze({
   READY: 'READY',
@@ -21,10 +20,6 @@ function optionalBoolean(value) {
 
 function agentConnectionId(runtimeType) {
   return `${agentReviewConnection}:${runtimeType}`;
-}
-
-function fixProviderConnectionId(providerCode) {
-  return `${fixProviderConnection}:${providerCode}`;
 }
 
 function statusFor({ enabled, apiKeyConfigured, configurationComplete, workerSupported }) {
@@ -157,71 +152,8 @@ function buildDynamicAgentRows(agentRuntimes) {
   });
 }
 
-function effectiveDefaultProviderCode(providers, defaultProviderCode) {
-  const explicit = text(defaultProviderCode).toUpperCase();
-  if (explicit) return explicit;
-  const provider = providers.find(item => item?.defaultProvider === true);
-  return text(provider?.providerCode).toUpperCase();
-}
-
-function buildFixProviderRows(providers, defaultProviderCode) {
-  const defaultCode = effectiveDefaultProviderCode(providers, defaultProviderCode);
-  const seen = new Set();
-  const rows = [];
-
-  providers.forEach(provider => {
-    if (provider?.catalogVisible === false) return;
-    const providerCode = text(provider?.providerCode).toUpperCase();
-    if (!providerCode || seen.has(providerCode)) return;
-    seen.add(providerCode);
-
-    const endpoint = text(provider?.endpointUrl);
-    const model = text(provider?.modelName);
-    const apiKeyConfigured = provider?.apiKeyConfigured === true;
-    const configurationComplete = Boolean(endpoint && model && apiKeyConfigured);
-    const isDefault = providerCode === defaultCode;
-
-    rows.push({
-      id: fixProviderConnectionId(providerCode),
-      reviewType: fixProviderConnection,
-      connectionType: 'PROVIDER',
-      runtimeType: null,
-      providerCode,
-      name: text(provider?.providerName) || providerCode,
-      protocol: text(provider?.providerType) || null,
-      endpoint: endpoint || null,
-      model: model || null,
-      isDefault,
-      isCurrent: isDefault,
-      enabled: true,
-      apiKeyConfigured,
-      configurationComplete,
-      workerSupported: null,
-      configurationStatus: statusFor({
-        enabled: true,
-        apiKeyConfigured,
-        configurationComplete,
-        workerSupported: null
-      }),
-      updatedAt: text(provider?.updatedAt) || null
-    });
-  });
-
-  return rows;
-}
-
-export function buildReviewModelConnectionCatalog({
-  agentSettings = null,
-  agentRuntimes = null,
-  providers = [],
-  defaultProviderCode = null
-} = {}) {
-  const providerItems = Array.isArray(providers) ? providers : [];
-  const runtimeItems = Array.isArray(agentRuntimes) ? agentRuntimes : null;
-  return [
-    ...(runtimeItems ? buildDynamicAgentRows(runtimeItems) : buildAgentRows(agentSettings)),
-    ...buildFixProviderRows(providerItems, defaultProviderCode)
-  ];
+export function buildReviewModelConnectionCatalog({ agentSettings = null, agentRuntimes = null } = {}) {
+  return Array.isArray(agentRuntimes) ? buildDynamicAgentRows(agentRuntimes) : buildAgentRows(agentSettings);
 }
 
 export function resolveReviewModelConnectionSelection(rows, previousSelectedId = null) {
@@ -229,8 +161,7 @@ export function resolveReviewModelConnectionSelection(rows, previousSelectedId =
   const previous = text(previousSelectedId);
   if (previous && items.some(item => item?.id === previous)) return previous;
 
-  return items.find(item => item?.reviewType === fixProviderConnection && item?.isDefault)?.id
-    || items.find(item => item?.reviewType === agentReviewConnection && item?.isCurrent)?.id
+  return items.find(item => item?.reviewType === agentReviewConnection && item?.isCurrent)?.id
     || items[0]?.id
     || null;
 }

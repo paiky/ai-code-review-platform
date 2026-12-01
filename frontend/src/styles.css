@@ -2854,13 +2854,6 @@ body {
   margin: 0;
 }
 
-.review-runtime-card-grid {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
 .review-runtime-card {
   min-width: 0;
   height: 100%;
@@ -2895,11 +2888,6 @@ body {
 .review-runtime-card-agent .review-runtime-card-icon {
   color: #6d5ce7;
   background: #f2efff;
-}
-
-.review-runtime-card-fix .review-runtime-card-icon {
-  color: #1677ff;
-  background: #edf5ff;
 }
 
 .review-runtime-card-heading-copy {
@@ -3127,10 +3115,6 @@ body {
 }
 
 @media (max-width: 760px) {
-  .review-runtime-card-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .review-connection-mobile-meta {
     display: block;
     white-space: normal !important;
