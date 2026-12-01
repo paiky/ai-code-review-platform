@@ -349,13 +349,6 @@ def ensure_settings_schema(db: Session) -> None:
         db,
         columns,
         "code_quality_review_settings",
-        "standard_review_enabled",
-        "BOOLEAN NOT NULL DEFAULT TRUE",
-    )
-    _add_column_if_missing(
-        db,
-        columns,
-        "code_quality_review_settings",
         "dingtalk_notification_enabled",
         "BOOLEAN NOT NULL DEFAULT TRUE",
     )
@@ -517,8 +510,8 @@ def ensure_result_schema(db: Session) -> None:
     )
     _add_column_if_missing(db, columns, "code_quality_review_results", "display_name", "VARCHAR(128) NULL")
     _add_column_if_missing(db, columns, "code_quality_review_results", "sort_order", "INT NOT NULL DEFAULT 0")
-    _add_column_if_missing(db, columns, "code_quality_review_results", "requested_engine", "VARCHAR(32) NOT NULL DEFAULT 'STANDARD'")
-    _add_column_if_missing(db, columns, "code_quality_review_results", "effective_engine", "VARCHAR(32) NOT NULL DEFAULT 'STANDARD'")
+    _add_column_if_missing(db, columns, "code_quality_review_results", "requested_engine", "VARCHAR(32) NOT NULL DEFAULT 'UNKNOWN'")
+    _add_column_if_missing(db, columns, "code_quality_review_results", "effective_engine", "VARCHAR(32) NOT NULL DEFAULT 'UNKNOWN'")
     _add_column_if_missing(db, columns, "code_quality_review_results", "agent_run_id", "BIGINT NULL")
     _add_column_if_missing(db, columns, "code_quality_review_results", "agent_summary_json", "TEXT NULL")
     _add_column_if_missing(db, columns, "code_quality_review_results", "review_snapshot_json", "TEXT NULL")

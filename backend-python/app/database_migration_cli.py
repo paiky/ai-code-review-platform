@@ -31,6 +31,10 @@ def main(argv: list[str] | None = None) -> None:
         help="required for write actions against the test-line database",
     )
     parser.add_argument("--env-directory", type=Path, default=None, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--allow-destructive", action="store_true",
+        help="Apply pending destructive versions during an explicit migration window",
+    )
     arguments = parser.parse_args(argv)
     repository_root = Path(__file__).resolve().parents[2]
     env_directory = arguments.env_directory or repository_root / ".local"
@@ -51,7 +55,9 @@ def main(argv: list[str] | None = None) -> None:
         )
         engine = create_migration_engine(target.database_url)
         try:
-            result = run_migration_action(engine, arguments.action)
+            result = run_migration_action(
+                engine, arguments.action, allow_destructive=arguments.allow_destructive
+            )
         finally:
             engine.dispose()
         print_migration_result(arguments.action, result)

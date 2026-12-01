@@ -3056,8 +3056,8 @@ def _assert_runtime_ready(
 
 def _ensure_result_columns(db: Session, inspector) -> None:
     columns = {column["name"] for column in inspector.get_columns("code_quality_review_results")}
-    _add_column(db, columns, "code_quality_review_results", "requested_engine", "VARCHAR(32) NOT NULL DEFAULT 'STANDARD'")
-    _add_column(db, columns, "code_quality_review_results", "effective_engine", "VARCHAR(32) NOT NULL DEFAULT 'STANDARD'")
+    _add_column(db, columns, "code_quality_review_results", "requested_engine", "VARCHAR(32) NOT NULL DEFAULT 'UNKNOWN'")
+    _add_column(db, columns, "code_quality_review_results", "effective_engine", "VARCHAR(32) NOT NULL DEFAULT 'UNKNOWN'")
     _add_column(db, columns, "code_quality_review_results", "agent_run_id", "BIGINT NULL")
     _add_column(db, columns, "code_quality_review_results", "agent_summary_json", "TEXT NULL")
 

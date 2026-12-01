@@ -210,7 +210,7 @@ docker compose run --rm backend python -m app.migrate apply
 docker compose up -d backend frontend
 ```
 
-此时先验收项目列表端类型、Profile 和路径配置。验收通过并进入最终维护窗口后，再停止业务容器并显式执行 V56：
+此时先验收项目列表端类型、Profile 和路径配置。以下命令放行该镜像中的所有待执行破坏性迁移。若本窗口只批准 V56，应使用包含 V56 且最高迁移版本低于 V73 的对应镜像。验收通过并进入最终维护窗口后，再停止业务容器并显式执行 V56：
 
 ```bash
 docker compose stop frontend agent-worker backend
@@ -222,6 +222,22 @@ docker compose logs --tail=100 backend
 ```
 
 V56 执行前必须确认 `.env` 中的 `DATABASE_URL` 指向目标远程库，并保留可恢复的 MySQL 备份。命令输出和工单中不得粘贴数据库密码或完整连接串。
+
+### Standard Review 退役的 V73 迁移
+
+1. **应用切换**。先按 [82 号方案](82-standard-review-retirement-plan.md#阶段二--停止-standard-写入打通-agent-的完整终态)复查并排空旧审查作业，退出所有旧写进程。在 V72 库部署阶段四应用，默认启动迁移输出 `current=V72 pending=V73`。先验收设置、历史任务详情和一条新 Agent 审查。此时仍可在 V72 上回退应用。
+2. **备份与执行**。在已授权的 DDL 窗口暂停写入，记录设置表各行的 `id, standard_review_enabled`，保存一致的 V72 完整备份并确认可恢复。用下列命令核对待执行版本为 V73，再执行并核验。Windows 指定目标库的等价命令为 `.\scripts\run-database-migration.ps1 apply local -AllowDestructive`；测试线使用 `apply test -ConfirmTest -AllowDestructive`。
+
+   ```bash
+   docker compose run --rm backend python -m app.migrate dry-run
+   docker compose run --rm backend python -m app.migrate apply --allow-destructive
+   docker compose run --rm backend python -m app.migrate verify
+   ```
+
+3. **读回与恢复服务**。预期账本为 `current=V73 pending=none`。用 `SHOW COLUMNS FROM code_quality_review_settings LIKE 'standard_review_enabled'` 确认返回空集；查询 `information_schema.columns` 确认结果表两列引擎默认值均为 `UNKNOWN`。重启新版后用原任务 ID 和 `reviewKey` 核对一条历史记录，恢复流量并观察 Agent 完成率、失败原因和排队时间。DDL 已提交但未登记时，核对实际列状态后可原命令重跑。
+4. **回退**。V73 后切回阶段三镜像需要 V72 的 schema 和账本。仍在停写窗口内时，将完整备份恢复至独立库，用旧版迁移器 `verify`，核对开关原值、结果列默认值和历史详情，再切换连接及应用。若已恢复写流量，先保全并核对切换后的新增任务、回调和配置；回退方案须覆盖这些增量，避免直接覆盖活动库。
+
+### 历史库 baseline 前的索引修复
 
 历史库 baseline 前若缺少 V1～V47 的命名索引，使用 reconcile 工具先做只读计划：
 

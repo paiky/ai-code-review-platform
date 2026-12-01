@@ -18,7 +18,7 @@ BOOTSTRAP_DIR = Path(__file__).resolve().parents[1] / "migrations" / "bootstrap_
 MIGRATION_TABLE = "schema_migrations"
 MIGRATION_LOCK_PREFIX = "ai-code-review-schema-migrations"
 BASELINE_VERSION = 47
-DESTRUCTIVE_MIGRATION_VERSIONS = frozenset({56})
+DESTRUCTIVE_MIGRATION_VERSIONS = frozenset({56, 73})
 PROJECT_TARGET_TYPES = frozenset(
     {"BACKEND", "WEB_PC", "APP_IOS", "APP_ANDROID", "APP_CROSS_PLATFORM", "GENERAL"}
 )
@@ -560,6 +560,9 @@ def _migration_statement_already_satisfied(
     connection, migration: MigrationFile, statement: str
 ) -> bool:
     """Reconcile migration effects that already exist outside the migration ledger."""
+    if migration.version == 73 and "DROP COLUMN standard_review_enabled" in statement:
+        columns = inspect(connection).get_columns("code_quality_review_settings")
+        return all(column["name"] != "standard_review_enabled" for column in columns)
     optional_text_columns = {
         69: ("code_quality_agent_settings", "grouped_review_config_json"),
         70: ("code_quality_agent_workers", "resource_window_json"),

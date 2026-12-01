@@ -5,7 +5,8 @@ param(
     [Parameter(Position = 1)]
     [ValidateSet("local", "test")]
     [string] $Target = "local",
-    [switch] $ConfirmTest
+    [switch] $ConfirmTest,
+    [switch] $AllowDestructive
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,6 +21,9 @@ $arguments.Add($Action)
 $arguments.Add($Target)
 if ($ConfirmTest) {
     $arguments.Add("--confirm-test")
+}
+if ($AllowDestructive) {
+    $arguments.Add("--allow-destructive")
 }
 
 & $backendRunner @arguments
