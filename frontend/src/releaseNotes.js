@@ -1,5 +1,17 @@
 export const releaseNotes = [
   {
+    id: '2026-12-01-standard-review-retirement',
+    version: 'v1.6.0',
+    releaseDate: '2026-12-01',
+    title: 'Standard Review 退役',
+    summary: 'MR、Push 和手工任务触发的 AI 审查统一由 Agent Review 执行。历史 Standard 审查结果仍可在原任务详情中查看。',
+    highlights: [
+      'Agent 遇到网络故障且重试耗尽时，本次 AI 审查会显示失败原因。Standard 自动兜底已移除，任务保留已生成的规则审查结果。',
+      '需要复查历史 Standard 或降级审查的 GitLab 任务时，可在详情页选择「按原提交新建 Agent 审查」。MR 也可选择「按当前 MR 提交新建 Agent 审查」。新结果保存在独立任务中，方便与原结论对照。'
+    ],
+    tags: ['Agent Review', 'Standard Review', '历史任务']
+  },
+  {
     id: '2026-11-30-agent-runtime-overview',
     version: 'v1.5.1',
     releaseDate: '2026-11-30',
