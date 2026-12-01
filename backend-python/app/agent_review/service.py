@@ -436,6 +436,8 @@ def enqueue_agent_review(
         if unified_review:
             if os.getenv("AGENT_REVIEW_GROUP_PLAN", "").lower() == "true":
                 input_case["groupPlanEnabled"] = True
+            if os.getenv("AGENT_REVIEW_CONTEXT_SUMMARY", "").lower() == "true":
+                input_case["contextSummaryEnabled"] = True
             grouped = repository.effective_grouped_review_settings(settings_record)
             budgets = {**budgets, "maxTurns": grouped.maxTurns, "submitByTurn": grouped.maxTurns - 3}
             input_case["groupedReview"] = grouped.model_dump()

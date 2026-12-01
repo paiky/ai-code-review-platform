@@ -4658,10 +4658,19 @@ function groupCountText(value) {
 }
 
 function GroupRequestNotes({ item }) {
+  const reason = { FINAL_TURN: '收尾轮', INPUT_LIMIT: '摘要输入超限', NO_READS: '无可引用的读取记录',
+    INTERRUPTED: '时间不足或已取消', PROVIDER_ERROR: '摘要请求失败', INVALID_SUMMARY: '摘要或引用无效',
+    CONTEXT_LIMIT: '重建后超限' }[item.compressionReason];
   return <>
     {Number.isSafeInteger(item.compressionBeforeTokens) && (
       <Tag color="purple">压缩 {item.compressionBeforeTokens} → {item.compressionAfterTokens} Token</Tag>
     )}
+    {item.compressionMethod && <span>
+      {item.compressionMethod === 'MODEL' ? '模型摘要' : '本地摘录'}{reason && `（${reason}）`}
+      {Number.isSafeInteger(item.summaryDurationMs) && ` · 摘要耗时 ${formatJourneyDuration(item.summaryDurationMs)}`}
+      {Number.isSafeInteger(item.summaryInputTokens) && ` · 入 ${groupCountText(item.summaryInputTokens)}`}
+      {Number.isSafeInteger(item.summaryOutputTokens) && ` · 出 ${groupCountText(item.summaryOutputTokens)}`}
+    </span>}
     {item.finalSubmission && <Tag color="gold">收尾提交</Tag>}
   </>;
 }

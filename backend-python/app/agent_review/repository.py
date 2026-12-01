@@ -2640,9 +2640,18 @@ def _save_group_pass_progress(
                 if len(detail.encode("utf-8")) > 60_000 and "candidates" in data:
                     data.pop("candidates")
                     detail = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-                if "groupPlan" in data and len(detail.encode("utf-8")) > 60_000:
-                    # Preserve the plan and findings when a long turn history competes for TEXT space.
-                    data["turns"] = [{key: turn[key] for key in ("turn", "status")} for turn in data["turns"]]
+                if len(detail.encode("utf-8")) > 60_000 and (
+                    "groupPlan" in data or any("compressionMethod" in turn for turn in data["turns"])
+                ):
+                    # Preserve compression details preferentially within the per-event TEXT budget.
+                    size = len(detail.encode("utf-8"))
+                    for turn in sorted(data["turns"], key=lambda item: "compressionMethod" in item):
+                        compact = {"turn": turn["turn"], "status": turn["status"]}
+                        size -= len(json.dumps(turn, separators=(",", ":"))) - len(json.dumps(compact, separators=(",", ":")))
+                        turn.clear()
+                        turn.update(compact)
+                        if size <= 60_000:
+                            break
                     detail = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
                 if record is None:
                     db.add(CodeQualityReviewProgressEvent(
@@ -2705,6 +2714,14 @@ def _safe_group_pass(
             )),
             **({"finalSubmission": True} if turn.get("finalSubmission") is True else {}),
         })
+        clean_turn = row["turns"][-1]
+        if "compressionBeforeTokens" in clean_turn and turn.get("compressionMethod") in ("MODEL", "LOCAL"):
+            clean_turn["compressionMethod"] = turn["compressionMethod"]
+            clean_turn.update(_safe_group_pass_metrics(turn, ("summaryDurationMs", "summaryInputTokens", "summaryOutputTokens")))
+            if turn["compressionMethod"] == "LOCAL" and turn.get("compressionReason") in (
+                "FINAL_TURN", "INPUT_LIMIT", "NO_READS", "INTERRUPTED", "PROVIDER_ERROR", "INVALID_SUMMARY", "CONTEXT_LIMIT",
+            ):
+                clean_turn["compressionReason"] = turn["compressionReason"]
     check = value.get("factCheck")
     if isinstance(check, dict) and check.get("status") in stages:
         row["factCheck"] = {"status": check["status"], **_safe_group_pass_metrics(

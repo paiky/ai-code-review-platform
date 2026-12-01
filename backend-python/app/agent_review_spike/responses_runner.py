@@ -12,6 +12,7 @@ import httpx
 
 from app.agent_review.schemas import AgentConversationSummaryKind
 from app.agent_review_spike.model_request import retryable_transport_status
+from app.agent_review_spike.context_summary import ContextSummarizer
 from app.agent_review_spike.budgets import DEFAULT_AGENT_BUDGETS, validate_agent_budgets
 from app.agent_review_spike.conversation_capture import (
     AgentReviewProgress,
@@ -267,7 +268,12 @@ class OpenAIResponsesAgentRunner:
                 )
                 history = initial_payload["input"]
                 seen_call_ids: set[str] = set()
-                context = ReviewContext(len(history), context_soft_limit) if context_soft_limit is not None else None
+                context = None
+                if context_soft_limit is not None:
+                    summarizer = ContextSummarizer(
+                        self.transport.create, self.clock, deadline, cancel_event, usage,
+                    ) if case.get("contextSummaryEnabled") is True else None
+                    context = ReviewContext(len(history), context_soft_limit, summarizer)
                 final_submission = False
                 while not final_submission and (context is not None or turn_count < self.config.max_turns):
                     self._check_control(cancel_event, deadline)

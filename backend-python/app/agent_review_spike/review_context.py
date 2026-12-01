@@ -4,7 +4,10 @@ import json
 from collections import deque
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.agent_review_spike.context_summary import ContextSummarizer
 
 
 CONTEXT_LIMIT = 200_000
@@ -53,9 +56,10 @@ def _context_encoding() -> Any:
 
 
 class ReviewContext:
-    def __init__(self, initial_count: int, soft_limit: int) -> None:
+    def __init__(self, initial_count: int, soft_limit: int, summarizer: ContextSummarizer | None = None) -> None:
         self.initial_count = initial_count
         self.soft_limit = soft_limit
+        self.summarizer = summarizer
         self.turn_starts: list[int] = []
         self.notes: deque[dict[str, Any]] = deque(maxlen=16)
 
@@ -69,8 +73,18 @@ class ReviewContext:
         if size >= COMPRESSION_THRESHOLD and self.turn_starts:
             # Remove complete turns, keeping function calls paired with their output.
             before = size
+            previous = history[self.initial_count:] if self.summarizer else []
             self._compress(payload, history_key)
             size = estimate_context_tokens(payload)
+            if self.summarizer and size >= COMPRESSION_THRESHOLD:
+                if metrics is not None:
+                    metrics.update(compressionMethod="LOCAL", compressionReason="CONTEXT_LIMIT")
+            elif self.summarizer:
+                retained = len(history) - self.initial_count - 1
+                removed = previous[:len(previous) - retained]
+                self.summarizer.apply(payload, history_key, self.initial_count, removed,
+                                      metrics if metrics is not None else {}, final)
+                size = estimate_context_tokens(payload)
             if metrics is not None:
                 metrics.update(compressionBeforeTokens=before, compressionAfterTokens=size)
         if metrics is not None:
