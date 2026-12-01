@@ -424,51 +424,6 @@ def list_evaluation_cases(
     )
 
 
-def list_evaluation_runs(
-    db: Session,
-    *,
-    project_id: int | None,
-    provider: str | None,
-    profile: str | None,
-    run_type: str | None,
-    status: str | None,
-    page_no: int,
-    page_size: int,
-) -> dict[str, Any]:
-    ensure_evaluation_run_schema(db)
-    page_no = max(page_no, 1)
-    page_size = max(page_size, 1)
-    filters = []
-    if project_id is not None:
-        filters.append(EvaluationRun.project_id == project_id)
-    if provider:
-        filters.append(EvaluationRun.provider == provider)
-    if profile:
-        filters.append(EvaluationRun.profile == profile)
-    if run_type:
-        filters.append(EvaluationRun.run_type == run_type)
-    if status:
-        filters.append(EvaluationRun.status == status)
-
-    total_stmt = select(func.count()).select_from(EvaluationRun)
-    rows_stmt = select(EvaluationRun, Project).outerjoin(Project, Project.id == EvaluationRun.project_id)
-    if filters:
-        total_stmt = total_stmt.where(and_(*filters))
-        rows_stmt = rows_stmt.where(and_(*filters))
-    total = db.scalar(total_stmt) or 0
-    rows = db.execute(
-        rows_stmt.order_by(EvaluationRun.created_at.desc(), EvaluationRun.id.desc())
-        .limit(page_size)
-        .offset((page_no - 1) * page_size)
-    ).all()
-    return page_response(
-        [evaluation_run_to_response(record, project=project) for record, project in rows],
-        page_no,
-        page_size,
-        total,
-    )
-
-
 def _safe_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 

@@ -1,6 +1,6 @@
 # 83 · 质量治理后台退役方案
 
-2026-12-01，以 `main@58581fd` 为基线。**当前状态：阶段 0 已交付，阶段一已完成隔离验收与调用方盘点，阶段二前端已在 `feat/quality-governance-retirement` 完成构建与浏览器验收，待发布。阶段三尚未开始。** 本文承接 [82 号 Standard Review 退役方案](82-standard-review-retirement-plan.md) 留下的质量治理议题。原始设计见 [35 号质量评估与规则缺口方案](35-review-quality-evaluation-and-rule-gap-governance.md)。
+2026-12-01，以 `main@58581fd` 为基线。**当前状态：阶段 0 已交付，阶段一已完成隔离验收与调用方盘点，阶段二前端和阶段三后端均已在 `feat/quality-governance-retirement` 完成隔离验收，待发布。** 本文承接 [82 号 Standard Review 退役方案](82-standard-review-retirement-plan.md) 留下的质量治理议题。原始设计见 [35 号质量评估与规则缺口方案](35-review-quality-evaluation-and-rule-gap-governance.md)。
 
 **实施顺序：先修复任务详情返回列表（0A），再收敛模型连接入口（0B），随后进入质量治理退役的阶段一至三。** 两项优化可分别交付。下文的 4,185 行和 14 个拟撤 API 仅统计质量治理部分。
 
@@ -59,8 +59,8 @@
 | 后端实现 | 物理行 |
 |---|---:|
 | [样本与回放](../backend-python/app/evaluation) | 1,434 |
-| [质量看板与 Agent 对照](../backend-python/app/review_quality) | 1,230 |
-| [规则缺口看板](../backend-python/app/code_quality/rule_gap_dashboard.py) | 898 |
+| 质量看板与 Agent 对照（基线路径 `app/review_quality/`） | 1,230 |
+| 规则缺口看板（基线路径 `app/code_quality/rule_gap_dashboard.py`） | 898 |
 | [验收记录](../backend-python/app/review_quality_acceptance) | 623 |
 
 2026-12-01 对指定部署的 MySQL 5.7.31 进行了只读汇总。近 28 天按数据库查询时点和各表 `created_at` 统计。以下反映业务写入量；直接 URL 访问、只读 API 调用和其他部署的使用情况需另看访问记录。
@@ -80,8 +80,8 @@
 | 对象 | 实施完成后的行为 |
 |---|---|
 | 五个旧页面及详情 | 移除 `/review-quality`、`/evaluation-cases`、`/rule-gaps`、`/acceptance-gates`、`/evaluation-runs`，以及验收、回放的 `/:id`。旧书签走现有前端通配路由返回首页。同步移除任务详情的看板跳转和隐藏的样本录入组件，任务内原有证据照常可读。 |
-| 样本维护 API（4 个） | 建议复用现有 `GET/POST /api/evaluation-cases` 和 `GET/PUT /api/evaluation-cases/{id}`。维护者可查找样本、从真实 Finding 建样及修订裁决，沿用既有字段与校验；空库也有录入路径。 |
-| 页面专属 API（14 个） | 撤下质量看板、Agent 对照和导出 3 个，规则缺口看板 1 个，验收记录 4 个，样本缺口归因 GET/PUT 2 个，以及 `/api/evaluation-runs` 批次及明细操作 4 个。实施后从 OpenAPI 移除，旧地址返回 404。实际路由按[质量看板](../backend-python/app/review_quality/api.py)、[规则缺口](../backend-python/app/code_quality/api.py)、[验收](../backend-python/app/review_quality_acceptance/api.py)和[样本与回放](../backend-python/app/evaluation/api.py)核验。 |
+| 样本维护 API（4 个） | 保留 `GET/POST /api/evaluation-cases` 和 `GET/PUT /api/evaluation-cases/{id}`。维护者可查找样本、从真实 Finding 建样及修订裁决，沿用既有字段与校验；空库也有录入路径。 |
+| 页面专属 API（14 个） | 撤下质量看板、Agent 对照和导出 3 个，规则缺口看板 1 个，验收记录 4 个，样本缺口归因 GET/PUT 2 个，以及 `/api/evaluation-runs` 批次及明细操作 4 个。实施后从 OpenAPI 移除，旧地址返回 404。逐项 HTTP 方法和地址见[退役契约检查](../backend-python/tests/contract/test_retired_quality_governance_api_contract.py)。 |
 | 离线复核 | 维护者按 [74 号固定样本操作说明](74-agent-review-fact-check-rollout-plan.md) 提供 `caseId/base/head/diff`。CLI 在进程内读取样本，创建批次并回写逐条结果，输出带 `evaluationRunId` 的报告；移除公开批次 API 时须保留这些内部函数及其依赖。[实际执行入口](../backend-python/app/evaluation/fact_check.py) |
 | 历史与数据库 | 全阶段 **0 项 DDL、0 项历史回填**。保留 `evaluation_cases`、`evaluation_runs`、`evaluation_run_items`、`review_quality_acceptance_gates`，保留原 ID、裁决、快照及关联。其他部署即使已有批次和验收记录，升级也保留原行；页面退役后历史仍可按 ID 只读查库。无需修改已发布迁移或引入新迁移。 |
 | 共享消费者 | 默认首页运行总览和 `/?view=diagnostics` 保留。诊断页的 `/api/command-center/governance` 仍查询样本、批次、验收与反馈模型，保持响应契约和空数据语义。[治理投影](../backend-python/app/command_center/repository.py) |
@@ -141,3 +141,20 @@
 - **目标与范围。** 按第 2 节核对 FastAPI 注册和调用者，删除看板聚合、双引擎对照导出、验收管理及缺口建议实现。裁剪归因与通用回放 HTTP 操作时保留样本维护和复核依赖，保留诊断页引用的 ORM 模型。按最终 diff 登记实际净减行数。
 - **授权边界与非目标。** 开发和验证使用隔离库。真实部署发布另行安排。本方案的范围到应用层清理为止；物理删表、清理历史报告、调用真实模型均不属于本阶段。
 - **验收与停止点。** 比较 OpenAPI 并直调旧地址核验 404；重走阶段一的样本录入、裁决修订、离线复核、诊断和反馈。隔离库预置历史批次、明细和验收记录，升级前后按主键核对原值；另验新批次能落库、历史任务及进度可读。完成后停在待发布状态。发布次序为前端后后端；若恢复旧页面，先恢复提供旧接口的后端，再回退前端，同库保留期间新增的样本与批次。
+
+#### 阶段三交付与验收 · 2026-12-01
+
+指定部署的维护者确认这 14 个操作没有已知外部调用方。该结论来自调用方确认和阶段一的仓库盘点；未取得生产访问日志。
+
+相对阶段二提交 `5ecb745`，后端 `app/` 净减 **2,928 行**。删除看板、Agent 对照与导出、缺口建议、验收管理、归因写入和通用回放列表实现。保留样本维护、离线 CLI 需要的批次创建与明细写入、历史归因序列化及诊断读取的验收模型。前后两阶段应用源码累计净减 **5,802 行**。
+
+| 验收项 | 隔离结果 |
+|---|---|
+| HTTP 契约 | 比较升级前后的 OpenAPI，操作数从 158 降至 144；差集恰为计划中的 14 项，逐项使用原方法请求均返回 404。其余 144 项操作定义逐项相同。 |
+| 历史与数据结构 | 用旧版本写入 2 条样本（含已有缺口归因）、1 个回放批次、2 条明细和 1 条验收记录。在同一 SQLite 库启动新版，并在新批次写入后再次核对：四张表中上述历史行按主键逐列相同，库结构相同。历史任务的结果、进度事件及样本详情响应也与旧版本相同。 |
+| 固定样本与 CLI | 在空库和升级库分别通过 API 建立两个 Finding 样本，修订、列表及详情读回成功。按阶段一的固定 diff 执行 CLI，两次均正确排除 1 条误报，保留 1 条真问题；新批次完成 2 条、失败 0 条，逐条报告与落库结果一致。模型响应来自模拟端点。 |
+| 诊断、反馈与记忆 | 空库诊断计数为零；升级库原项目仍为 2 条样本、1 个批次、1 条验收和 1 条反馈。新项目也能提交任务反馈，任务结果和项目记忆可按同一 Finding 找回反馈。 |
+
+定向执行退役路由、样本、任务缺口快照和命令中心共 16 项 HTTP 契约检查，全部通过。变更文件 Ruff 与编译检查通过。全仓 Ruff 仍有三处既有告警；按仓库约定未修改或运行单元测试，旧观察指标单测仍导入已删除模块，会阻断全量测试收集。
+
+本阶段没有新增或修改 DDL、迁移、线上数据或部署。发布使用阶段二前端后再升级后端；需要恢复旧页面时先恢复阶段二提交中的后端，再回退前端。

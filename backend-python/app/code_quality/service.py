@@ -18,7 +18,6 @@ from sqlalchemy.orm import Session
 
 from app.code_quality.severity_policy import read_policy
 from app.code_quality.providers import run_fix_provider, test_provider_connection
-from app.code_quality.rule_gap_dashboard import get_rule_gap_dashboard
 from app.code_quality.refinement_repository import (
     find_refinement,
     list_refinement_responses,
@@ -1479,25 +1478,6 @@ def get_progress_response(
             raise AppError("BAD_REQUEST", "Group progress requires reviewKey, runId, claimAttempt and groupId", 400)
         return list_group_pass_progress(db, task_id, review_key, run_id, claim_attempt, group_id)
     return list_progress(db, task_id, review_key)
-
-
-def get_rule_gap_dashboard_response(
-    db: Session,
-    *,
-    project_id: int | None = None,
-    gap_type: str | None = None,
-    signal: str | None = None,
-    recent_days: int | None = 30,
-    limit: int = 50,
-) -> dict[str, Any]:
-    return get_rule_gap_dashboard(
-        db,
-        project_id=project_id,
-        gap_type=gap_type,
-        signal=signal,
-        recent_days=recent_days,
-        limit=limit,
-    )
 
 
 def get_job_queue_response(db: Session) -> dict[str, Any]:

@@ -617,13 +617,12 @@ Windows 自动启动配置不会进入远程 runtime，也不会改变原离线�
 - Agent 使用本仓库的受控工具。Claude CLI 通过 MCP 暴露工具，HTTP Runner 使用模型协议注册的函数工具。运行时不开放 Bash、文件编辑、Web 或子 Agent。
 - 自动审查受全局能力开关、项目触发策略、Agent 运行时和 Worker 可用性约束。项目策略当前固定返回 `AGENT` 和外发许可兼容值。部署时应按组织要求确认可发送到模型端点的源码范围。
 - Worker 使用受限出站网络，只允许访问已批准模型端点。
-- 脱敏导出不包含源码、完整 diff、Key、Prompt、模型思维过程或 MCP 源码。
 - `docs/41` 保存该专项的历史样本门禁与双引擎对照记录。Worker 当前扩缩容操作见本手册部署章节。
 
-无真实 Provider Key 时，可使用阶段 3A 合成观察接口验证：
+无需调用模型即可读取当前 Agent 运行总览：
 
 ```powershell
-Invoke-RestMethod "http://localhost:8090/api/review-quality/agent-observation?syntheticDemo=true" |
+Invoke-RestMethod "http://localhost:8090/api/command-center/runtime" |
   ConvertTo-Json -Depth 20
 ```
 

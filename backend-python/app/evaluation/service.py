@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -24,10 +23,8 @@ from app.evaluation.repository import (
     get_evaluation_run,
     get_evaluation_run_item,
     list_evaluation_run_items,
-    list_evaluation_runs,
     list_evaluation_cases,
     refresh_evaluation_run_aggregate,
-    rule_gap_attribution_to_response,
     update_evaluation_case,
     update_evaluation_run_item,
 )
@@ -49,17 +46,6 @@ VERDICTS = {
 SOURCES = {"AI_FINDING", "MANUAL"}
 RUN_TYPES = {"EVALUATION", "REVIEW_REPLAY"}
 RUN_STATUSES = {"PENDING", "RUNNING", "COMPLETED", "FAILED", "CANCELED"}
-RULE_GAP_ATTRIBUTION_TYPES = {
-    "RULE_GAP_CAUSED",
-    "RULE_GAP_RELATED",
-    "NOT_RULE_GAP",
-    "PROMPT_ISSUE",
-    "MODEL_REASONING_ISSUE",
-    "PROJECT_POLICY_MISSING",
-    "INSUFFICIENT_LABEL",
-}
-RULE_GAP_PROVEN_ATTRIBUTIONS = {"RULE_GAP_CAUSED", "RULE_GAP_RELATED"}
-RULE_GAP_PROVEN_VERDICTS = {"FALSE_POSITIVE", "CONTEXT_MISSING", "MISSING_FINDING"}
 _LOCAL_PATH_PATTERNS = [
     re.compile(r"[A-Za-z]:\\[^\s,;'\"}]+"),
     re.compile(r"/[^\s,;'\"}]+(?:/\.local|/review-workspaces|/worktrees|/mirrors|/tmp)[^\s,;'\"}]*"),
@@ -106,31 +92,6 @@ def get_evaluation_case_response(db: Session, case_id: int) -> dict[str, Any]:
     if record is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Evaluation case not found: {case_id}", 404)
     return _case_response(db, record)
-
-
-def get_rule_gap_attribution_response(db: Session, case_id: int) -> dict[str, Any]:
-    record = get_evaluation_case(db, case_id)
-    if record is None:
-        raise AppError("RESOURCE_NOT_FOUND", f"Evaluation case not found: {case_id}", 404)
-    return rule_gap_attribution_to_response(record)
-
-
-def update_rule_gap_attribution_response(db: Session, case_id: int, request: dict[str, Any]) -> dict[str, Any]:
-    record = get_evaluation_case(db, case_id)
-    if record is None:
-        raise AppError("RESOURCE_NOT_FOUND", f"Evaluation case not found: {case_id}", 404)
-    values = {
-        "rule_gap_attribution_type": _normalize_optional_enum(
-            request.get("attributionType"), RULE_GAP_ATTRIBUTION_TYPES, "attributionType"
-        ),
-        "rule_gap_summary_json": json.dumps(_rule_gap_summary_from_request(request.get("ruleGapSummary")), ensure_ascii=False),
-        "rule_gap_attribution_comment": _safe_summary_text(request.get("comment"), 4000) or None,
-        "rule_gap_attributed_by": _clean_text(request.get("attributedBy"), 128),
-        "rule_gap_attributed_at": datetime.now(),
-    }
-    updated = update_evaluation_case(db, record, values)
-    db.commit()
-    return rule_gap_attribution_to_response(updated)
 
 
 def update_evaluation_case_response(db: Session, case_id: int, request: dict[str, Any]) -> dict[str, Any]:
@@ -228,29 +189,6 @@ def create_evaluation_run_response(db: Session, request: dict[str, Any]) -> dict
     record = create_evaluation_run(db, values, ordered_cases)
     db.commit()
     return get_evaluation_run_response(db, record.id)
-
-
-def list_evaluation_run_response(
-    db: Session,
-    *,
-    project_id: int | None,
-    provider: str | None,
-    profile: str | None,
-    run_type: str | None,
-    status: str | None,
-    page_no: int,
-    page_size: int,
-) -> dict[str, Any]:
-    return list_evaluation_runs(
-        db,
-        project_id=project_id,
-        provider=_clean_text(provider, 64),
-        profile=_clean_text(profile, 64),
-        run_type=_normalize_optional_enum(run_type, RUN_TYPES, "runType"),
-        status=_normalize_optional_enum(status, RUN_STATUSES, "status"),
-        page_no=page_no,
-        page_size=page_size,
-    )
 
 
 def get_evaluation_run_response(db: Session, run_id: int) -> dict[str, Any]:
