@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from app.code_quality.models import CodeQualityReviewResult
 from app.core.errors import AppError
 from app.core.json_utils import read_json
-from app.review_feedback.models import ReviewItemFeedback
 from app.review_feedback.repository import (
     feedback_to_response,
     get_feedback,
@@ -21,7 +20,7 @@ from app.review_feedback.repository import (
     update_feedback_status,
     upsert_feedback,
 )
-from app.review_record.models import ReviewResult, ReviewTask
+from app.review_record.models import ReviewTask
 
 
 SOURCE_TYPES = {"RULE_REMINDER", "AI_FINDING"}
@@ -91,12 +90,18 @@ def attach_ai_finding_feedbacks(
     return items
 
 
+def require_writable_feedback(source_type: str) -> None:
+    if source_type == "RULE_REMINDER":
+        raise AppError("HISTORICAL_RULE_CARD", "历史规则提醒反馈仅供查看", 409)
+
+
 def create_or_update_feedback(db: Session, task_id: int, request: dict[str, Any]) -> dict[str, Any]:
     task = db.get(ReviewTask, task_id)
     if task is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {task_id}", 404)
 
     source_type = _normalize_enum(request.get("sourceType"), SOURCE_TYPES, "sourceType")
+    require_writable_feedback(source_type)
     item_fingerprint = _clean_text(
         request.get("itemFingerprint") or request.get("feedbackKey") or request.get("fingerprint"),
         128,
@@ -111,7 +116,9 @@ def create_or_update_feedback(db: Session, task_id: int, request: dict[str, Any]
         if reason_type == "CONTEXT_MISSING"
         else []
     )
-    target = _resolve_feedback_target(db, task, source_type, item_fingerprint, request)
+    target = _ai_targets(db, task).get(item_fingerprint)
+    if target is None:
+        raise AppError("RESOURCE_NOT_FOUND", f"Feedback target not found: {item_fingerprint}", 404)
     snapshot_json = json.dumps(target.get("snapshot") or {}, ensure_ascii=False)
     record = upsert_feedback(
         db,
@@ -182,6 +189,7 @@ def update_feedback_status_response(db: Session, feedback_id: int, request: dict
     record = get_feedback(db, feedback_id, lock=True)
     if record is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Feedback not found: {feedback_id}", 404)
+    require_writable_feedback(record.source_type)
     status = _normalize_enum(request.get("status"), STATUSES, "status")
     updated = update_feedback_status(
         db,
@@ -191,43 +199,6 @@ def update_feedback_status_response(db: Session, feedback_id: int, request: dict
     )
     db.commit()
     return feedback_to_response(updated)
-
-
-def _resolve_feedback_target(
-    db: Session,
-    task: ReviewTask,
-    source_type: str,
-    item_fingerprint: str,
-    request: dict[str, Any],
-) -> dict[str, Any]:
-    targets = _rule_targets(db, task) if source_type == "RULE_REMINDER" else _ai_targets(db, task)
-    target = targets.get(item_fingerprint)
-    if target is not None:
-        return target
-    if source_type == "RULE_REMINDER" and request.get("riskTitle"):
-        return _fallback_target(source_type, item_fingerprint, request)
-    raise AppError("RESOURCE_NOT_FOUND", f"Feedback target not found: {item_fingerprint}", 404)
-
-
-def _rule_targets(db: Session, task: ReviewTask) -> dict[str, dict[str, Any]]:
-    result = db.scalars(select(ReviewResult).where(ReviewResult.task_id == task.id)).first()
-    risk_card = read_json(result.risk_card_json, {}) if result is not None else {}
-    if not isinstance(risk_card, dict):
-        return {}
-    targets = {}
-    for item in risk_card.get("riskItems") or []:
-        if not isinstance(item, dict):
-            continue
-        key = rule_item_fingerprint(item)
-        targets[key] = {
-            "cardId": risk_card.get("cardId"),
-            "riskId": item.get("riskId"),
-            "riskType": item.get("category") or item.get("ruleCode"),
-            "riskTitle": _clean_text(item.get("title"), 255),
-            "originalRiskLevel": item.get("riskLevel"),
-            "snapshot": item,
-        }
-    return targets
 
 
 def _ai_targets(db: Session, task: ReviewTask) -> dict[str, dict[str, Any]]:
@@ -254,24 +225,6 @@ def _ai_targets(db: Session, task: ReviewTask) -> dict[str, dict[str, Any]]:
                 "snapshot": finding,
             }
     return targets
-
-
-def _fallback_target(source_type: str, item_fingerprint: str, request: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "cardId": _clean_text(request.get("cardId"), 128),
-        "riskId": _clean_text(request.get("riskId"), 128),
-        "reviewKey": _clean_text(request.get("reviewKey"), 64),
-        "findingIndex": _to_int(request.get("findingIndex")),
-        "riskType": _clean_text(request.get("riskType"), 64),
-        "riskTitle": _clean_text(request.get("riskTitle"), 255) or item_fingerprint,
-        "originalRiskLevel": _clean_text(request.get("originalRiskLevel"), 32),
-        "snapshot": {
-            "sourceType": source_type,
-            "itemFingerprint": item_fingerprint,
-            "riskTitle": request.get("riskTitle"),
-            "riskType": request.get("riskType"),
-        },
-    }
 
 
 def rule_item_fingerprint(item: dict[str, Any]) -> str:

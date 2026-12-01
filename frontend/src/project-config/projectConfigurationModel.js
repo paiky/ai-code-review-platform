@@ -70,13 +70,11 @@ export function normalizeProjectConfiguration(configuration) {
   return {
     targetType: configuration?.targetType || 'GENERAL',
     targetConfig: {
-      templateCode: targetConfig.templateCode || 'general-default',
       codeQualityProfileCode: targetConfig.codeQualityProfileCode || null,
       providerCode: targetConfig.providerCode || null,
       pathPatterns: Array.isArray(targetConfig.pathPatterns) && targetConfig.pathPatterns.length
         ? targetConfig.pathPatterns
-        : ['**/*'],
-      reminderCardEnabled: Boolean(targetConfig.reminderCardEnabled)
+        : ['**/*']
     },
     aiReviewModels: Array.isArray(configuration?.aiReviewModels)
       ? configuration.aiReviewModels.map((item, index) => ({
@@ -92,7 +90,6 @@ export function normalizeProjectConfiguration(configuration) {
     reviewSettings: {
       triggerOnMr: reviewSettings.triggerOnMr !== false,
       triggerOnPush: Boolean(reviewSettings.triggerOnPush),
-      triggerOnlyWhenRiskMatched: Boolean(reviewSettings.triggerOnlyWhenRiskMatched),
       autoFixEnabled: reviewSettings.autoFixEnabled === true,
       pushBranchPatterns: Array.isArray(reviewSettings.pushBranchPatterns)
         ? reviewSettings.pushBranchPatterns

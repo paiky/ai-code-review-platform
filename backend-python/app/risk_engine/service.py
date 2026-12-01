@@ -5,8 +5,6 @@ import re
 from typing import Any
 from uuid import uuid4
 
-from app.change_analysis.service import analyze_changes, summarize_changes_without_rule_matching
-
 
 RISK_WEIGHT = {"NONE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
@@ -58,22 +56,6 @@ RISK_RULES = {
     "MQ_RETRY_DLQ_CHANGE_CHECK": ("MQ_RETRY_DLQ", "HIGH", "MQ 重试、死信或 ack 变更需要确认失败闭环", "检测到重试、死信、ack/nack、异常捕获或幂等 key 逻辑发生变化，需要确认失败消息处理闭环。", "可能导致重复消费、消息丢失、死信堆积、重试风暴或人工补偿缺失。", "HIGH", "出现 retry / dead letter / ack / idempotency 等失败处理信号。", ["确认失败消息进入可观测、可补偿的路径。"], ["BACKEND", "SRE", "QA"]),
     "CONFIG_RELEASE_CHECK": ("CONFIG", "MEDIUM", "配置变更需要确认灰度、默认值和回滚策略", "检测到 YAML、properties、Nacos 或开关配置发生变化，需要确认配置生效范围和上线策略。", "可能导致环境差异、配置缺失、开关误开或发布后无法快速回滚。", None, None, ["确认新增配置是否有安全默认值。", "确认不同环境配置是否同步。"], ["BACKEND", "SRE", "QA"]),
 }
-
-
-def analyze_task_changes(
-    changed_files: list[dict], diff_text: str | None, template: dict | None, reminder_card_enabled: bool,
-) -> tuple[dict, dict | None]:
-    if template is None:
-        return summarize_changes_without_rule_matching(changed_files, diff_text, card_retired=True), None
-    analysis = (
-        analyze_changes(changed_files, diff_text)
-        if reminder_card_enabled
-        else summarize_changes_without_rule_matching(changed_files, diff_text)
-    )
-    rule_codes = template.get("focusRuleCodes") or template.get("enabledRuleCodes", [])
-    return analysis, generate_risk_card(
-        analysis, rule_codes if reminder_card_enabled else [], template.get("recommendedChecks", []),
-    )
 
 
 def generate_risk_card(analysis: dict, enabled_rule_codes: list[str], recommended_checks: list[str] | None = None) -> dict:

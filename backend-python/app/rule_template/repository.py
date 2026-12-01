@@ -1,10 +1,6 @@
-from datetime import datetime
-import json
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.json_utils import page_response, read_json, read_json_array
 from app.risk_engine.service import RISK_RULES
@@ -159,12 +155,6 @@ def get_enabled_template(db: Session, template_code: str) -> dict:
     return template_to_dict(_get_enabled_template_record(db, template_code))
 
 
-def get_task_rule_template(db: Session, template_code: str) -> dict | None:
-    if get_settings().rule_card_retirement_enabled:
-        return None
-    return get_enabled_template(db, template_code)
-
-
 def get_notification_rules(db: Session, template_code: str) -> dict:
     template = _get_enabled_template_record(db, template_code)
     template_data = template_to_dict(template)
@@ -189,33 +179,6 @@ def get_notification_rules(db: Session, template_code: str) -> dict:
             for group in NOTIFICATION_RULE_GROUPS
         ],
     }
-
-
-def update_notification_rules(db: Session, template_code: str, focus_rule_codes: list[str] | None) -> dict:
-    template = _get_enabled_template_record(db, template_code)
-    allowed_rule_codes = {
-        rule_code
-        for group in NOTIFICATION_RULE_GROUPS
-        for rule_code in group["ruleCodes"]
-    }
-    normalized = []
-    for value in focus_rule_codes or []:
-        rule_code = str(value or "").strip().upper()
-        if not rule_code:
-            continue
-        if rule_code not in allowed_rule_codes:
-            raise AppError("VALIDATION_ERROR", f"Unsupported notification rule code: {rule_code}", 400)
-        if rule_code not in normalized:
-            normalized.append(rule_code)
-
-    config = read_json(template.config_json, {})
-    if not isinstance(config, dict):
-        config = {}
-    config["focusRuleCodes"] = normalized
-    template.config_json = json.dumps(config, ensure_ascii=False)
-    template.updated_at = datetime.now()
-    db.commit()
-    return get_notification_rules(db, template_code)
 
 
 def _get_enabled_template_record(db: Session, template_code: str) -> RuleTemplate:

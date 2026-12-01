@@ -672,13 +672,11 @@ def _normalize_review_statuses(values: list[str] | None) -> list[str]:
     ]
 
 
-def save_review_result(
+def save_change_analysis(
     db: Session,
     *,
     task: ReviewTask,
     analysis: dict,
-    risk_card: dict | None,
-    reminder_card_enabled: bool = True,
 ) -> ReviewResult:
     now = datetime.now()
     result = ReviewResult(
@@ -686,12 +684,12 @@ def save_review_result(
         project_id=task.project_id,
         template_code=task.template_code,
         target_type=task.target_type,
-        reminder_card_enabled=risk_card is not None and reminder_card_enabled,
-        risk_level=risk_card["riskLevel"] if risk_card is not None else RETIRED_RULE_RISK_LEVEL,
-        risk_item_count=len(risk_card["riskItems"]) if risk_card is not None else 0,
+        reminder_card_enabled=False,
+        risk_level=RETIRED_RULE_RISK_LEVEL,
+        risk_item_count=0,
         change_analysis_json=json.dumps(analysis, ensure_ascii=False),
-        risk_card_json=json.dumps(risk_card, ensure_ascii=False),
-        summary=risk_card["summary"] if risk_card is not None else None,
+        risk_card_json="null",
+        summary=None,
         created_at=now,
         updated_at=now,
     )

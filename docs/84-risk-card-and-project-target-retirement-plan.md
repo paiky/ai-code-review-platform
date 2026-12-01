@@ -1,6 +1,6 @@
 # 84 · 风险提醒卡与项目端类型退役计划
 
-2026-12-01，以 `main@316b496` 为基线。**阶段 0 已完成指定部署盘点，阶段 1 已完成开发与隔离验收。默认写入仍产卡，阶段 2 至 4 待实施。** 本文承接 [72 号文件规则](72-file-rule-matching-rollout-plan.md) 和 [83 号历史兼容约定](83-quality-governance-retirement-plan.md)。
+2026-12-01，以 `main@316b496` 为基线。**阶段 0 已完成指定部署盘点，阶段 1、2 已完成开发与隔离验收。本分支的新任务已停止产卡，待发布；阶段 3、4 待实施。** 本文承接 [72 号文件规则](72-file-rule-matching-rollout-plan.md) 和 [83 号历史兼容约定](83-quality-governance-retirement-plan.md)。
 
 ## 1. 最终验收线
 
@@ -134,3 +134,18 @@
 | 前端 | 任务详情的「任务元信息」按需读取规则结果。Chrome 在桌面 1440px、手机 375px 以模拟响应分别检查历史卡、已保存无卡分析、404 和读取错误；打开抽屉前请求数为零。前端生产构建通过。 |
 
 **发布边界与停止点。** 阶段 1 停在默认产卡模式。后续切换前先部署兼容读端；旧读端能读取新分析行，但会将内部 RETIRED 显示为风险等级。恢复产卡时须保留兼容读端，以便继续查看切换期间的任务。阶段 2 的全量停产、设置入口清理与正式发布另行推进。本次 Python 编译与差异检查通过，定向 Ruff 仅有原有的 `risk_engine/service.py` 未使用变量告警；未运行单元测试。
+
+### 阶段 2 交付与验收 · 2026-12-01
+
+**新任务。** MR、Push 和 `POST /api/review-tasks/manual` 都只写共享变更分析。结果行保留变更文件和数量，卡载荷为 JSON 字面量 null。规则模板、项目提醒开关及阶段 1 的进程变量均不能恢复产卡。纯 Agent 手工审查和按原提交创建的新审查沿用 AI 结果接口，无共享分析时规则结果接口返回 404。项目端类型仍参与原有 Profile 选择。[Webhook 写入](../backend-python/app/project_integration/service.py) · [手工与重跑](../backend-python/app/review_record/service.py) · [分析落库](../backend-python/app/review_record/repository.py)
+
+**项目与历史客户端。** 项目配置页撤下规则模板、提醒开关和原先未参与门控的“风险命中后才触发”控件。综合配置请求可省略 `targetConfig.templateCode`、`reminderCardEnabled`；旧客户端仍可提交这两个字段，综合配置和端配置更新均忽略其值。已有端配置保留原存储值，读取时提醒开关返回 false；新配置使用端默认模板编码满足非空列。规则模板 GET 保留供旧客户端查询，修改模板通知规则的 PUT 返回 405。历史卡和规则反馈可按任务查看；新增或修改规则反馈、变更其处理状态及转为项目策略均返回 409。AI Finding 反馈沿用原入口。[项目配置](../backend-python/app/project_integration/repository.py) · [反馈入口](../backend-python/app/review_feedback/service.py)
+
+| 隔离场景 | 实际验收结果 |
+|---|---|
+| 切换与恢复 | 在同一 MySQL 5.7.44 临时库应用并核对 73 项迁移。用阶段 1 提交 `acd435a` 写入历史卡、提交规则反馈、入队并领取 MR 作业。切换后反馈与原通知按原 ID 可读；旧作业重复回调只落一条关联原规则结果 ID 的通知。有卡原地重跑返回 409。恢复阶段 1 写端后，新请求再次产卡，兼容读端仍可读取切换期间的空卡，首条历史卡与分析原文一致。 |
+| MR、Push、手工与重审 | 新 MR（MAJOR Finding）、Push（零 Finding）、失败 MR 分别得到 MAJOR、NO_RISK、REVIEW_FAILED；模拟发送各一次，重复回调保持幂等。AI 关闭时 MR 为 NOT_TRIGGERED，Push 为 SKIPPED 并保留 GLOBAL_DISABLED，均无通知。手工变更分析有文件清单、无规则通知。按原提交重审使用临时 Git 仓库的完整 base/head SHA，校验精确 diff 后另建任务，Worker 完成后为 NO_RISK。 |
+| 共享能力 | 新结果行的规则等级、卡片、摘要对外为空，规则项为零，规则统计分母不增加。MR、Push、按原提交重审均可读取 SECRET_SCAN 预检记录。新 Finding 反馈提交后可读回。同一 Push 的有卡/无卡输入得到相同的六类门控决定。 |
+| 配置与页面 | 停用隔离库中的旧模板后，省略旧字段或携带旧字段均可保存项目 Profile 与路径，既有配置的卡片字段原值不变。Chrome 验证了历史反馈展示、无卡、404、请求错误，以及在项目抽屉修改 MR 开关并保存；前端请求省略两个退役字段。生产构建、Python 编译和差异检查通过。定向 Ruff 仍报告阶段 1 已记录的 F841，按仓库约定未运行单元测试。 |
+
+**恢复与停止点。** 回到阶段 1 的前后端 `acd435a`，清除后端的 `RULE_CARD_RETIREMENT_ENABLED` 或设为 false，再核对待恢复项目的规则模板与提醒开关。阶段 2 期间新建的端配置默认关闭提醒，要恢复规则匹配需在旧版项目配置中启用。按原 ID 检查一条历史卡、一条退役期间的无卡结果，再以新请求核实产卡。不需要 DDL 或回填。隔离演练模拟了 GitLab、Worker 和钉钉；未接真实外部服务、未执行生产发布或自动修复写回。下一阶段从有效 Profile、修复配置与记忆范围的项目级承接开始。

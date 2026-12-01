@@ -16,6 +16,7 @@ from app.project_review_policy.repository import (
 )
 from app.review_feedback.models import ReviewItemFeedback
 from app.review_feedback.repository import get_feedback, update_feedback_status
+from app.review_feedback.service import require_writable_feedback
 
 
 POLICY_TYPES = {"PROJECT_RULE", "CONTEXT_FACT"}
@@ -28,6 +29,7 @@ def convert_feedback_to_policy_response(db: Session, feedback_id: int, request: 
     feedback = get_feedback(db, feedback_id, lock=True)
     if feedback is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Feedback not found: {feedback_id}", 404)
+    require_writable_feedback(feedback.source_type)
     _validate_convertible_feedback(feedback)
     project = db.get(Project, feedback.project_id)
     if project is None:

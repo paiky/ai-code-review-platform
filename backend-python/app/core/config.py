@@ -56,7 +56,6 @@ class Settings:
     agent_review_worker_id: str
     agent_review_worker_poll_seconds: int
     agent_review_lease_seconds: int
-    rule_card_retirement_enabled: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -143,7 +142,6 @@ class Settings:
                 os.getenv("AGENT_REVIEW_WORKER_POLL_SECONDS", "5")
             ),
             agent_review_lease_seconds=int(os.getenv("AGENT_REVIEW_LEASE_SECONDS", "60")),
-            rule_card_retirement_enabled=os.getenv("RULE_CARD_RETIREMENT_ENABLED", "false").lower() == "true",
         )
 
 

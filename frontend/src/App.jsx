@@ -339,16 +339,6 @@ function targetTypeLabel(value) {
   return TARGET_TYPE_OPTIONS.find(item => item.value === value)?.label || value || '-';
 }
 
-function defaultTemplateCodeForTargetType(targetType) {
-  if (targetType === 'BACKEND') return 'backend-default';
-  if (targetType === 'GENERAL') return 'general-default';
-  return 'frontend-default';
-}
-
-function defaultReminderCardEnabledForTargetType(targetType) {
-  return targetType === 'BACKEND';
-}
-
 function defaultPathPatternsForTargetType(targetType) {
   return TARGET_TYPE_DEFAULT_PATH_PATTERNS[targetType] || TARGET_TYPE_DEFAULT_PATH_PATTERNS.GENERAL;
 }
@@ -1970,11 +1960,11 @@ function TaskRuleResult({ taskId, updatedAt }) {
   if (error) return <Alert type="error" message={error} />;
   if (result === undefined) return <Spin size="small" />;
   if (!result) return <Text type="secondary">暂无规则分析结果</Text>;
-  if (result.riskCard) return <RiskCardView taskId={taskId} riskCard={result.riskCard} />;
+  if (result.riskCard) return <RiskCardView riskCard={result.riskCard} />;
   return <Text type="secondary">已保存变更分析，本次未生成规则提醒卡。</Text>;
 }
 
-function RiskCardView({ taskId, riskCard }) {
+function RiskCardView({ riskCard }) {
   const location = useLocation();
   const [activeReminderItemKeys, setActiveReminderItemKeys] = useState([]);
 
@@ -2033,19 +2023,12 @@ function RiskCardView({ taskId, riskCard }) {
                 {(!Array.isArray(item.maintenanceArtifacts) || item.maintenanceArtifacts.filter(artifact => artifact?.content).length === 0) && (
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可维护内容" />
                 )}
-                <ReviewFeedbackControl
-                  taskId={taskId}
-                  sourceType="RULE_REMINDER"
-                  itemFingerprint={item.feedbackKey}
-                  feedback={item.feedback}
-                  payload={{
-                    cardId: riskCard.cardId,
-                    riskId: item.riskId,
-                    riskType: item.category || item.ruleCode,
-                    riskTitle: item.title,
-                    originalRiskLevel: item.riskLevel
-                  }}
-                />
+                {item.feedback && (
+                  <Space wrap>
+                    <Tag>历史反馈 · {reviewFeedbackTypeLabel(item.feedback.feedbackType)}</Tag>
+                    <Text>{item.feedback.reasonText}</Text>
+                  </Space>
+                )}
               </div>
             )
           }))}
@@ -9756,6 +9739,7 @@ function RiskFeedbackPage() {
       width: 320,
       fixed: 'right',
       render: (_, row) => {
+        if (row.sourceType === 'RULE_REMINDER') return <Text type="secondary">历史反馈</Text>;
         const disabledReason = convertFeedbackToPolicyDisabledReason(row);
         return (
           <Space wrap>

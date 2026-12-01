@@ -7,7 +7,6 @@ from app.rule_template.repository import (
     get_enabled_template,
     get_notification_rules,
     list_enabled_templates,
-    update_notification_rules,
 )
 
 
@@ -27,12 +26,3 @@ async def get_rule_template(template_code: str, db: Session = Depends(get_db)) -
 @router.get("/{template_code}/notification-rules")
 async def get_rule_template_notification_rules(template_code: str, db: Session = Depends(get_db)) -> dict:
     return ok(get_notification_rules(db, template_code))
-
-
-@router.put("/{template_code}/notification-rules")
-async def update_rule_template_notification_rules(
-    template_code: str,
-    request: dict,
-    db: Session = Depends(get_db),
-) -> dict:
-    return ok(update_notification_rules(db, template_code, request.get("focusRuleCodes")))

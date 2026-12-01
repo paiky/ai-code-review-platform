@@ -164,11 +164,9 @@ export default function ProjectConfigurationDrawer({
     try {
       const defaults = await fetchProjectConfigurationDefaults(targetType);
       const nextTargetConfig = {
-        templateCode: defaults.targetConfig.templateCode,
         codeQualityProfileCode: defaults.targetConfig.codeQualityProfileCode || null,
         providerCode: defaults.targetConfig.providerCode || null,
-        pathPatterns: defaults.targetConfig.pathPatterns || ['**/*'],
-        reminderCardEnabled: Boolean(defaults.targetConfig.reminderCardEnabled)
+        pathPatterns: defaults.targetConfig.pathPatterns || ['**/*']
       };
       setTargetChange({
         beforeType: draft.targetType,
@@ -201,10 +199,6 @@ export default function ProjectConfigurationDrawer({
 
   const save = async () => {
     if (saving || memoryLoading || memoryConflict) return;
-    if (!draft?.targetConfig?.templateCode?.trim()) {
-      setError('请选择规则模板');
-      return;
-    }
     if (!draft.targetConfig.pathPatterns?.length) {
       setError('至少保留一条项目路径规则');
       return;
@@ -323,7 +317,7 @@ export default function ProjectConfigurationDrawer({
             {draft && (
               <>
                 <section className="project-config-drawer-section">
-                  <div className="project-config-form-grid two-columns">
+                  <div className="project-config-form-grid">
                     <label className="project-config-field">
                       <Text strong>端类型</Text>
                       <Select
@@ -331,15 +325,6 @@ export default function ProjectConfigurationDrawer({
                         loading={defaultLoading}
                         options={TARGET_TYPE_OPTIONS}
                         onChange={changeTargetType}
-                      />
-                    </label>
-                    <label className="project-config-field">
-                      <Text strong>规则模板</Text>
-                      <Select
-                        showSearch
-                        value={draft.targetConfig.templateCode}
-                        options={[{ value: draft.targetConfig.templateCode, label: draft.targetConfig.templateCode }]}
-                        onChange={value => updateTargetConfig('templateCode', value)}
                       />
                     </label>
                   </div>
@@ -365,16 +350,6 @@ export default function ProjectConfigurationDrawer({
                   </label>
                   <div className="project-config-switch-field">
                     <div>
-                      <Text strong>提醒卡片</Text>
-                      <Text type="secondary">Review 完成后展示结构化提醒卡片</Text>
-                    </div>
-                    <Switch
-                      checked={draft.targetConfig.reminderCardEnabled}
-                      onChange={checked => updateTargetConfig('reminderCardEnabled', checked)}
-                    />
-                  </div>
-                  <div className="project-config-switch-field">
-                    <div>
                       <Text strong>记忆库</Text>
                       <Text type="secondary">Agent Review 使用已关联且匹配本次变更的资料</Text>
                     </div>
@@ -394,9 +369,6 @@ export default function ProjectConfigurationDrawer({
                         <Descriptions size="small" column={1} className="project-config-change-list">
                           <Descriptions.Item label="端类型">
                             {targetTypeMeta(targetChange.beforeType).label} → {targetTypeMeta(targetChange.afterType).label}
-                          </Descriptions.Item>
-                          <Descriptions.Item label="规则模板">
-                            <ChangeValue value={targetChange.beforeConfig.templateCode} /> → <ChangeValue value={targetChange.afterConfig.templateCode} />
                           </Descriptions.Item>
                           <Descriptions.Item label="Profile">
                             <ChangeValue value={targetChange.beforeConfig.codeQualityProfileCode} /> → <ChangeValue value={targetChange.afterConfig.codeQualityProfileCode} />
@@ -424,10 +396,6 @@ export default function ProjectConfigurationDrawer({
                   <div className="project-config-switch-field">
                     <div><Text strong>PUSH 自动 Review</Text><Text type="secondary">代码推送满足条件后触发</Text></div>
                     <Switch checked={draft.reviewSettings.triggerOnPush} onChange={checked => updateReviewSettings('triggerOnPush', checked)} />
-                  </div>
-                  <div className="project-config-switch-field">
-                    <div><Text strong>风险命中后才触发</Text><Text type="secondary">仅在规则识别到风险时调用 Review</Text></div>
-                    <Switch checked={draft.reviewSettings.triggerOnlyWhenRiskMatched} onChange={checked => updateReviewSettings('triggerOnlyWhenRiskMatched', checked)} />
                   </div>
                   <div className="project-config-switch-field">
                     <div>

@@ -39,7 +39,7 @@ class ProjectReviewSettingsUpdateRequest(BaseModel):
 class ProjectTargetConfigUpdateRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
-    template_code: str = Field(alias="templateCode", min_length=1, max_length=64)
+    template_code: str | None = Field(default=None, alias="templateCode", min_length=1, max_length=64)
     code_quality_profile_code: str | None = Field(
         alias="codeQualityProfileCode",
         default=None,
@@ -47,7 +47,7 @@ class ProjectTargetConfigUpdateRequest(BaseModel):
     )
     provider_code: str | None = Field(alias="providerCode", default=None, max_length=64)
     path_patterns: list[str] = Field(alias="pathPatterns", min_length=1)
-    reminder_card_enabled: bool = Field(alias="reminderCardEnabled")
+    reminder_card_enabled: bool | None = Field(default=None, alias="reminderCardEnabled")
 
 
 class ProjectAiReviewModelUpdateRequest(BaseModel):

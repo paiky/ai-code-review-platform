@@ -27,7 +27,7 @@ TARGET_TYPE_DEFAULTS = {
         "templateCode": "backend-default",
         "profileCode": "backend-default-ai-review",
         "pathPatterns": ["backend-python/**", "backend/**", "src/main/**", "src/test/**", "src/*.java", "src/**/*.java", "pom.xml", "requirements*.txt"],
-        "reminderCardEnabled": True,
+        "reminderCardEnabled": False,
     },
     "WEB_PC": {
         "templateCode": "frontend-default",
@@ -989,11 +989,11 @@ def upsert_project_target_config(db: Session, project_id: int, target_type: str,
         config = ProjectTargetConfig(
             project_id=project_id,
             target_type=normalized,
-            template_code=request.get("templateCode") or defaults["templateCode"],
+            template_code=defaults["templateCode"],
             code_quality_profile_code=request.get("codeQualityProfileCode") or defaults["profileCode"],
             provider_code=_blank_to_none(request.get("providerCode")),
             path_patterns=json.dumps(request.get("pathPatterns") or defaults["pathPatterns"], ensure_ascii=False),
-            reminder_card_enabled=bool(request.get("reminderCardEnabled", defaults["reminderCardEnabled"])),
+            reminder_card_enabled=False,
             enabled=True,
             description=_blank_to_none(request.get("description")) or "手动维护的端类型配置",
             created_at=now,
@@ -1001,16 +1001,12 @@ def upsert_project_target_config(db: Session, project_id: int, target_type: str,
         )
         db.add(config)
     else:
-        if "templateCode" in request:
-            config.template_code = request["templateCode"]
         if "codeQualityProfileCode" in request:
             config.code_quality_profile_code = request["codeQualityProfileCode"]
         if "providerCode" in request:
             config.provider_code = _blank_to_none(request.get("providerCode"))
         if "pathPatterns" in request:
             config.path_patterns = json.dumps(request.get("pathPatterns") or [], ensure_ascii=False)
-        if "reminderCardEnabled" in request:
-            config.reminder_card_enabled = bool(request["reminderCardEnabled"])
         config.enabled = True
         if "description" in request:
             config.description = _blank_to_none(request.get("description"))
@@ -1092,7 +1088,7 @@ def resolve_project_target_config(
         "templateCode": (config.template_code if config else None) or defaults["templateCode"],
         "profileCode": resolve_project_review_profile_code(db, project, primary),
         "providerCode": config.provider_code if config else None,
-        "reminderCardEnabled": _reminder_card_enabled(primary, config, defaults),
+        "reminderCardEnabled": False,
     }
 
 
@@ -1105,11 +1101,7 @@ def target_config_to_dict(config: ProjectTargetConfig) -> dict:
         "codeQualityProfileCode": config.code_quality_profile_code,
         "providerCode": config.provider_code,
         "pathPatterns": read_json_array(config.path_patterns),
-        "reminderCardEnabled": _reminder_card_enabled(
-            config.target_type,
-            config,
-            TARGET_TYPE_DEFAULTS.get(config.target_type, TARGET_TYPE_DEFAULTS["GENERAL"]),
-        ),
+        "reminderCardEnabled": False,
         "enabled": bool(config.enabled),
         "description": config.description,
     }
@@ -1169,7 +1161,6 @@ def update_project_configuration(
             update_settings(db, project_id, MemorySettingsUpdate.model_validate(request["memorySettings"]))
         target_type = normalize_target_type(request["targetType"])
         target_request = request["targetConfig"]
-        template_code = str(target_request["templateCode"]).strip()
         profile_code = _blank_to_none(target_request.get("codeQualityProfileCode"))
         provider_code = _blank_to_none(target_request.get("providerCode"))
         provider_code = provider_code.upper() if provider_code else None
@@ -1177,7 +1168,6 @@ def update_project_configuration(
         webhook_ids = list(dict.fromkeys(int(value) for value in request.get("webhookIds") or []))
         _validate_project_configuration(
             db,
-            target_type,
             target_request,
             model_requests,
             webhook_ids,
@@ -1191,14 +1181,14 @@ def update_project_configuration(
             config = ProjectTargetConfig(
                 project_id=project_id,
                 target_type=target_type,
-                template_code=template_code,
+                template_code=TARGET_TYPE_DEFAULTS[target_type]["templateCode"],
                 code_quality_profile_code=profile_code,
                 provider_code=provider_code,
                 path_patterns=json.dumps(
                     _normalize_path_patterns(target_request.get("pathPatterns")),
                     ensure_ascii=False,
                 ),
-                reminder_card_enabled=bool(target_request["reminderCardEnabled"]),
+                reminder_card_enabled=False,
                 enabled=True,
                 description="项目综合配置维护",
                 created_at=now,
@@ -1207,7 +1197,6 @@ def update_project_configuration(
             db.add(config)
             configs.append(config)
         else:
-            config.template_code = template_code
             config.code_quality_profile_code = profile_code
             if "providerCode" in target_request:
                 config.provider_code = provider_code
@@ -1215,7 +1204,6 @@ def update_project_configuration(
                 _normalize_path_patterns(target_request.get("pathPatterns")),
                 ensure_ascii=False,
             )
-            config.reminder_card_enabled = bool(target_request["reminderCardEnabled"])
             config.description = "项目综合配置维护"
             config.updated_at = now
         for item in configs:
@@ -1328,11 +1316,9 @@ def project_target_type_auto_detection_preview(
     changes = []
     for field in (
         "targetType",
-        "templateCode",
         "codeQualityProfileCode",
         "providerCode",
         "pathPatterns",
-        "reminderCardEnabled",
     ):
         before = (
             current_target_type
@@ -1429,15 +1415,11 @@ def apply_project_target_type_auto_detection(
             db.add(selected)
             configs.append(selected)
         else:
-            selected.template_code = defaults["templateCode"]
             selected.code_quality_profile_code = defaults["profileCode"]
             selected.provider_code = None
             selected.path_patterns = json.dumps(
                 defaults["pathPatterns"],
                 ensure_ascii=False,
-            )
-            selected.reminder_card_enabled = bool(
-                defaults["reminderCardEnabled"]
             )
             selected.description = "恢复自动识别的端类型配置"
             selected.updated_at = now
@@ -1446,7 +1428,7 @@ def apply_project_target_type_auto_detection(
             config.updated_at = now
 
         _set_project_target_type(db, project, target_type)
-        project.default_template_code = defaults["templateCode"]
+        project.default_template_code = selected.template_code
         project.default_code_quality_profile_code = defaults["profileCode"]
         project.default_code_quality_provider_code = None
         project.updated_at = now
@@ -1529,26 +1511,13 @@ def _project_target_detection_state(
 
 def _validate_project_configuration(
     db: Session,
-    target_type: str,
     target_request: dict[str, Any],
     model_requests: list[dict[str, Any]],
     webhook_ids: list[int],
 ) -> None:
     from app.code_quality.models import CodeQualityModelProvider, CodeQualityReviewProfile
     from app.notification.models import NotificationWebhook
-    from app.rule_template.models import RuleTemplate
 
-    template_code = str(target_request.get("templateCode") or "").strip()
-    template = db.scalars(
-        select(RuleTemplate)
-        .where(
-            RuleTemplate.template_code == template_code,
-            RuleTemplate.status == "ENABLED",
-        )
-        .order_by(RuleTemplate.version.desc())
-    ).first()
-    if template is None:
-        raise AppError("VALIDATION_ERROR", f"Rule template is unavailable: {template_code}", 400)
     profile_code = _blank_to_none(target_request.get("codeQualityProfileCode"))
     if profile_code:
         profile = db.scalars(
@@ -1601,12 +1570,6 @@ def _validate_project_configuration(
                 f"Notification webhook not found: {missing_webhooks[0]}",
                 404,
             )
-    if target_type != "BACKEND" and target_request.get("reminderCardEnabled"):
-        raise AppError(
-            "VALIDATION_ERROR",
-            "reminderCardEnabled is only supported for BACKEND projects",
-            400,
-        )
 
 
 def _replace_project_ai_review_models(
@@ -1715,12 +1678,6 @@ def _default_target_config_response(project: Project) -> dict:
         "enabled": True,
         "description": "单端类型默认配置（未保存）",
     }
-
-
-def _reminder_card_enabled(target_type: str, config: ProjectTargetConfig | None, defaults: dict[str, Any]) -> bool:
-    if normalize_target_type(target_type) != "BACKEND":
-        return False
-    return bool(config.reminder_card_enabled) if config else bool(defaults.get("reminderCardEnabled"))
 
 
 def effective_project_target_type(project: Project) -> str:

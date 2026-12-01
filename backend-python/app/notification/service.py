@@ -15,42 +15,6 @@ from app.notification.repository import (
 )
 
 
-def dingtalk_skipped_result(
-    db: Session,
-    dingtalk_notification_enabled: bool | None = None,
-) -> dict:
-    return _resolve_skipped_result(db, None, dingtalk_notification_enabled)
-
-
-def send_risk_card(
-    db: Session,
-    task_id: int,
-    risk_card: dict,
-    focus_change_types: list[str],
-    context: dict,
-    dingtalk_notification_enabled: bool | None = None,
-    focus_rule_codes: list[str] | None = None,
-    reminder_card_enabled: bool = True,
-) -> dict:
-    notification_card = filter_risk_card(risk_card, focus_change_types, focus_rule_codes)
-    if not reminder_card_enabled or not _has_risk_items(notification_card):
-        skipped = {
-            "target": "DINGTALK_RISK_CARD",
-            "status": "SKIPPED",
-            "requestDigest": "No focused reminders matched.",
-            "responseBody": None,
-            "errorMessage": "No focused reminders matched",
-        }
-        return _aggregate_results([skipped], skipped["requestDigest"])
-    markdown = format_markdown(
-        task_id,
-        notification_card,
-        context,
-    )
-    digest = markdown[:500]
-    return _send_markdown(db, task_id, "变更提醒", markdown, digest, dingtalk_notification_enabled)
-
-
 def send_review_summary(
     db: Session,
     task_id: int,
@@ -275,21 +239,6 @@ def filter_risk_card(
     return clone
 
 
-def format_markdown(task_id: int, risk_card: dict, context: dict) -> str:
-    detail_url = _task_detail_url(task_id)
-    result = (
-        "### 变更提醒\n\n"
-        f"项目：{_project_text(context)}\n\n"
-        f"分支：{_branch_text(context)}\n\n"
-        f"{_event_label(context)} 作者：{_author_text(context)}\n\n"
-        "#### 配置变更（规则扫描）\n\n"
-        f"{_format_maintenance_reminders(task_id, risk_card)}\n\n"
-    )
-    if detail_url:
-        result += f"详情：{detail_url}"
-    return result
-
-
 def format_review_summary_markdown(
     task_id: int,
     risk_card: dict | None,
@@ -335,26 +284,6 @@ def _format_reminders(risk_items: list[dict]) -> str:
             _group_label(str(item.get("category") or "")), 0
         ) + 1
     return "\n".join(f"- {label}：共 {count} 条提醒。" for label, count in groups.items())
-
-
-def _format_maintenance_reminders(task_id: int, risk_card: dict | None) -> str:
-    if not risk_card or not risk_card.get("riskItems"):
-        return "暂无需要特别维护的变更。"
-    grouped_items: dict[str, dict] = {}
-    for item in risk_card.get("riskItems", []):
-        grouped_items.setdefault(_group_key(str(item.get("category") or "")), item)
-    labels = []
-    for key, label, color in [
-        ("DB", "DB", "#64748b"),
-        ("MQ", "MQ", "#d97706"),
-        ("CONFIG", "Nacos", "#2563eb"),
-        ("CACHE", "Redis", "#dc2626"),
-    ]:
-        item = grouped_items.get(key)
-        if item:
-            text = f'<font color="{color}">{label}</font>'
-            labels.append(f"* {_risk_item_link(task_id, item, text)}")
-    return "\n".join(labels) if labels else "暂无需要特别维护的变更。"
 
 
 def _format_code_quality_summary(task_id: int, result: dict | None) -> str:
@@ -418,13 +347,6 @@ def _task_detail_url(
     return f"{url}#{anchor}" if anchor else url
 
 
-def _risk_item_link(task_id: int, item: dict, text: str) -> str:
-    risk_id = item.get("riskId")
-    if not risk_id:
-        return text
-    return _markdown_link(text, _task_detail_url(task_id, f"risk-item-{quote(str(risk_id), safe='')}"))
-
-
 def _finding_link(task_id: int, review_key: str | None, index: int, text: str) -> str:
     return _markdown_link(text, _task_detail_url(task_id, f"fix-preview-{index}", review_key))
 
@@ -449,18 +371,6 @@ def _group_label(category: str) -> str:
     if category == "CONFIG":
         return "配置提醒"
     return "其他提醒"
-
-
-def _group_key(category: str) -> str:
-    if category.startswith("DB") or category in {"ORM_MAPPING", "ENTITY_MODEL", "DATA_MIGRATION"}:
-        return "DB"
-    if category.startswith("MQ"):
-        return "MQ"
-    if category.startswith("CACHE"):
-        return "CACHE"
-    if category == "CONFIG":
-        return "CONFIG"
-    return "OTHER"
 
 
 def _has_risk_items(risk_card: dict | None) -> bool:

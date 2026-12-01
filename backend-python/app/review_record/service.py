@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.change_analysis.service import summarize_changes_without_rule_matching
 from app.code_quality.models import (
     CodeQualityFixPreview,
     CodeQualityPushReviewGateDecision,
@@ -13,10 +14,8 @@ from app.code_quality.models import (
     CodeQualityReviewResult,
     CodeQualitySchedulerJob,
 )
-from app.code_quality.repository import get_settings_record, has_historical_review, protect_historical_review
-from app.core.config import get_settings
+from app.code_quality.repository import has_historical_review, protect_historical_review
 from app.core.errors import AppError
-from app.notification.service import dingtalk_skipped_result
 from app.project_integration.repository import find_project_by_id, resolve_project_target_config
 from app.project_integration.service import (
     _build_gitlab_changed_files_summary,
@@ -32,11 +31,8 @@ from app.review_record.repository import (
     get_review_task_detail,
     mark_task_failed,
     mark_task_success,
-    save_notification_record,
-    save_review_result,
+    save_change_analysis,
 )
-from app.risk_engine.service import analyze_task_changes
-from app.rule_template.repository import get_task_rule_template
 
 
 def create_manual_review(db: Session, request: dict[str, Any]) -> dict:
@@ -57,7 +53,6 @@ def create_manual_review(db: Session, request: dict[str, Any]) -> dict:
     )
     template_code = request.get("templateCode") or target_config["templateCode"]
     profile_code = request.get("profileCode") or target_config["profileCode"]
-    template = get_task_rule_template(db, template_code)
     task = create_review_task(
         db,
         project_id=project.id,
@@ -78,30 +73,9 @@ def create_manual_review(db: Session, request: dict[str, Any]) -> dict:
     )
 
     try:
-        reminder_card_enabled = target_config["reminderCardEnabled"]
-        analysis, risk_card = analyze_task_changes(
-            changed_files, request.get("diffText"), template, reminder_card_enabled,
-        )
-        result = save_review_result(
-            db,
-            task=task,
-            analysis=analysis,
-            risk_card=risk_card,
-            reminder_card_enabled=reminder_card_enabled,
-        )
+        analysis = summarize_changes_without_rule_matching(changed_files, request.get("diffText"))
+        result = save_change_analysis(db, task=task, analysis=analysis)
         mark_task_success(task, result.rule_risk_level)
-        if risk_card is not None:
-            notification = dingtalk_skipped_result(db, get_settings_record(db).dingtalk_notification_enabled)
-            save_notification_record(
-                db,
-                task_id=task.id,
-                result_id=result.id,
-                target=notification["target"],
-                status=notification["status"],
-                request_digest=notification["requestDigest"],
-                response_body=notification["responseBody"],
-                error_message=notification["errorMessage"],
-            )
         db.commit()
         return {
             "taskId": task.id,
@@ -193,7 +167,7 @@ def rerun_review_task_in_place(db: Session, task_id: int) -> dict:
     if task.trigger_type not in {"GITLAB_MR_WEBHOOK", "GITLAB_PUSH_WEBHOOK"}:
         raise AppError("BAD_REQUEST", "Only GitLab webhook tasks can be rerun in place", 400)
     protect_historical_review(db, task.id)
-    if get_settings().rule_card_retirement_enabled and db.scalar(
+    if db.scalar(
         select(ReviewResult.id).where(
             ReviewResult.task_id == task.id, ReviewResult.risk_level != RETIRED_RULE_RISK_LEVEL,
         ).limit(1)
