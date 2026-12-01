@@ -1812,52 +1812,77 @@ function TaskWorkspaceShell({ title, description, actions, children, leading, me
   );
 }
 
+function positiveListNumber(value, fallback) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : fallback;
+}
+
+function taskListParams(filters, pageNo, pageSize) {
+  const params = new URLSearchParams({ pageNo, pageSize });
+  for (const key of ['keyword', 'projectId', 'targetType', 'triggerType']) {
+    if (filters[key]) params.set(key, filters[key]);
+  }
+  filters.reviewStatuses.forEach(value => params.append('reviewStatus', value));
+  return params;
+}
+
 function TaskListPage() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const params = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const filters = useMemo(() => ({
+    keyword: params.get('keyword') || '',
+    projectId: positiveListNumber(params.get('projectId'), undefined),
+    targetType: params.get('targetType') || undefined,
+    triggerType: params.get('triggerType') || undefined,
+    reviewStatuses: params.getAll('reviewStatus').filter(Boolean)
+  }), [params]);
+  const pageNo = positiveListNumber(params.get('pageNo'), 1);
+  const pageSize = positiveListNumber(params.get('pageSize'), 20);
   const [loading, setLoading] = useState(false);
-  const [keyword, setKeyword] = useState('');
+  const [keyword, setKeyword] = useState(filters.keyword);
   const [projects, setProjects] = useState([]);
-  const [filters, setFilters] = useState({ reviewStatuses: [] });
   const requestId = useRef(0);
   const [tasks, setTasks] = useState([]);
-  const [pagination, setPagination] = useState({ pageNo: 1, pageSize: 20, total: 0 });
+  const [total, setTotal] = useState(0);
   const [error, setError] = useState(null);
 
-  const load = async (next = {}) => {
+  const load = useCallback(async () => {
     const id = ++requestId.current;
-    const active = next.filters || filters;
-    const pageNo = next.pageNo ?? pagination.pageNo;
-    const pageSize = next.pageSize ?? pagination.pageSize;
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ pageNo, pageSize });
-      for (const key of ['keyword', 'projectId', 'targetType', 'triggerType']) {
-        if (active[key]) params.set(key, active[key]);
-      }
-      active.reviewStatuses.forEach(value => params.append('reviewStatus', value));
-      const data = await fetchApi(`/api/review-tasks?${params.toString()}`);
+      const data = await fetchApi(`/api/review-tasks?${taskListParams(filters, pageNo, pageSize)}`);
       if (id !== requestId.current) return;
       setTasks(data.items || []);
-      setPagination({ pageNo: data.pageNo, pageSize: data.pageSize, total: data.total });
+      setTotal(data.total);
     } catch (err) {
       if (id === requestId.current) setError(err.message);
     } finally {
       if (id === requestId.current) setLoading(false);
     }
+  }, [filters, pageNo, pageSize]);
+
+  const showList = (nextFilters, nextPage, nextSize) => {
+    const search = `?${taskListParams(nextFilters, nextPage, nextSize)}`;
+    if (search === location.search) return load();
+    navigate({ pathname: location.pathname, search, hash: location.hash }, { replace: true, state: location.state });
   };
 
   const applyFilters = (patch = {}) => {
-    const next = { ...filters, keyword: keyword.trim(), ...patch };
-    setFilters(next);
-    load({ pageNo: 1, filters: next });
+    showList({ ...filters, keyword: keyword.trim(), ...patch }, 1, pageSize);
   };
+
+  useEffect(() => { setKeyword(filters.keyword); }, [filters.keyword]);
+  useEffect(() => {
+    load();
+    return () => { requestId.current++; };
+  }, [load]);
 
   useEffect(() => {
     fetchApi('/api/projects').then(projectData => {
       setProjects(projectData.items || []);
     }).catch(err => setError(err.message));
-    load({ pageNo: 1 });
   }, []);
 
   const projectOptions = useMemo(
@@ -1957,16 +1982,14 @@ function TaskListPage() {
           locale={{ emptyText: error ? '加载失败' : filters.projectId || filters.targetType || filters.triggerType || filters.keyword || filters.reviewStatuses.length
             ? <Space>没有符合条件的任务<Button type="link" onClick={() => {
               setKeyword('');
-              const cleared = { reviewStatuses: [] };
-              setFilters(cleared);
-              load({ pageNo: 1, filters: cleared });
+              showList({ reviewStatuses: [] }, 1, pageSize);
             }}>清除筛选</Button></Space> : '暂无任务' }}
           pagination={{
-            current: pagination.pageNo,
-            pageSize: pagination.pageSize,
-            total: pagination.total,
+            current: pageNo,
+            pageSize,
+            total,
             showTotal: total => `共 ${total} 条`,
-            onChange: (pageNo, pageSize) => load({ pageNo, pageSize })
+            onChange: (nextPage, nextSize) => showList(filters, nextPage, nextSize)
           }}
         />
       </section>
