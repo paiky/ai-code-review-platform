@@ -193,8 +193,13 @@ def _group_case(
     instructions = case.get("reviewInstructions")
     if match_file_rules:
         rules = build_file_rule_input(paths, diff, complete=complete_file_rules)
+        precedence = (
+            "文件清单提示需要检查的事项。同一事项上，Profile 有明确且适用的业务约定或报告门槛时，按该约定判断。"
+            "Profile 未涉及的检查项继续使用文件清单。所有 Finding 均须满足平台的证据、安全、数据一致性及输出要求。"
+            if rules and rules["text"] and case.get("groupBaseInstructions") else ""
+        )
         instructions = "\n\n".join(
-            value for value in (case.get("groupBaseInstructions"), rules["text"] if rules else None)
+            value for value in (case.get("groupBaseInstructions"), rules["text"] if rules else None, precedence)
             if value
         )
         case = {**case, "fileRulesTruncated": bool(rules and rules["summary"]["promptTruncated"])}
