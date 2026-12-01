@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：前端页面入口与 Review 生命周期的使用说明。
+- 第四至八节保留质量治理旧页面的历史说明。这五页及验收、回放详情已在 83 号阶段二撤下，旧书签返回首页。维护者仍可通过 API 维护固定样本并执行离线复核。[83 号退役方案](83-quality-governance-retirement-plan.md) · [74 号操作说明](74-agent-review-fact-check-rollout-plan.md)
 - 关联文档：
   - `docs/37-review-platform-target-product-roadmap.md`：完整产品目标路线。
   - `docs/39-review-accuracy-and-material-ui-roadmap.md`：源码检索、Context Pack 裁剪、质量治理入口收敛和 Material 3 / MUI 前端重构专项路线。
@@ -14,23 +14,21 @@
 
 ## 一、整体生命周期
 
-平台的 Review 生命周期可以分成 7 个阶段：
+线上 Review 的主要步骤：
 
 ```text
 Review 前配置
   -> 变更进入平台
   -> 规则提醒与 AI Review 执行
   -> 任务详情查看与补证据
-  -> 人工判断沉淀评估样本
-  -> 质量看板与规则缺口归因
-  -> 验收记录与回放证明改动有效
+  -> 处理 Finding，按需提交反馈
 ```
 
 对应前端入口已收敛为：
 
 ```text
 任务 -> 任务详情 / 运行态沉浸工作台 / 结果优先 Review / 统一阶段时间轴与 Drawer
-质量治理 -> 质量看板 / 评估样本 / 规则缺口 / 验收记录 / 回放记录
+首页 -> Agent 运行总览；/?view=diagnostics -> 诊断页
 设置 -> 项目 / 端类型配置、AI Review 配置、项目记忆库、全局设置
 版本更新 / 接入帮助 -> 发布说明和接入说明
 ```
@@ -38,9 +36,7 @@ Review 前配置
 其中：
 
 - `任务` 是普通用户的日常 Review 主入口。
-- `质量治理` 是管理员入口，下拉框统一承载质量看板、评估样本、规则缺口、验收记录和回放记录。
-- `规则缺口`、`验收记录` 和 `回放记录` 是高级诊断页，直接路由和后端记录能力保留；入口统一放在顶部“质量治理”下拉框中，页面页头不再重复放跨页导航按钮。
-- `反馈池` 当前是默认隐藏入口。它保留为项目知识和项目策略治理能力，不是默认生产主流程；启用前端开关后会出现在 `质量治理` 中。
+- 构建时启用反馈开关后，可直达反馈池 `/risk-feedback`。
 
 ## 二、设置：Review 前配置
 
@@ -132,7 +128,7 @@ Worker 离线时手工审查返回 409，自动 MR / Push 保留规则结果及�
   任务信息 Drawer。
 - terminal 的结果摘要、紧凑可点击时间轴、Finding、Diff 和 Patch。
 - “上下文准备”Drawer 中的 Context Pack、本地仓库、Planner / Retriever、Requested Context、
-  预算裁剪、Finding 补证据汇总和规则缺口诊断入口。
+  预算裁剪、Finding 补证据汇总和本任务的规则缺口。
 - “确定性预检”Drawer 中的 AUTO_PREFLIGHT、共享 / 复用、fail-open、任务级最新检查记录及手动运行 /
   重新运行操作。
 - 钉钉通知记录。
@@ -161,7 +157,6 @@ Worker 离线时手工审查返回 409，自动 MR / Push 保留规则结果及�
 - `执行记录`：已归类的安全记录位于对应阶段 Drawer，模型的执行过程可在“模型 Review”阶段内切换查看。
   少量允许展示但无法归类的记录可从流程标题旁的“其它执行记录”打开，内容限于安全标签、级别、时间和摘要。
 - `补证据`：对高影响且上下文不足的 finding 触发 finding 级 refinement。
-- `标注评估样本`：把 finding 沉淀为 evaluation case。
 
 边界：
 
@@ -178,7 +173,7 @@ Worker 离线时手工审查返回 409，自动 MR / Push 保留规则结果及�
 - “提醒卡片 / 分析结果 / 原始事件摘要”不再作为任务详情可见 Tab；底层数据和 Backend 接口未删除。
 - 任务重新触发用于调试和对比，不代表 GitLab 上真实 MR 被重新提交。
 
-## 四、评估样本：把人工判断沉淀为质量样本
+## 四、评估样本（历史页面）：把人工判断沉淀为质量样本
 
 `评估样本` 用于 Review 后的质量评估沉淀。
 
@@ -225,7 +220,7 @@ evaluation case 表达的是人工质量判断，例如：
 - evaluation case 不生成项目策略。
 - evaluation case 不触发模型回放。
 
-## 五、规则缺口：解释上下文为什么不足
+## 五、规则缺口（历史页面）：解释上下文为什么不足
 
 `规则缺口` 是高准确模式诊断入口，当前降级为高级诊断页。
 
@@ -273,7 +268,7 @@ evaluation case 表达的是人工质量判断，例如：
 - 规则缺口不会自动修改 Prompt。
 - 规则缺口不会自动降级或忽略 finding。
 
-## 六、质量看板：判断 Review 质量问题集中在哪里
+## 六、质量看板（历史页面）：判断 Review 质量问题集中在哪里
 
 `质量看板` 是质量治理主入口，当前位于顶部导航 `质量治理` 下。
 
@@ -327,7 +322,7 @@ evaluation case 表达的是人工质量判断，例如：
 - 看板不自动选择胜出版本。
 - 看板不自动修改 Prompt、项目策略或 finding。
 
-## 七、验收记录：记录能力改动的准入和退出
+## 七、验收记录（历史页面）：记录能力改动的准入和退出
 
 `验收记录` 对应规则、Retriever、Prompt、Context Pack、确定性检查或 Provider 改动的治理记录，当前降级为高级诊断页。
 
@@ -384,7 +379,7 @@ evaluation case 表达的是人工质量判断，例如：
 - 验收记录不自动修改线上 Review 行为。
 - 验收记录不写回 evaluation cases、evaluation runs、AI Review result、finding、Prompt 或项目策略。
 
-## 八、回放记录：对比 baseline 和 candidate
+## 八、回放记录（历史页面）：对比 baseline 和 candidate
 
 `回放记录` 用于保存 evaluation run / review replay run，当前降级为高级诊断页。
 
@@ -434,7 +429,7 @@ evaluation case 表达的是人工质量判断，例如：
 
 ## 九、反馈池：默认隐藏的项目知识治理入口
 
-`反馈池` 当前生产前端默认隐藏；启用 `VITE_REVIEW_LEARNING_UI_ENABLED=true` 后才会出现在 `质量治理` 下拉中。
+默认构建中，访问 `/risk-feedback` 返回任务列表。构建时启用 `VITE_REVIEW_LEARNING_UI_ENABLED=true` 后，可通过该地址直接打开反馈池。
 
 主要使用者：
 
@@ -506,8 +501,7 @@ evaluation case 表达的是人工质量判断，例如：
 
 - `任务`
 - `任务详情`
-- `质量治理 -> 评估样本`
-- `质量治理 -> 质量看板`
+- Finding 反馈（启用反馈开关时）
 
 关注：
 
@@ -521,8 +515,7 @@ evaluation case 表达的是人工质量判断，例如：
 主要使用：
 
 - `设置`
-- `质量治理 -> 质量看板`
-- `质量治理 -> 规则缺口 / 验收记录 / 回放记录`
+- 首页运行总览及诊断页
 - 可选启用 `反馈池`
 
 关注：
@@ -538,9 +531,7 @@ evaluation case 表达的是人工质量判断，例如：
 
 - `任务详情 / 代码质量 Review / 上下文准备 Drawer`
 - `任务详情 / 代码质量 Review / 确定性预检 Drawer`
-- `质量治理 -> 质量看板`
-- `质量治理 -> 评估样本`
-- `质量治理 -> 规则缺口 / 验收记录 / 回放记录`
+- 样本维护 API 和固定 diff 离线复核 CLI，操作见 [74 号说明](74-agent-review-fact-check-rollout-plan.md)。
 
 关注：
 
@@ -560,7 +551,7 @@ evaluation case 表达的是人工质量判断，例如：
   -> 钉钉通知团队
 ```
 
-### 误判治理闭环
+### 误判治理闭环（历史页面流程）
 
 ```text
 任务详情发现误判
@@ -573,7 +564,7 @@ evaluation case 表达的是人工质量判断，例如：
   -> 更新验收记录退出结果
 ```
 
-### 上下文不足治理闭环
+### 上下文不足治理闭环（历史页面流程）
 
 ```text
 任务详情发现 contextStatus=PARTIAL / INSUFFICIENT
@@ -584,7 +575,7 @@ evaluation case 表达的是人工质量判断，例如：
   -> 满足条件后进入单个 Retriever 改动
 ```
 
-### Retriever 改动闭环
+### Retriever 改动闭环（历史页面流程）
 
 ```text
 规则缺口高频
@@ -597,7 +588,7 @@ evaluation case 表达的是人工质量判断，例如：
   -> 停止等待下一轮确认
 ```
 
-## 十三、当前阶段使用建议
+## 十三、历史阶段 M10 / M11 使用建议
 
 当前 M10 已落地缓存 Retriever。进入 M11 后，不应只因为规则缺口高频就实现 MQ、配置、测试覆盖或跨端调用方 Retriever。
 

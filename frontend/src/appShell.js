@@ -7,14 +7,6 @@ export const APP_SHELL_BREAKPOINTS = Object.freeze({
   tabletMax: 1199
 });
 
-const GOVERNANCE_ROUTES = Object.freeze([
-  { key: '/review-quality', label: '质量看板', icon: 'quality' },
-  { key: '/evaluation-cases', label: '评估样本', icon: 'samples' },
-  { key: '/rule-gaps', label: '规则缺口', icon: 'gaps' },
-  { key: '/acceptance-gates', label: '验收记录', icon: 'acceptance' },
-  { key: '/evaluation-runs', label: '回放记录', icon: 'replay' }
-]);
-
 export const SETTINGS_NAVIGATION_ROUTES = Object.freeze([
   { key: '/settings/project-targets', label: '项目配置' },
   {
@@ -35,29 +27,17 @@ function routeMatches(pathname, route, exact = false) {
   return pathname === route || pathname.startsWith(`${route}/`);
 }
 
-export function buildAppShellNavigation({
-  qualityGovernanceVisible = false,
-  reviewLearningVisible = false
-} = {}) {
-  const items = [
+export function buildAppShellNavigation() {
+  return [
     { key: '/', label: '运行总览', icon: 'overview', exact: true },
-    { key: '/tasks', label: '任务', icon: 'tasks' }
+    { key: '/tasks', label: '任务', icon: 'tasks' },
+    {
+      key: '/settings',
+      label: '设置',
+      icon: 'settings',
+      children: SETTINGS_NAVIGATION_ROUTES.map(item => ({ ...item }))
+    }
   ];
-
-  if (qualityGovernanceVisible) {
-    const children = reviewLearningVisible
-      ? [...GOVERNANCE_ROUTES, { key: '/risk-feedback', label: '反馈池', icon: 'feedback' }]
-      : GOVERNANCE_ROUTES;
-    items.push({ key: 'quality-governance', label: '质量治理', icon: 'governance', children: [...children] });
-  }
-
-  items.push({
-    key: '/settings',
-    label: '设置',
-    icon: 'settings',
-    children: SETTINGS_NAVIGATION_ROUTES.map(item => ({ ...item }))
-  });
-  return items;
 }
 
 export function flattenAppShellNavigation(items) {

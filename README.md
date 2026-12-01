@@ -6,7 +6,7 @@
 
 - 规则驱动的变更提醒：识别接口、数据库、缓存、MQ、配置等高价值变更。
 - AI 驱动的代码质量审查：关注正确性、数据一致性、安全性、事务、并发、测试和可维护性。
-- 质量治理：通过评估样本、回放、规则缺口、验收记录和确定性检查衡量审查质量。
+- 审查质量评估：维护者用人工标注的固定样本离线复核模型裁决。
 - 可选 Agent Review：使用受控只读 Agent 获取更多源码证据，并与标准 Review 做生产对照。
 
 ## 代码目录
@@ -37,7 +37,8 @@ README 只提供项目入口和最短运行方式。详细配置、部署、验�
 
 - `docs/43-project-phase-acceptance-report.md`：平台能力规划与一期至四期分期验收标准。
 - `docs/37-review-platform-target-product-roadmap.md`：长期产品目标和完整验收标准；仅在目标或验收标准变化时更新。
-- `docs/38-review-lifecycle-and-frontend-entrypoints.md`：Review 生命周期、任务、质量治理和前端入口。
+- `docs/38-review-lifecycle-and-frontend-entrypoints.md`：Review 生命周期、任务、反馈和前端入口。
+- [83 号退役方案](docs/83-quality-governance-retirement-plan.md)说明质量治理旧页面、保留接口与历史数据的范围。
 - `docs/40-review-evidence-pipeline-and-multi-target-roadmap.md`：确定性检查、Planner 多端感知和证据链专项。
 - `docs/41-server-side-readonly-agent-review-plan.md`：服务器侧只读 Agent Review、安全边界和生产验收。
 - `docs/47-agent-review-multi-worker-pool-and-queue-governance-plan.md`：Agent Worker 池化、并发领取、扩缩容和队列治理。
@@ -116,7 +117,7 @@ GitLab MR webhook / GitLab Push webhook / 手动审查
 - 预算裁剪后通过安全摘要说明未注入证据，避免模型把“未提供”误解为“不存在”。
 - `SECRET_SCAN` 在 MR、Push、manual 和 retry 的 Agent 执行前自动运行。
 - 确定性检查失败默认 fail-open，脱敏失败摘要进入 progress 和 Context Pack。
-- 质量治理提供评估样本、回放、质量看板、规则缺口和验收记录。
+- 通过样本维护 API 录入或修订裁决，使用固定 diff 复核误报和真问题，操作见 [74 号固定样本说明](docs/74-agent-review-fact-check-rollout-plan.md)。
 
 ### 服务器侧只读 Agent Review
 
@@ -322,10 +323,10 @@ GET  /api/code-quality-review-providers
 ## 前端入口
 
 - `任务`：任务列表、详情、提醒卡片、分析、AI Review、执行过程和调度队列。
-- `质量治理`：质量看板、评估样本、规则缺口、验收记录和回放记录。
+- 首页 `/` 展示 Agent 运行总览，`/?view=diagnostics` 可查看诊断数据。
 - `设置`：项目 / 端类型配置、钉钉机器人库、AI Review 配置、项目记忆库和全局设置。
 - `版本更新`：近期功能变化、部署注意和验证提示。
-- `反馈池`：默认隐藏，仅在对应前端 feature flag 开启后显示。
+- 构建时开启 `VITE_REVIEW_LEARNING_UI_ENABLED=true` 后，可直达反馈池 `/risk-feedback`。
 
 详细页面职责、生命周期和高级入口见 `docs/38-review-lifecycle-and-frontend-entrypoints.md`。
 
