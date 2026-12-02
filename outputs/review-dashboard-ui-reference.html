@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>运行总览 · 仪表盘设计参考</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #e9edf3; color: #1c2940; font: 14px/1.45 Inter, 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+    h1, h2, h3, p { margin: 0; }
+    button, select { font: inherit; }
+    button { cursor: pointer; }
+    a { color: inherit; text-underline-offset: 3px; }
+    :focus-visible { outline: 2px solid #508dff; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    .reference { max-width: 1330px; padding: 28px clamp(12px, 4vw, 44px); margin-inline: auto; }
+    .reference-header { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 15px; margin-bottom: 16px; }
+    .reference-header h1 { font-size: clamp(20px, 3vw, 27px); letter-spacing: -.035em; }
+    .reference-header p { color: #52627b; margin-top: 4px; font-size: 13px; }
+    .variants { display: flex; gap: 4px; flex-wrap: wrap; background: #dce3ee; padding: 4px; border-radius: 9px; }
+    .variants button { border-radius: 6px; padding: 6px 11px; border: 0; color: #455572; background: transparent; }
+    .variants button[aria-selected="true"] { background: #fdfefe; color: #153d86; font-weight: 650; box-shadow: 0 1px 3px #081e3f24; }
+    .screen {
+      --bg: #091421;
+      --nav: #102239;
+      --panel: #111f31;
+      --outline: #2a415a;
+      --ink: #edf5ff;
+      --muted: #a8bbd4;
+      --blue: #7eb9ff;
+      --teal: #6de1cb;
+      --amber: #f2bf76;
+      --rose: #ff9bb0;
+      --bar: #70a9f9;
+      border: 1px solid var(--outline);
+      background: var(--bg);
+      color: var(--ink);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 14px 38px #303f5a21;
+    }
+    .screen[data-view="studio"] { --bg: #f3f6fc; --nav: #fff; --panel: #fff; --outline: #d9e2f0; --ink: #152943; --muted: #506481; --blue: #225bb8; --teal: #116959; --amber: #986000; --rose: #aa3463; --bar: #5186de; }
+    .screen[data-view="diagnostics"] { --bg: #13151b; --nav: #1c1f28; --panel: #1b1e26; --outline: #383e4c; --ink: #f3f4f7; --muted: #b6bdcc; --blue: #adbbff; --teal: #81dfae; --amber: #f3c479; --rose: #ff9aac; --bar: #8797ef; }
+    .app-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 20px; padding: 13px clamp(14px, 3.1vw, 34px); background: var(--nav); border-bottom: 1px solid var(--outline); }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; }
+    .brand-mark { display: grid; place-items: center; border: 1px solid var(--outline); width: 30px; height: 30px; border-radius: 8px; color: var(--teal); font: 650 13px/1 'IBM Plex Mono', Consolas, monospace; letter-spacing: -.07em; }
+    .app-nav { display: flex; flex-wrap: wrap; gap: 8px 19px; align-items: center; color: var(--muted); font-size: 13px; }
+    .app-nav button { background: transparent; color: var(--blue); border: 0; padding: 3px 0; }
+    .app-nav button:hover { text-decoration: underline; }
+    .app-nav .selected { font-weight: 650; }
+    .app-body { padding: clamp(15px, 3.15vw, 35px); display: grid; gap: 15px; }
+    .screen[data-view="console"] .app-body { background: radial-gradient(ellipse at 98% 0%, #173a473f 0%, transparent 42%), radial-gradient(ellipse at 8% 0%, #2d5a8c47 0%, transparent 54%); }
+    .app-intro { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; margin-bottom: 3px; }
+    .app-intro h2 { font-size: clamp(24px, 4vw, 36px); letter-spacing: -.035em; line-height: 1.2; }
+    .app-intro p { margin-top: 4px; color: var(--muted); font-size: 13px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 7px 12px; }
+    .filters label { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; color: var(--muted); font-size: 12px; }
+    .screen select { border: 1px solid var(--outline); border-radius: 7px; color: var(--ink); background: var(--panel); max-width: 100%; padding: 5px 8px; }
+    .screen:not([data-view="studio"]) select { color-scheme: dark; }
+    .panel { background: var(--panel); border: 1px solid var(--outline); border-radius: 12px; padding: clamp(12px, 1.7vw, 19px); min-width: 0; }
+    .panel h3 { font-size: 15px; font-weight: 650; }
+    .panel p, .quiet { color: var(--muted); font-size: 12px; }
+    .summary, .runtime-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .metric strong { display: block; font-size: clamp(18px, 3.1vw, 31px); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.04em; margin: 4px 0; }
+    .metric:nth-child(1) strong { color: var(--blue); }
+    .metric:nth-child(2) strong { color: var(--teal); }
+    .columns { display: grid; grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr); gap: 12px; }
+    .studio-columns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 12px; }
+    .diagnostics-columns { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+    .panel-title { display: flex; align-items: start; gap: 6px 12px; justify-content: space-between; flex-wrap: wrap; }
+    .panel-title p { margin-top: 3px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 5px 13px; font-size: 12px; color: var(--muted); }
+    .legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; background: var(--bar); }
+    .legend span:nth-child(2)::before { background: var(--amber); }
+    .legend span:nth-child(3)::before { background: var(--rose); }
+    .plot { --height: 112px; display: grid; grid-template-columns: 3ch minmax(0, 1fr); align-items: start; gap: 7px; margin-top: 17px; }
+    .screen[data-view="studio"] .plot { --height: 144px; }
+    .chart-grid { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; min-width: 0; background: repeating-linear-gradient(to bottom, var(--outline) 0 1px, transparent 1px calc(var(--height) / 4)) top left / 100% calc(var(--height) + 1px) no-repeat; }
+    .axis { height: var(--height); }
+    .axis { display: flex; flex-direction: column; justify-content: space-between; transform: translateY(-7px); text-align: right; color: var(--muted); font: 11px/1.2 'IBM Plex Mono', Consolas, monospace; }
+    .chart-point { display: grid; justify-items: center; gap: 5px; text-align: center; min-width: 0; color: var(--muted); font: 11px/1.25 'IBM Plex Mono', Consolas, monospace; }
+    .chart-point button { display: flex; flex-direction: column-reverse; justify-content: flex-start; height: var(--height); width: min(100%, 33px); border: 0; background: transparent; padding: 0; }
+    .chart-point button:hover, .chart-point button[aria-pressed="true"] { background: color-mix(in srgb, var(--blue) 14%, transparent); }
+    .chart-point button span { display: block; width: 100%; background: var(--bar); }
+    .chart-point button span:nth-child(2) { background: var(--amber); }
+    .chart-point button span:nth-child(3) { background: var(--rose); }
+    .chart-detail { min-height: 1.45em; margin-top: 10px; }
+    .quality-list, .runtime-grid, .runtime-table { margin: 8px 0 0; }
+    .quality-list div, .runtime-table div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; border-bottom: 1px solid var(--outline); padding: 8px 0; }
+    .quality-list div:last-child, .runtime-table div:last-child { border-bottom: 0; padding-bottom: 0; }
+    dt { color: var(--muted); }
+    dd { margin: 0; font-variant-numeric: tabular-nums; }
+    .pending { color: var(--amber); font-weight: 650; }
+    .runtime-grid div { border-left: 1px solid var(--outline); padding-left: 9px; }
+    .runtime-grid dd { font-size: 16px; font-weight: 650; margin-top: 3px; }
+    .runtime-grid dt { font-size: 12px; }
+    .status-dot { display: inline-block; width: 7px; height: 7px; margin-right: 5px; vertical-align: 2px; border-radius: 50%; background: var(--teal); }
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+    th, td { text-align: left; border-bottom: 1px solid var(--outline); padding: 7px 6px 7px 0; white-space: nowrap; }
+    th { color: var(--muted); font-weight: 500; font-size: 12px; }
+    tr:last-child td { border-bottom: 0; }
+    th:last-child, td:last-child { text-align: right; }
+    .flow { list-style: none; margin: 12px 0 0; padding: 0 0 0 6px; }
+    .flow li { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 7px; padding: 0 0 13px 12px; border-left: 1px solid var(--outline); position: relative; }
+    .flow li::before { content: ''; width: 7px; height: 7px; background: var(--blue); border-radius: 50%; position: absolute; top: 6px; left: -4px; }
+    .flow li:last-child { padding-bottom: 0; }
+    .flow li p { grid-column: 1 / -1; }
+    .exception-list { list-style: none; margin: 7px 0 0; padding: 0; }
+    .exception-list li { border-bottom: 1px solid var(--outline); padding: 8px 0; }
+    .exception-list li:last-child { padding-bottom: 0; border-bottom: 0; }
+    .exception-list strong { color: var(--amber); font-weight: 650; }
+    .references { border-top: 1px solid #cdd8e7; margin-top: 20px; padding-top: 12px; }
+    .references summary { cursor: pointer; font-weight: 650; }
+    .references ul { padding-left: 18px; }
+    .references li + li { margin-top: 5px; }
+    @media (max-width: 780px) {
+      .columns, .studio-columns { grid-template-columns: 1fr; }
+      .diagnostics-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .diagnostics-columns > :last-child { grid-column: 1 / -1; }
+    }
+    @media (max-width: 560px) {
+      .summary, .runtime-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .diagnostics-columns { grid-template-columns: 1fr; }
+      .app-nav { gap: 6px 12px; }
+      .chart-grid { gap: 1px; }
+    }
+    @media (pointer: coarse) {
+      .variants button, .screen select, .app-nav button { min-height: 44px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="reference">
+    <header class="reference-header">
+      <div><h1>运行总览 · 设计参考</h1><p>三种页面布局 · 演示数据</p></div>
+      <div class="variants" role="tablist" aria-label="设计方案">
+        <button id="tab-console" type="button" role="tab" aria-controls="surface" aria-selected="true">深色控制台</button>
+        <button id="tab-studio" type="button" role="tab" aria-controls="surface" aria-selected="false" tabindex="-1">浅色运营台</button>
+        <button id="tab-diagnostics" type="button" role="tab" aria-controls="surface" aria-selected="false" tabindex="-1">实时诊断</button>
+      </div>
+    </header>
+    <section id="surface" class="screen" role="tabpanel" aria-labelledby="tab-console" data-view="console" tabindex="0">
+      <div class="app-header">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">AR</span>AI 代码审查</div>
+        <nav class="app-nav" aria-label="原型入口">
+          <button type="button" data-shortcut="overview">运行总览</button>
+          <button type="button" data-shortcut="quality">质量监测</button>
+          <button type="button" data-shortcut="diagnostics">实时诊断</button>
+        </nav>
+      </div>
+      <div class="app-body">
+        <header class="app-intro">
+          <div><h2 id="screen-title">运行总览</h2><p id="screen-scope">项目审查统计 · 北京时间</p></div>
+          <div class="filters" id="filters">
+            <label>项目 <select id="project"><option value="all">全部可访问项目</option><option value="orders">订单服务</option></select></label>
+            <label>时间 <select id="period"><option value="7">近 7 天</option><option value="30">近 30 天</option></select></label>
+          </div>
+        </header>
+        <div class="summary" id="summary" aria-live="polite">
+          <section class="panel metric"><h3>已结束审查</h3><strong data-field="total"></strong><p data-field="coverage"></p></section>
+          <section class="panel metric"><h3>完整成功率</h3><strong data-field="success"></strong><p data-field="outcomes"></p></section>
+          <section class="panel metric"><h3>完成耗时 P95</h3><strong data-field="duration"></strong><p>含排队及结果保存</p></section>
+          <section class="panel metric"><h3>样本误报率</h3><strong data-field="falseRate"></strong><p data-field="sample"></p></section>
+        </div>
+        <div class="columns" id="trend-layout">
+          <section class="panel" id="trend-panel" aria-labelledby="trend-title">
+            <div class="panel-title"><div><h3 id="trend-title">审查结果趋势</h3><p id="trend-unit">按日 · 单位：次</p></div><div class="legend"><span>完整成功</span><span>部分完成</span><span>失败</span></div></div>
+            <div class="plot"><div class="axis" id="axis" aria-hidden="true"></div><div class="chart-grid" id="chart" role="group" aria-label="选择统计日期"></div></div>
+            <p id="chart-detail" class="chart-detail" aria-live="polite"></p>
+          </section>
+          <section class="panel" id="quality-panel" aria-labelledby="quality-title">
+            <h3 id="quality-title">质量待办</h3>
+            <dl class="quality-list">
+              <div><dt>待裁决样本</dt><dd class="pending" data-field="pending"></dd></div>
+              <div><dt>已判误报</dt><dd data-field="falseCount"></dd></div>
+              <div><dt>反馈标记已修复</dt><dd data-field="fixed"></dd></div>
+              <div><dt>已证实采纳率</dt><dd>证据待接入</dd></div>
+              <div><dt>人员月活</dt><dd>身份数据待接入</dd></div>
+            </dl>
+          </section>
+        </div>
+        <div class="studio-columns" id="studio-layout" hidden>
+          <section class="panel" aria-labelledby="project-title">
+            <div class="panel-title"><h3 id="project-title">项目审查明细</h3><p id="project-table-scope"></p></div>
+            <div class="table-scroll" role="region" aria-label="示例项目审查结果" tabindex="0"><table><thead><tr><th scope="col">项目</th><th scope="col">成功</th><th scope="col">部分</th><th scope="col">失败</th></tr></thead><tbody id="project-rows"></tbody></table></div>
+          </section>
+        </div>
+        <div class="diagnostics-columns" id="diagnostics" hidden>
+          <section class="panel"><h3>调度与执行</h3><ol class="flow">
+            <li><strong>Agent 排队</strong><span>2</span><p>最老等待 42 秒</p></li>
+            <li><strong>Agent 执行中</strong><span>3</span><p>3 / 4 个 Worker 在线</p></li>
+            <li><strong>Standard 执行中</strong><span>1</span><p>其中 1 次来自 Agent 降级</p></li>
+            <li><strong>等待结果回传</strong><span>1</span></li>
+          </ol></section>
+          <section class="panel"><h3>当前任务阶段 · Agent</h3><dl class="runtime-table">
+            <div><dt>审查准备</dt><dd>1</dd></div><div><dt>排队与领取</dt><dd>2</dd></div><div><dt>Diff 补取与分组</dt><dd>1</dd></div><div><dt>分组审查</dt><dd>2</dd></div><div><dt>汇总与保存</dt><dd>1</dd></div>
+          </dl></section>
+          <section class="panel"><h3>近期异常</h3><ul class="exception-list">
+            <li><strong>材料缺失 · 部分完成</strong><p>#2571 · 订单服务</p></li><li><strong>Provider 超时 · 已降级</strong><p>#2570 · 审查平台</p></li><li><strong>Worker 心跳过期</strong><p>worker-east-04</p></li>
+          </ul></section>
+        </div>
+        <section class="panel" aria-labelledby="runtime-title" id="runtime-panel">
+          <div class="panel-title"><h3 id="runtime-title">部署运行状态</h3><p>当前部署 · 独立于项目与时间筛选</p></div>
+          <dl class="runtime-grid">
+            <div><dt>Worker 在线</dt><dd><span class="status-dot" aria-hidden="true"></span>3 / 4</dd></div><div><dt>Agent 排队 / 运行</dt><dd>2 / 3</dd></div><div><dt>最老排队</dt><dd>42 秒</dd></div><div><dt>CPU / 内存</dt><dd>暂无数据</dd></div>
+          </dl>
+        </section>
+      </div>
+    </section>
+    <details class="references">
+      <summary>组件与设计参考</summary>
+      <ul>
+        <li><a href="https://www.boardui.com/components/stat-cards" target="_blank" rel="noopener noreferrer">BoardUI Stat Cards</a> · 用于卡片的数字、标签和辅助信息层级</li>
+        <li><a href="https://www.boardui.com/components/data-table" target="_blank" rel="noopener noreferrer">BoardUI Data Table</a> · 用于运营台的项目明细组织</li>
+        <li><a href="https://www.tremor.so/blocks/kpi-cards" target="_blank" rel="noopener noreferrer">Tremor KPI Cards</a> · 用于指标卡的信息密度和设计样式</li>
+        <li><a href="https://ant-design-charts.antgroup.com/en/components/plots/column" target="_blank" rel="noopener noreferrer">Ant Design Charts Column</a> · 用于正式应用中的堆叠趋势图</li>
+        <li><a href="https://preview.tabler.io/tables.html" target="_blank" rel="noopener noreferrer">Tabler Tables</a> · 用于项目和运行数据的紧凑布局</li>
+        <li><a href="https://grafana.com/docs/grafana/latest/panels-visualizations/visualizations/alert-list/" target="_blank" rel="noopener noreferrer">Grafana Alert List</a> · 用于实时诊断的异常列表</li>
+      </ul>
+    </details>
+  </main>
+  <script>
+    const element = id => document.getElementById(id);
+    const surface = element('surface');
+    const chart = element('chart');
+    const quality = element('quality-panel');
+    const project = element('project');
+    const period = element('period');
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    const labelsByPeriod = {
+      7: ['11/23', '11/24', '11/25', '11/26', '11/27', '11/28', '11/29'],
+      30: ['10/31', '11/07', '11/14', '11/21', '11/28']
+    };
+    const samples = {
+      all: {
+        7: { outcomes: [[31,1,2],[42,2,3],[37,1,2],[55,1,1],[45,1,2],[53,2,2],[43,1,1]], projects: 18, duration: '4 分 32 秒', falseCount: 8, sample: 64, pending: 12, fixed: 15 },
+        30: { outcomes: [[298,11,15],[312,10,14],[319,9,11],[295,8,13],[96,3,3]], projects: 24, duration: '5 分 08 秒', falseCount: 31, sample: 212, pending: 24, fixed: 63 }
+      },
+      orders: {
+        7: { outcomes: [[7,0,0],[8,1,0],[6,0,0],[9,0,0],[9,1,1],[9,0,0],[5,0,0]], projects: 1, duration: '3 分 42 秒', falseCount: 2, sample: 12, pending: 3, fixed: 4 },
+        30: { outcomes: [[51,2,4],[47,1,3],[50,2,1],[53,3,2],[14,0,0]], projects: 1, duration: '4 分 10 秒', falseCount: 9, sample: 53, pending: 7, fixed: 21 }
+      }
+    };
+
+    function totals(outcomes) {
+      return outcomes.reduce(([ok, part, fail], [dailyOk, dailyPart, dailyFail]) => [ok + dailyOk, part + dailyPart, fail + dailyFail], [0, 0, 0]);
+    }
+
+    function sum(values) { return values.reduce((total, value) => total + value, 0); }
+
+    function renderProjectRows(allTotals) {
+      const orderTotals = totals(samples.orders[period.value].outcomes);
+      const rows = [['订单服务', ...orderTotals]];
+      if (project.value === 'all') rows.push(['其余项目', ...allTotals.map((count, index) => count - orderTotals[index])]);
+      element('project-table-scope').textContent = `近 ${period.value} 天`;
+      element('project-rows').replaceChildren(...rows.map(values => {
+        const row = document.createElement('tr');
+        values.forEach((value, index) => {
+          const cell = document.createElement(index === 0 ? 'th' : 'td');
+          if (index === 0) cell.scope = 'row';
+          cell.textContent = value;
+          row.append(cell);
+        });
+        return row;
+      }));
+    }
+
+    function renderChart(outcomes) {
+      const labels = labelsByPeriod[period.value];
+      const highest = Math.max(...outcomes.map(sum));
+      const magnitude = 10 ** Math.floor(Math.log10(highest / 4));
+      const interval = [1, 2, 2.5, 5, 10].map(step => step * magnitude).find(step => step * 4 >= highest);
+      element('trend-unit').textContent = period.value === '7' ? '按日 · 单位：次' : '按 7 天分组，末组 2 天 · 单位：次';
+      element('axis').replaceChildren(...[4,3,2,1,0].map(step => {
+        const tick = document.createElement('span');
+        tick.textContent = step * interval;
+        return tick;
+      }));
+      const detail = element('chart-detail');
+      const points = outcomes.map(([success, partial, failed], index) => {
+        const point = document.createElement('div');
+        point.className = 'chart-point';
+        const bar = document.createElement('button');
+        bar.type = 'button';
+        const description = `${labels[index]}${period.value === '30' ? ' 起' : ''} · 完整成功 ${success} · 部分完成 ${partial} · 失败 ${failed}`;
+        bar.setAttribute('aria-label', description);
+        bar.title = description;
+        bar.addEventListener('click', () => {
+          chart.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+          bar.setAttribute('aria-pressed', 'true');
+          detail.textContent = description;
+        });
+        bar.setAttribute('aria-pressed', 'false');
+        for (const count of [success, partial, failed]) {
+          const part = document.createElement('span');
+          part.style.height = `${count / (interval * 4) * 100}%`;
+          bar.append(part);
+        }
+        point.append(bar, labels[index]);
+        return point;
+      });
+      chart.replaceChildren(...points);
+      points[points.length - 1].firstElementChild.click();
+    }
+
+    function renderMetrics() {
+      const row = samples[project.value][period.value];
+      const outcomeTotals = totals(row.outcomes);
+      const [success, partial, failed] = outcomeTotals;
+      const total = sum(outcomeTotals);
+      const fields = {
+        total: total.toLocaleString('zh-CN'), coverage: `覆盖 ${row.projects} 个项目`,
+        success: `${(success / total * 100).toFixed(1)}%`, outcomes: `${success} 成功 · ${partial} 部分 · ${failed} 失败`,
+        duration: row.duration, falseRate: `${(row.falseCount / row.sample * 100).toFixed(1)}%`,
+        sample: `${row.falseCount} / ${row.sample} 条可裁决样本`, pending: `${row.pending} 条`, falseCount: `${row.falseCount} 条`, fixed: `${row.fixed} 条`
+      };
+      for (const [key, value] of Object.entries(fields)) document.querySelector(`[data-field="${key}"]`).textContent = value;
+      renderChart(row.outcomes);
+      renderProjectRows(outcomeTotals);
+    }
+
+    function setView(view) {
+      surface.dataset.view = view;
+      surface.setAttribute('aria-labelledby', `tab-${view}`);
+      const diagnostic = view === 'diagnostics';
+      const studio = view === 'studio';
+      tabs.forEach(tab => {
+        const selected = tab.id === `tab-${view}`;
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+      });
+      element('screen-title').textContent = diagnostic ? '实时诊断' : '运行总览';
+      element('screen-scope').textContent = diagnostic ? '当前部署 · 采样于 14:32:08' : '项目审查统计 · 北京时间';
+      for (const id of ['summary', 'filters', 'trend-layout']) element(id).hidden = diagnostic;
+      element('diagnostics').hidden = !diagnostic;
+      element('studio-layout').hidden = !studio;
+      element('trend-layout').classList.toggle('columns', !studio);
+      element(studio ? 'studio-layout' : 'trend-layout').append(quality);
+      document.querySelector('[data-shortcut="overview"]').classList.toggle('selected', !diagnostic);
+      document.querySelector('[data-shortcut="diagnostics"]').classList.toggle('selected', diagnostic);
+    }
+
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => setView(tab.id.slice(4)));
+      tab.addEventListener('keydown', event => {
+        const destinations = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 };
+        if (!(event.key in destinations)) return;
+        event.preventDefault();
+        const next = tabs[destinations[event.key]];
+        next.click();
+        next.focus();
+      });
+    });
+    document.querySelector('[data-shortcut="overview"]').addEventListener('click', () => {
+      if (surface.dataset.view === 'diagnostics') setView('console');
+      surface.focus({preventScroll: true});
+    });
+    document.querySelector('[data-shortcut="diagnostics"]').addEventListener('click', () => setView('diagnostics'));
+    document.querySelector('[data-shortcut="quality"]').addEventListener('click', () => {
+      if (surface.dataset.view === 'diagnostics') setView('console');
+      quality.scrollIntoView({block: 'nearest'});
+      quality.setAttribute('tabindex', '-1');
+      quality.focus({preventScroll: true});
+    });
+    for (const filter of [project, period]) filter.addEventListener('change', renderMetrics);
+    renderMetrics();
+    setView('console');
+  </script>
+</body>
+</html>
