@@ -16,7 +16,8 @@ from app.agent_review_spike.chat_completions_runner import (
 )
 from app.agent_review_spike.diff import DiffSection, owned_diff_sections
 from app.agent_review_spike.fact_check import FactCheckOutcome, check_findings
-from app.agent_review_spike.finding_anchor import AnchorPool, FindingAnchorIndex
+from app.agent_review_spike.anchor_relocation import AnchorRelocator
+from app.agent_review_spike.finding_anchor import ANCHOR_WAIT_SECONDS, AnchorPool, FindingAnchorIndex
 from app.agent_review_spike.group_plan import request_group_plan
 from app.agent_review_spike.mr_diff import MISSING_DIFF_REASONS, restore_mr_diff_sections
 from app.agent_review_spike.responses_runner import (
@@ -323,6 +324,8 @@ def run_grouped_review(
     if cancel_event.is_set():
         return {"status": "FAILED", "errorCode": "AGENT_CANCELLED"}
     diff_sections = owned_diff_sections(str(case.get("diff") or ""), paths, unified=unified)
+    relocation_paths = (frozenset(diff_sections)
+                        if unified and context_review and case.get("anchorRelocationEnabled") is True else frozenset())
     restored = 0
     missing = {}
     if fixed_mr_diff is not None:
@@ -443,6 +446,7 @@ def run_grouped_review(
         workspace_root=workspace_root,
     ) if context_review else None
     anchor_pool = AnchorPool(cancel_event) if context_review else None
+    relocator = AnchorRelocator(runner, anchor_index, cancel_event) if relocation_paths and anchor_index else None
     lock = Lock()
     totals = {"turnCount": 0, "toolCallCount": 0, "sourceBytesReturned": 0, "diffBytesReturned": 0}
 
@@ -644,6 +648,7 @@ def run_grouped_review(
                 ) if key in finding}, "status": "PENDING"}
                 for number, finding in enumerate(added.values(), 1)
             ]
+            relocations = {}
             if candidates is not None:
                 if candidates.references.keys() & added.keys():
                     anchor_started = monotonic()
@@ -658,9 +663,16 @@ def run_grouped_review(
                             anchors[index][identity] = {
                                 **finding_progress["anchor"], "groupId": index + 1, "passNo": pass_no,
                             }
+                            if (relocator and completed_pass and finding_progress["filePath"] in relocation_paths
+                                    and anchor.status in ("AMBIGUOUS", "UNMATCHED")):
+                                quote = candidates.references[identity].get("anchorQuote")
+                                future = relocator.submit(added[identity], quote, deadline)
+                                if future is not None:
+                                    relocations[identity] = (future, finding_progress)
+                    anchor_wait = monotonic() - anchor_started
                     pass_progress["anchorProgress"] = {
-                        "status": "CANCELLED" if cancel_event.is_set() else "COMPLETED",
-                        "durationMs": int((monotonic() - anchor_started) * 1000),
+                        "status": "RUNNING" if relocations else ("CANCELLED" if cancel_event.is_set() else "COMPLETED"),
+                        "durationMs": int(anchor_wait * 1000),
                     }
                 else:
                     candidates.discard()
@@ -699,6 +711,33 @@ def run_grouped_review(
                 durationMs=int((monotonic() - check_started) * 1000),
                 inputTokens=check_usage.get("input_tokens"), outputTokens=check_usage.get("output_tokens"),
             )
+            if relocations:
+                # The requests ran alongside fact checking; share the original locator's remaining wait.
+                wait_started = monotonic()
+                remaining = max(0, ANCHOR_WAIT_SECONDS - anchor_wait)
+                if deadline is not None:
+                    remaining = min(remaining, max(0, deadline - runner.clock()))
+                anchor_pool.await_results({f for f, _ in relocations.values()}, wait_started + remaining)
+                anchor_progress = pass_progress["anchorProgress"]
+                anchor_progress.update(status="CANCELLED" if cancel_event.is_set() else "COMPLETED",
+                                       durationMs=int((anchor_wait + monotonic() - wait_started) * 1000),
+                                       relocationAttempts=len(relocations), relocationUnconfirmedUsage=0)
+                for identity, (future, finding_progress) in relocations.items():
+                    if not future.done() or future.cancelled():
+                        future.cancel()
+                        anchor_progress["relocationUnconfirmedUsage"] += 1
+                        continue
+                    relocated, proof, relocation_usage = future.result()
+                    if relocation_usage:
+                        with lock:
+                            _merge_usage(usage, relocation_usage)
+                        tokens += _total_tokens(relocation_usage)
+                    else:
+                        anchor_progress["relocationUnconfirmedUsage"] += 1
+                    if relocated and not cancel_event.is_set() and (deadline is None or runner.clock() < deadline):
+                        finding_progress.update(anchor=relocated.model_dump(exclude_none=True),
+                                                relocationProof=proof.model_dump(), body=added[identity]["body"])
+                        anchors[index][identity].update(finding_progress["anchor"], relocationProof=proof.model_dump())
             if cancel_event.is_set():
                 fact_progress["status"] = "CANCELLED"
                 for finding in pass_progress["findings"]:
@@ -753,6 +792,8 @@ def run_grouped_review(
                     update(index, status="FAILED", reason="AGENT_GROUP_EXECUTION_ERROR")
                     results.append((None, "AGENT_GROUP_EXECUTION_ERROR"))
     finally:
+        if relocator:
+            relocator.close()
         if anchor_pool is not None:
             anchor_pool.close()
     result = {

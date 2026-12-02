@@ -22,6 +22,7 @@ class _Candidate:
     title: str
     body: str
     outcome: AnchorResult | Future[AnchorResult] | None
+    quote: Any = None
     status: str | None = None
 
 
@@ -53,7 +54,7 @@ class ReviewCandidates:
             raise ReviewToolError("INVALID_CANDIDATE", "Supply a short candidate title and description")
         candidate_id = uuid4().hex
         outcome = self._start(path, args["anchorQuote"]) if "anchorQuote" in args else None
-        self.candidates[candidate_id] = _Candidate(path, title, body, outcome)
+        self.candidates[candidate_id] = _Candidate(path, title, body, outcome, args.get("anchorQuote"))
         self.publish()
         return {"candidateId": candidate_id}
 
@@ -117,6 +118,8 @@ class ReviewCandidates:
                 outcomes[identity] = candidate.outcome
                 if "anchorQuote" in meta:
                     fallbacks[identity] = (path, meta["anchorQuote"])
+                elif candidate.quote:
+                    meta["anchorQuote"] = candidate.quote
             elif "anchorQuote" in meta:
                 outcomes[identity] = self._start_before(deadline, path, meta["anchorQuote"])
             else:

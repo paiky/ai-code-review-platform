@@ -61,6 +61,7 @@ class AnchorResult(BaseModel):
 
     status: Literal["MATCHED", "AMBIGUOUS", "UNMATCHED", "UNAVAILABLE"]
     location: AnchorLocation | None = None
+    method: Literal["MODEL_RELOCATED"] | None = None
     reasonCode: Literal[
         "MISSING_DIFF", "INVALID_QUOTE", "INVALID_CANDIDATE", "QUEUE_FULL",
         "TIME_BUDGET", "CANCELLED", "LOCATION_FAILED",
@@ -68,6 +69,8 @@ class AnchorResult(BaseModel):
 
     @model_validator(mode="after")
     def validate_result(self) -> AnchorResult:
+        if self.method and self.status != "MATCHED":
+            raise ValueError("A relocated anchor requires a verified location")
         if (self.status == "MATCHED") != (self.location is not None):
             raise ValueError("Only matched anchors have a location")
         if (self.status == "UNAVAILABLE") != (self.reasonCode is not None):
@@ -79,6 +82,17 @@ class AnchorCompletion(AnchorResult):
     findingIndex: int = Field(ge=0, lt=50)
     groupId: int = Field(ge=1, le=250)
     passNo: int = Field(ge=1, le=3)
+
+
+class RelocationProof(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    original: AnchorQuote
+    path: str = Field(min_length=1, max_length=1024)
+    side: Side
+    text: str = Field(min_length=1, max_length=600)
+    before: str = Field(max_length=600)
+    after: str = Field(max_length=600)
 
 
 @dataclass(frozen=True)
@@ -160,6 +174,44 @@ class FindingAnchorIndex:
             for hunk in self._for_file(file_path)
         )
 
+    def relocation_material(self, path: str, quote: AnchorQuote) -> list[dict]:
+        if quote.side is None or len(quote.text.splitlines()) != 1:
+            return []
+        hunks = [h for h in self._for_file(path) if h.side == quote.side]
+        if sum(len(h.text) for h in hunks) > 16_000:
+            return []
+        return [{"path": h.path, "startLine": h.start, "lines": h.text[1:-1].split("\n")} for h in hunks]
+
+    def verify_relocation(self, finding: dict, proof: RelocationProof) -> AnchorResult | None:
+        path = finding["filePath"]
+        if proof.side != proof.original.side or not (proof.before.strip() or proof.after.strip()):
+            return None
+        issue = f"{finding.get('title', '')} {finding.get('body', '')}"
+        original = proof.original.text.strip()
+        # A unique exact quote elsewhere in the snapshot already belongs to the local path.
+        if self.locate(path, proof.original).status not in ("UNMATCHED", "AMBIGUOUS"):
+            return None
+        matches = []
+        for hunk in self.relocation_material(path, proof.original):
+            lines = hunk["lines"]
+            for i, line in enumerate(lines):
+                if not _related_anchor_line(original, line.strip(), issue):
+                    continue
+                before = lines[i - 1] if i else ""
+                after = lines[i + 1] if i + 1 < len(lines) else ""
+                matches.append((hunk["path"], hunk["startLine"] + i, line, before, after))
+        if len(matches) > 1:
+            # Only the finding can disambiguate repeated lines, independently of the model's choice.
+            matches = [m for m in matches if any(len(s.strip()) >= 8 and s.strip() in issue for s in m[3:])]
+        if len(matches) != 1:
+            return None
+        actual_path, number, line, before, after = matches[0]
+        if (proof.path, proof.text, proof.before, proof.after) != (actual_path, line, before, after):
+            return None
+        return AnchorResult(status="MATCHED", method="MODEL_RELOCATED", location=AnchorLocation(
+            filePath=actual_path, side=proof.side, startLine=number, endLine=number,
+        ))
+
     def _fixed_file(self, file_path: str, side: Side) -> _SideHunk | None:
         if self._git is None or (lock := self._locks.get(file_path)) is None:
             return None
@@ -203,6 +255,29 @@ class FindingAnchorIndex:
         return _SideHunk(path, side, 1, contents.count("\n") + 1, f"\n{contents}\n")
 
 
+def _related_anchor_line(original: str, line: str, issue: str) -> bool:
+    if not line or len(line) > 600:
+        return False
+    names = {name for name in re.findall(r"[A-Za-z_]\w*", original)
+             if name.upper() not in {"SELECT", "FROM", "AS", "ORDER", "GROUP", "BY", "WHERE", "AND", "OR"}}
+    refers_to_line = any(re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", issue, re.I)
+                         for name in names)
+    if original == line:
+        return refers_to_line
+    # Normalize identifier qualifiers only for simple unquoted SQL expressions.
+    if (re.fullmatch(r"(?:SELECT|ORDER BY|GROUP BY|WHERE|AND) [\w., *=]+", line, re.I)
+            and "." not in original
+            and re.sub(r"\b[A-Za-z_]\w*\.(?=[A-Za-z_])", "", line) == original):
+        return refers_to_line
+    # A model sometimes quotes the expected trailing clause. Require the exact parameterized
+    # prefix and independent mention of the missing clause in the submitted finding.
+    if not (original.startswith(line + " ") and re.search(r"[#$]\{\w+\}", line)):
+        return False
+    clause = re.fullmatch(r"\s*(\w{3,})\s+[#$]\{\w+\}", original[len(line):])
+    return bool(clause and re.search(r"缺少|缺失|遗漏|忽略|未使用|未应用|没有|只使用|未包含|missing|omit|ignor|unused|only",
+                                     issue, re.I) and clause[1].casefold() in issue.casefold())
+
+
 def _index_patch(section: DiffSection, file_path: str) -> tuple[_SideHunk, ...]:
     old_path = section.old_path
     if old_path is None and section.text.startswith("@@ "):
@@ -237,6 +312,7 @@ def _index_patch(section: DiffSection, file_path: str) -> tuple[_SideHunk, ...]:
 def attach_finding_anchors(
     findings: list[dict[str, Any]], value: Any, coverage: list[dict[str, Any]], diff: str,
     *, worktree: Path | None = None, snapshot: dict[str, Any] | None = None, workspace_root: Path | None = None,
+    relocation_enabled: bool = False, original_diff_paths: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     if not isinstance(value, list) or not value or len(value) > 50:
         return findings
@@ -253,7 +329,9 @@ def attach_finding_anchors(
     result = list(findings)
     for item in value:
         try:
-            anchor = AnchorCompletion.model_validate(item)
+            if not isinstance(item, dict):
+                continue
+            anchor = AnchorCompletion.model_validate({k: v for k, v in item.items() if k != "relocationProof"})
         except ValidationError:
             continue
         number = anchor.findingIndex
@@ -262,6 +340,16 @@ def attach_finding_anchors(
         finding = findings[number]
         if finding["filePath"] not in group_paths.get(anchor.groupId, ()):
             continue
+        if anchor.method:
+            if not relocation_enabled or (original_diff_paths is not None and finding["filePath"] not in original_diff_paths):
+                continue
+            try:
+                proof = RelocationProof.model_validate(item.get("relocationProof"))
+            except ValidationError:
+                continue
+            verified = index.verify_relocation(finding, proof)
+            if not verified or verified.location != anchor.location:
+                continue
         if anchor.location and not index.contains(finding["filePath"], anchor.location):
             continue
         result[number] = {**finding, "anchor": anchor.model_dump(

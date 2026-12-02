@@ -744,6 +744,14 @@ function normalizeCodePath(path) {
 
 function findChangedFileForFinding(finding, changedFilesSummary) {
   const files = Array.isArray(changedFilesSummary?.files) ? changedFilesSummary.files : [];
+  const verified = finding?.anchor?.status === 'MATCHED' && finding.anchor.location;
+  if (verified && !verified.source) {
+    const matches = files.filter(file => {
+      const path = verified.side === 'OLD' ? file.oldPath || file.old_path : file.newPath || file.new_path;
+      return (path || file.path) === verified.filePath;
+    });
+    return matches.length === 1 ? matches[0] : null;
+  }
   const targetPath = normalizeCodePath(finding?.filePath);
   if (!targetPath) return null;
   return files.find(file => {
@@ -806,12 +814,15 @@ function parseUnifiedDiff(diffText) {
       current.lines.push({ type: 'meta', text: line, oldLine: null, newLine: null });
       return;
     }
-    if (line.startsWith('+') && !line.startsWith('+++')) {
+    const insideHunk = current.oldStart != null && (
+      oldLine < current.oldStart + current.oldCount || newLine < current.newStart + current.newCount
+    );
+    if (line.startsWith('+') && (insideHunk || !line.startsWith('+++'))) {
       current.lines.push({ type: 'add', text: line.slice(1), oldLine: null, newLine });
       newLine += 1;
       return;
     }
-    if (line.startsWith('-') && !line.startsWith('---')) {
+    if (line.startsWith('-') && (insideHunk || !line.startsWith('---'))) {
       current.lines.push({ type: 'delete', text: line.slice(1), oldLine, newLine: null });
       oldLine += 1;
       return;
@@ -831,7 +842,7 @@ function parseUnifiedDiff(diffText) {
   return hunks;
 }
 
-function buildSideBySideRows(parsedDiff, targetStartLine, targetEndLine) {
+function buildSideBySideRows(parsedDiff, targetStartLine, targetEndLine, targetSide = 'NEW') {
   const start = Number(targetStartLine);
   const end = Number(targetEndLine ?? targetStartLine);
   const hasTarget = Number.isFinite(start);
@@ -839,7 +850,8 @@ function buildSideBySideRows(parsedDiff, targetStartLine, targetEndLine) {
 
   parsedDiff.forEach(hunk => {
     hunk.lines.forEach((line, index) => {
-      const highlight = hasTarget && line.newLine != null && line.newLine >= start && line.newLine <= end;
+      const number = targetSide === 'OLD' ? line.oldLine : line.newLine;
+      const highlight = hasTarget && number != null && number >= start && number <= end;
       rows.push({
         id: `${hunk.id}-${index}`,
         type: line.type,
@@ -1030,7 +1042,7 @@ function appendGapRows(rows, gap, gapExpansions, leftLines, rightLines) {
   }
 }
 
-function buildExpandedRows(parsedDiff, sourceContext, viewType, gapExpansions, targetStartLine, targetEndLine) {
+function buildExpandedRows(parsedDiff, sourceContext, viewType, gapExpansions, targetStartLine, targetEndLine, targetSide) {
   const leftLines = Array.isArray(sourceContext?.left?.lines) ? sourceContext.left.lines : [];
   let rightLines = Array.isArray(sourceContext?.right?.lines) ? sourceContext.right.lines : [];
   if (viewType === 'FIX_PREVIEW') {
@@ -1062,7 +1074,7 @@ function buildExpandedRows(parsedDiff, sourceContext, viewType, gapExpansions, t
       newStart: newConsumed + 1,
       count: oldGapCount
     }, gapExpansions, leftLines, rightLines);
-    rows.push(...buildSideBySideRows([hunk], targetStartLine, targetEndLine));
+    rows.push(...buildSideBySideRows([hunk], targetStartLine, targetEndLine, targetSide));
     oldConsumed = consumedAfterHunk(hunk.oldStart, counts.oldCount);
     newConsumed = consumedAfterHunk(hunk.newStart, counts.newCount);
   }
@@ -3249,7 +3261,7 @@ function FindingAnchor({ anchor, showHeading = false }) {
     <Space size={6} wrap>
       {showHeading && <Text strong>原文定位</Text>}
       <Tag color={anchor.status === 'MATCHED' ? 'green' : 'default'}>
-        {location ? '已核验位置' : label}
+        {location ? (anchor.method === 'MODEL_RELOCATED' ? '重定位后已核验' : '已核验位置') : label}
       </Tag>
       {location && (
         <Text type="secondary">
@@ -3616,13 +3628,14 @@ function ExpandableDiffTable({
   canExpand = false,
   targetStartLine,
   targetEndLine,
+  targetSide,
   unified = false,
   ariaLabel
 }) {
   const parsedDiff = useMemo(() => parseUnifiedDiff(diffText), [diffText]);
   const compactRows = useMemo(
-    () => buildSideBySideRows(parsedDiff, targetStartLine, targetEndLine),
-    [parsedDiff, targetStartLine, targetEndLine]
+    () => buildSideBySideRows(parsedDiff, targetStartLine, targetEndLine, targetSide),
+    [parsedDiff, targetStartLine, targetEndLine, targetSide]
   );
   const [sourceContext, setSourceContext] = useState(null);
   const [contextError, setContextError] = useState(null);
@@ -3639,9 +3652,9 @@ function ExpandableDiffTable({
 
   const expandedResult = useMemo(() => (
     sourceContext
-      ? buildExpandedRows(parsedDiff, sourceContext, viewType, gapExpansions, targetStartLine, targetEndLine)
+      ? buildExpandedRows(parsedDiff, sourceContext, viewType, gapExpansions, targetStartLine, targetEndLine, targetSide)
       : null
-  ), [parsedDiff, sourceContext, viewType, gapExpansions, targetStartLine, targetEndLine]);
+  ), [parsedDiff, sourceContext, viewType, gapExpansions, targetStartLine, targetEndLine, targetSide]);
   const rows = expandedResult?.rows || compactRows;
   const language = sourceContext?.language || diffLanguageForPath(filePath);
   const fallbackMessage = contextError || expandedResult?.error;
@@ -3739,6 +3752,8 @@ function DiffViewerModal({ open, taskId, finding, changedFile, canExpand, refere
   const unified = useAppShellViewport() === 'mobile';
   const metaRef = useRef(null);
   const diffText = changedFile?.diffText;
+  const anchor = finding?.anchor;
+  const verified = anchor?.status === 'MATCHED' && !anchor.location?.source ? anchor.location : null;
   const matchedPath = changedFile?.path || changedFile?.newPath || changedFile?.oldPath || finding?.filePath;
 
   return (
@@ -3750,7 +3765,7 @@ function DiffViewerModal({ open, taskId, finding, changedFile, canExpand, refere
       width="min(1180px, calc(100vw - 32px))"
       className={`diff-viewer-modal${unified ? ' diff-unified-modal' : ''}`}
       afterOpenChange={visible => {
-        if (!visible || !unified) return;
+        if (!visible || (!unified && !verified)) return;
         const body = metaRef.current?.closest('.ant-modal-body');
         const line = body?.querySelector('.diff-row-highlight');
         if (line) body.scrollTop += line.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 2;
@@ -3759,11 +3774,14 @@ function DiffViewerModal({ open, taskId, finding, changedFile, canExpand, refere
     >
       <Space direction="vertical" size="middle" className="full-width">
         <div className="diff-viewer-meta" ref={metaRef}>
-          <Text strong>{matchedPath || '-'}</Text>
+          <Text strong>{verified?.filePath || matchedPath || '-'}</Text>
           <Space wrap>
             {changedFile?.changeType && <Tag>{changedFile.changeType}</Tag>}
             {changedFile?.source && <Tag color="blue">{changedFile.source}</Tag>}
-            {finding?.startLine != null && <Tag color="gold">{referenceLocation ? '参考位置' : '定位'} {codeLocationText(finding.filePath, finding.startLine, finding.endLine)}</Tag>}
+            {verified ? <Tag color="green">{verified.side === 'OLD' ? '变更前' : '变更后'} · {codeLocationText(
+              verified.filePath, verified.startLine, verified.endLine)}</Tag> : finding?.startLine != null && (
+              <Tag color="gold">{referenceLocation ? '参考位置' : '定位'} {codeLocationText(finding.filePath, finding.startLine, finding.endLine)}</Tag>
+            )}
           </Space>
         </div>
         {!changedFile ? (
@@ -3776,8 +3794,9 @@ function DiffViewerModal({ open, taskId, finding, changedFile, canExpand, refere
             filePath={matchedPath}
             diffText={diffText}
             canExpand={canExpand}
-            targetStartLine={finding?.startLine}
-            targetEndLine={finding?.endLine}
+            targetStartLine={verified?.startLine ?? finding?.startLine}
+            targetEndLine={verified?.endLine ?? finding?.endLine}
+            targetSide={verified?.side}
             unified={unified}
             ariaLabel={unified ? '统一 Diff，旧行号与新行号' : 'Side by side diff'}
           />
@@ -4754,6 +4773,8 @@ function AgentGroupPassProgress({ pass, groupStatus }) {
         {!check && findings}
       </GroupPassStep>
       {anchor && <GroupPassStep title="原文定位" status={stageLabel(anchor.status)}
+        reason={anchor.relocationAttempts > 0 && `重定位尝试 ${anchor.relocationAttempts} 次${anchor.relocationUnconfirmedUsage
+          ? ` · ${anchor.relocationUnconfirmedUsage} 次用量未确认` : ''}`}
         duration={anchor.durationMs == null ? null : `等待 ${anchor.durationMs} ms`} />}
       {check && <GroupPassStep title={groupPassLabel(pass.passNo, true)} status={stageLabel(check.status)}
         started={check.startedAtMs} duration={check.durationMs == null ? null : formatJourneyDuration(check.durationMs)}

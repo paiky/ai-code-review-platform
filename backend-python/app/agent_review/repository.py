@@ -62,7 +62,9 @@ from app.agent_review_spike.budgets import (
 )
 from app.agent_review_spike.retrieval_audit import sanitize_retrieval_detail
 from app.agent_review_spike.diff import owned_diff_sections
-from app.agent_review_spike.finding_anchor import MAX_CANDIDATES, AnchorLocation, AnchorResult
+from app.agent_review_spike.finding_anchor import (
+    MAX_CANDIDATES, AnchorLocation, AnchorResult, FindingAnchorIndex, RelocationProof,
+)
 from app.agent_review_spike.grouped import EFFORT_PASSES
 from app.agent_review_spike.group_plan import plan_items
 from app.agent_review_spike.schema import SEVERITIES
@@ -2594,6 +2596,22 @@ def _save_group_pass_progress(
             paths = frozenset(case.get("changedFiles") or [])
             old_paths = (case.get("fixedMrDiff") or {}).get("oldPaths") or {}
             sections = None
+            relocation_index = None
+
+            def relocation_matches(finding: dict, location: AnchorLocation) -> bool:
+                nonlocal relocation_index, sections
+                if case.get("anchorRelocationEnabled") is not True:
+                    return False
+                if relocation_index is None:
+                    if sections is None:
+                        sections = owned_diff_sections(str(case.get("diff") or ""), list(paths), unified=True)
+                    relocation_index = FindingAnchorIndex(sections)
+                try:
+                    proof = RelocationProof.model_validate(finding.get("relocationProof"))
+                except ValueError:
+                    return False
+                verified = relocation_index.verify_relocation(finding, proof)
+                return verified is not None and verified.location == location
 
             def anchor_path_matches(path: str, location: AnchorLocation) -> bool:
                 if location.filePath == path:
@@ -2610,7 +2628,7 @@ def _save_group_pass_progress(
 
             snapshots: dict[str, dict[str, Any]] = {}
             for item in value[:750]:
-                row = _safe_group_pass(item, paths, anchor_path_matches)
+                row = _safe_group_pass(item, paths, anchor_path_matches, relocation_matches)
                 if row is None:
                     continue
                 key = f"{run.id}:{claim_attempt}:{row['groupId']}:{row['passNo']}"
@@ -2669,6 +2687,7 @@ def _save_group_pass_progress(
 
 def _safe_group_pass(
     value: Any, paths: frozenset[str], anchor_path_matches: Callable[[str, AnchorLocation], bool],
+    relocation_matches: Callable[[dict, AnchorLocation], bool] | None = None,
 ) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
@@ -2700,7 +2719,9 @@ def _safe_group_pass(
     anchor_progress = value.get("anchorProgress")
     if isinstance(anchor_progress, dict) and anchor_progress.get("status") in ("RUNNING", "COMPLETED", "CANCELLED"):
         row["anchorProgress"] = {
-            "status": anchor_progress["status"], **_safe_group_pass_metrics(anchor_progress, ("durationMs",)),
+            "status": anchor_progress["status"], **_safe_group_pass_metrics(
+                anchor_progress, ("durationMs", "relocationAttempts", "relocationUnconfirmedUsage"),
+            ),
         }
     turns = value.get("turns")
     for row_no, turn in enumerate(turns[:101] if isinstance(turns, list) else [], 1):
@@ -2758,7 +2779,8 @@ def _safe_group_pass(
             clean["verdict"] = item["verdict"]
         if reason := _safe_group_pass_reason(item.get("reason")):
             clean["reason"] = reason
-        if anchor := _safe_pass_anchor(item.get("anchor"), path, anchor_path_matches):
+        if anchor := _safe_pass_anchor(item.get("anchor"), path, anchor_path_matches, finding=item,
+                                      relocation_matches=relocation_matches):
             clean["anchor"] = anchor
         row["findings"].append(clean)
     candidates = value.get("candidates")
@@ -2795,6 +2817,7 @@ def _safe_group_pass(
 
 def _safe_pass_anchor(
     value: Any, path: str, anchor_path_matches: Callable[[str, AnchorLocation], bool],
+    *, finding: dict | None = None, relocation_matches: Callable[[dict, AnchorLocation], bool] | None = None,
 ) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
@@ -2804,6 +2827,8 @@ def _safe_pass_anchor(
         return None
     result = anchor.model_dump(exclude_none=True)
     if anchor.location:
+        if anchor.method and not (finding and relocation_matches and relocation_matches(finding, anchor.location)):
+            return None
         file_path = anchor.location.filePath
         safe = scrub_sensitive(file_path)
         if safe != file_path or not anchor_path_matches(path, anchor.location):

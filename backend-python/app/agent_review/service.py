@@ -438,6 +438,8 @@ def enqueue_agent_review(
                 input_case["groupPlanEnabled"] = True
             if os.getenv("AGENT_REVIEW_CONTEXT_SUMMARY", "").lower() == "true":
                 input_case["contextSummaryEnabled"] = True
+            if os.getenv("AGENT_REVIEW_ANCHOR_RELOCATION", "").lower() == "true":
+                input_case["anchorRelocationEnabled"] = True
             grouped = repository.effective_grouped_review_settings(settings_record)
             budgets = {**budgets, "maxTurns": grouped.maxTurns, "submitByTurn": grouped.maxTurns - 3}
             input_case["groupedReview"] = grouped.model_dump()
@@ -951,13 +953,14 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
     successful_groups = [
         group for group in run_summary.get("groupCoverage", []) if group["status"] == "SUCCESS"
     ] if run.runner_version in GROUPED_RUNNER_CAPABILITIES else []
-    validation_diff = str((input_payload.get("case") or {}).get("diff") or "")
+    case = input_payload.get("case") or {}
+    validation_diff = str(case.get("diff") or "")
+    original_diff_paths = None
     worktree = None
     anchor_snapshot = None
     if run.runner_version in CONTEXT_REVIEW_RUNNER_VERSIONS and (
         run_summary.get("factCheckResults") or run_summary.get("anchorResults")
     ):
-        case = input_payload.get("case") or {}
         anchor_snapshot = case.get("fixedMrDiff") or case.get("anchorSnapshot")
         if anchor_snapshot and result["findings"]:
             try:
@@ -971,6 +974,7 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
                 for path in group["paths"]
             }
             sections = owned_diff_sections(validation_diff, changed_files, unified=True)
+            original_diff_paths = set(sections)
             if worktree is not None:
                 restore_mr_diff_sections(
                     worktree, case["fixedMrDiff"], [path for path in changed_files if path in evidence_paths], sections,
@@ -993,6 +997,8 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         result["findings"] = attach_finding_anchors(
             result["findings"], run_summary["anchorResults"], successful_groups,
             validation_diff, worktree=worktree, snapshot=anchor_snapshot,
+            relocation_enabled=case.get("anchorRelocationEnabled") is True,
+            original_diff_paths=original_diff_paths,
             workspace_root=Path(get_settings().local_repo_workspace_root).expanduser(),
         )
     if input_payload.get("filterContradicted") is True:
