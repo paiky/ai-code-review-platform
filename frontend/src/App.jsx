@@ -754,14 +754,17 @@ function findChangedFileForFinding(finding, changedFilesSummary) {
   }
   const targetPath = normalizeCodePath(finding?.filePath);
   if (!targetPath) return null;
-  return files.find(file => {
+  const exact = files.filter(file => [file.path, file.newPath, file.oldPath].includes(finding.filePath));
+  if (exact.length) return exact.length === 1 ? exact[0] : null;
+  const matches = files.filter(file => {
     const candidates = [file.path, file.newPath, file.oldPath].map(normalizeCodePath).filter(Boolean);
     return candidates.some(candidate => (
       candidate === targetPath
       || candidate.endsWith(`/${targetPath}`)
       || targetPath.endsWith(`/${candidate}`)
     ));
-  }) || null;
+  });
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function findChangedFileForEvidence(evidence, changedFilesSummary) {
@@ -3738,17 +3741,137 @@ function ExpandableDiffTable({
   );
 }
 
+function findingDiffLocation(finding, changedFile) {
+  const anchor = finding?.anchor;
+  if (anchor?.status === 'MATCHED' && anchor.location && !anchor.location.source) return anchor.location;
+  return {
+    filePath: finding?.filePath,
+    startLine: finding?.startLine,
+    endLine: finding?.endLine ?? finding?.startLine,
+    side: changedFile?.deletedFile || changedFile?.changeType === 'DELETED' ? 'OLD' : 'NEW'
+  };
+}
+
+function excerptRows(hunks, hasLocation, inRange) {
+  let contextMatch;
+  for (const hunk of hunks) {
+    if (hunk.oldStart == null || hunk.newStart == null) continue;
+    const index = hunk.lines.findIndex(line =>
+      (line.type === 'add' || line.type === 'delete') && (!hasLocation || inRange(line))
+    );
+    if (index >= 0) return hunk.lines.slice(Math.max(0, index - 2), index + 6);
+    if (hasLocation && !contextMatch) {
+      const contextIndex = hunk.lines.findIndex(inRange);
+      if (contextIndex >= 0) contextMatch = hunk.lines.slice(Math.max(0, contextIndex - 2), contextIndex + 6);
+    }
+  }
+  return contextMatch || [];
+}
+
+function FindingDiffExcerpt({ finding, changedFile, taskId, canExpand }) {
+  const location = findingDiffLocation(finding, changedFile);
+  const verified = location === finding.anchor?.location;
+  const { startLine, endLine, side } = location;
+  const [selectedLine, setSelectedLine] = useState(null);
+  const [sourceLines, setSourceLines] = useState(null);
+  const [sourceError, setSourceError] = useState('');
+  const path = changedFile?.path || changedFile?.newPath || changedFile?.oldPath;
+  const diffText = changedFile?.diffText;
+  const hunks = useMemo(() => parseUnifiedDiff(diffText), [diffText]);
+  const lineKey = side === 'OLD' ? 'oldLine' : 'newLine';
+  const first = selectedLine ?? startLine;
+  const last = selectedLine ?? endLine;
+  const inRange = line => first > 0 && line[lineKey] != null
+    && line[lineKey] >= first && line[lineKey] <= last;
+  let rows = excerptRows(hunks, first > 0, inRange);
+  const showSource = selectedLine !== null && rows.length === 0;
+  const loadSource = showSource && canExpand && path && !sourceLines;
+  useEffect(() => {
+    if (!loadSource) return;
+    const controller = new AbortController();
+    setSourceError('');
+    fetchApi(`/api/review-tasks/${taskId}/diff-context?filePath=${encodeURIComponent(path)}&viewType=DIFF`, { signal: controller.signal })
+      .then(context => {
+        if (!controller.signal.aborted) setSourceLines((side === 'OLD' ? context?.left : context?.right)?.lines || []);
+      })
+      .catch(error => { if (!controller.signal.aborted) setSourceError(error.message); });
+    return () => controller.abort();
+  }, [loadSource, path, side, taskId]);
+  if (showSource && sourceLines && selectedLine <= sourceLines.length) {
+    const offset = Math.max(0, selectedLine - 3);
+    rows = sourceLines.slice(offset, selectedLine + 2).map((text, i) => ({
+      type: 'context', text, [lineKey]: offset + i + 1
+    }));
+  }
+  const label = codeLocationText(location.filePath, startLine, endLine);
+  const language = diffLanguageForPath(location.filePath);
+  const description = cleanAiMarkdown(finding.body);
+  const riskCopy = changedFile && description.split(/(第\s*\d+(?:\s*[-–—至、，,]\s*\d+)*\s*行)/g).map((part, i) =>
+    i % 2 === 0 ? part : <span key={i}>{part.split(/(\d+)/g).map((token, j) =>
+      j % 2 === 0 || Number(token) < 1 ? token : (
+        <button type="button" key={j} className="finding-line-link" title={`在当前文件查看第 ${token} 行`}
+          aria-pressed={selectedLine === Number(token)} onClick={() => setSelectedLine(Number(token))}>{token}</button>
+      )
+    )}</span>
+  );
+  let emptyText = '已保存的 Diff 未包含可定位的代码片段。';
+  if (!changedFile) emptyText = '未匹配到唯一的变更文件。';
+  else if (showSource) {
+    emptyText = sourceError || (loadSource ? '正在读取文件上下文…' : '当前可用代码未包含该行。');
+  } else if (!diffText) emptyText = '当前任务未保存该文件的 Diff。';
+  return (
+    <div className="finding-inspection">
+      <section className="finding-inspection-panel">
+        <h4>{showSource ? '关联上下文' : '变更片段'}
+          {selectedLine !== null && <button type="button" className="finding-line-link" onClick={() => setSelectedLine(null)}>返回问题位置</button>}
+        </h4>
+        {rows.length > 0 ? (
+          <>
+            <div className="finding-excerpt-scroll diff-theme-light" role="region" aria-label="变更片段，旧行号与新行号" tabIndex={0}>
+              <div className="finding-excerpt-lines">
+                {rows.map((line, index) => (
+                  <div key={index} className={`finding-excerpt-row is-${line.type}${inRange(line) ? ' is-target' : ''}`}>
+                    <span title="旧行号">{line.oldLine}</span><span title="新行号">{line.newLine}</span>
+                    <span>{line.type === 'add' ? '+' : line.type === 'delete' ? '−' : ' '}</span>
+                    <code><SyntaxHighlightedCode text={line.text} language={language} /></code>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="finding-excerpt-key">{showSource
+              ? `同文件上下文 · ${side === 'OLD' ? '变更前' : '变更后'}第 ${selectedLine} 行`
+              : '旧行号 / 新行号 · − 删除　+ 新增'}</div>
+          </>
+        ) : <div className="finding-excerpt-empty">{emptyText}
+          {!showSource && path && canExpand && startLine > 0 && (
+            <button type="button" className="finding-line-link" onClick={() => setSelectedLine(startLine)}>查看该行上下文</button>
+          )}
+        </div>}
+      </section>
+      <section className="finding-inspection-panel">
+        <h4>问题定位与风险说明</h4>
+        <div className="finding-risk-description">
+          {startLine > 0 && <strong title={label}>
+            {verified ? '已核验位置' : '参考位置'} · {side === 'OLD' ? '变更前' : '变更后'}第 {startLine}{endLine > startLine && `–${endLine}`} 行
+          </strong>}
+          <Paragraph className="review-finding-copy">{description ? riskCopy || description : '本条审查结果未记录风险描述。'}</Paragraph>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function DiffViewerModal({ open, taskId, finding, changedFile, canExpand, referenceLocation, onClose }) {
   const unified = useAppShellViewport() === 'mobile';
   const metaRef = useRef(null);
   const diffText = changedFile?.diffText;
-  const anchor = finding?.anchor;
-  const verified = anchor?.status === 'MATCHED' && !anchor.location?.source ? anchor.location : null;
+  const location = findingDiffLocation(finding, changedFile);
+  const verified = location === finding?.anchor?.location ? location : null;
   const matchedPath = changedFile?.path || changedFile?.newPath || changedFile?.oldPath || finding?.filePath;
 
   return (
     <Modal
-      title="查看 Diff"
+      title="完整 Diff"
       open={open}
       onCancel={onClose}
       footer={null}
@@ -3784,9 +3907,9 @@ function DiffViewerModal({ open, taskId, finding, changedFile, canExpand, refere
             filePath={matchedPath}
             diffText={diffText}
             canExpand={canExpand}
-            targetStartLine={verified?.startLine ?? finding?.startLine}
-            targetEndLine={verified?.endLine ?? finding?.endLine}
-            targetSide={verified?.side}
+            targetStartLine={location.startLine}
+            targetEndLine={location.endLine}
+            targetSide={location.side}
             unified={unified}
             ariaLabel={unified ? '统一 Diff，旧行号与新行号' : 'Side by side diff'}
           />
@@ -3965,13 +4088,15 @@ function StandardReviewAnimation({ state, reducedMotion, ariaLabel }) {
   );
 }
 
-function ReviewStatusHero({ journey }) {
+function ReviewStatusHero({ journey, actions }) {
   const reducedMotion = usePrefersReducedMotion();
   const hero = buildReviewHeroModel(journey);
-  const currentStage = journey?.stages?.find(stage => stage.id === journey.currentStageId);
+  const stages = visibleReviewJourneyStages(journey);
+  const currentIndex = stages.findIndex(stage => stage.id === journey?.currentStageId);
+  const currentStage = stages[currentIndex];
   return (
     <section
-      className={`review-status-hero review-status-hero-${hero.kind.toLowerCase()} review-status-${hero.state.toLowerCase()}`}
+      className={`review-status-hero review-status-hero-${hero.kind.toLowerCase()} review-status-${hero.state.toLowerCase()}${journey?.running ? ' review-status-live' : ''}`}
       aria-labelledby={`review-hero-title-${journey?.selectorKey || 'history'}`}
     >
       <div className="review-status-visual">
@@ -3992,19 +4117,21 @@ function ReviewStatusHero({ journey }) {
         )}
       </div>
       <div className="review-status-copy">
-        <div className="review-status-kicker">
+        {!journey?.running && <div className="review-status-kicker">
           <Tag color={reviewJourneyEngineColor(journey?.engineKind)}>{hero.identity}</Tag>
           <Tag color={reviewJourneyStatusColor(journey?.status)}>{journey?.statusLabel}</Tag>
           {currentStage && <Tag>{currentStage.title}</Tag>}
-        </div>
+        </div>}
         <Title level={3} id={`review-hero-title-${journey?.selectorKey || 'history'}`}>
           {hero.title}
         </Title>
         <Paragraph>{hero.description}</Paragraph>
-        <Tooltip title={hero.provider}>
-          <Text type="secondary" className="review-status-provider">{hero.provider}</Text>
-        </Tooltip>
-        {journey?.agentSummary?.lastHeartbeatAt && (
+        {!journey?.running && (
+          <Tooltip title={hero.provider}>
+            <Text type="secondary" className="review-status-provider">{hero.provider}</Text>
+          </Tooltip>
+        )}
+        {!journey?.running && journey?.agentSummary?.lastHeartbeatAt && (
           <Text type="secondary">
             最近心跳：{formatDateTime(journey.agentSummary.lastHeartbeatAt)}
           </Text>
@@ -4018,6 +4145,17 @@ function ReviewStatusHero({ journey }) {
           />
         )}
       </div>
+      {journey?.running && (
+        <div className="review-status-facts">
+          <dl>
+            <dt>当前阶段</dt>
+            <dd>{currentStage ? `${currentStage.title}（${currentIndex + 1}/${stages.length}）` : '等待阶段记录'}</dd>
+            <dt>引擎模型</dt><dd>{hero.provider}</dd>
+            <dt>最近心跳</dt><dd><ReviewClock value={journey.agentSummary?.lastHeartbeatAt} /></dd>
+          </dl>
+          {actions}
+        </div>
+      )}
     </section>
   );
 }
@@ -4464,10 +4602,10 @@ function AgentSafeTraceDetails({ safeTrace }) {
   );
 }
 
-function ReviewClock({ value }) {
+function ReviewClock({ value, withDate = false }) {
   const full = formatDateTime(value);
   if (full === '-') return '—';
-  return <time dateTime={value} title={full} aria-label={full}>{full.split(' ')[1]}</time>;
+  return <time dateTime={value} title={full} aria-label={full}>{withDate ? full.slice(5, 19) : full.split(' ')[1]}</time>;
 }
 
 function ReviewExecutionEvents({ events, timeline = false }) {
@@ -6317,6 +6455,7 @@ function CodeQualityReviewView({
   const reviewActionButtons = !autoFixChild && reviewRunning ? (
     <Button
       danger
+      size="small"
       icon={<CloseOutlined />}
       loading={cancelingAction === `review-${review?.reviewKey || 'default'}`}
       onClick={cancelReview}
@@ -6395,6 +6534,7 @@ function CodeQualityReviewView({
               const fixPreviewBusy = fixPreviewStatus === 'RUNNING' || fixPreviewStatus === 'QUEUED';
               const fixPreviewLoading = fixPreviewLoadingIndex === index || fixPreviewStatus === 'RUNNING';
               const filePath = finding.filePath || '';
+              const changedFile = findChangedFileForFinding(finding, changedFilesSummary);
               const fileNameStart = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1;
               const findingLocation = codeLocationText(filePath, finding.startLine, finding.endLine);
               const referenceLabel = review.requestedEngine === 'AGENT' && review.effectiveEngine === 'AGENT'
@@ -6411,7 +6551,7 @@ function CodeQualityReviewView({
                       <Tag color={severityColor(finding.severity)}>{severityLabel(finding.severity)}</Tag>
                       <Text strong>{cleanAiMarkdown(finding.title) || '未命名问题'}</Text>
                     </span>
-                    {filePath && !activeFindingIndexes.includes(index) && (
+                    {filePath && (
                       <Text
                         type="secondary"
                         className="review-finding-location"
@@ -6431,12 +6571,9 @@ function CodeQualityReviewView({
                 ),
                 children: (
                   <div className="review-finding-content" id={`fix-preview-${index}`}>
-                    {filePath && (
-                      <Text type="secondary" className="review-finding-full-location">
-                        {referenceLabel ? `${referenceLabel} · ` : ''}{findingLocation}
-                      </Text>
-                    )}
-                    {finding.body && <Paragraph className="review-finding-copy">{cleanAiMarkdown(finding.body)}</Paragraph>}
+                    {filePath ? <FindingDiffExcerpt key={`${taskId}:${filePath}:${finding.anchor?.location?.side || ''}`}
+                      finding={finding} changedFile={changedFile} taskId={taskId} canExpand={diffContextCapabilities?.diff} />
+                      : finding.body && <Paragraph className="review-finding-copy">{cleanAiMarkdown(finding.body)}</Paragraph>}
                     {finding.suggestion && (
                       <div className="review-finding-suggestion">
                         <Text strong>修复建议</Text>
@@ -6505,12 +6642,9 @@ function CodeQualityReviewView({
                       {filePath && (
                         <Button
                           size="small"
-                          onClick={() => setDiffTarget({
-                            finding,
-                            changedFile: findChangedFileForFinding(finding, changedFilesSummary)
-                          })}
+                          onClick={() => setDiffTarget({ finding, changedFile })}
                         >
-                          查看 Diff
+                          完整 Diff
                         </Button>
                       )}
                       {!autoFixChild && (
@@ -6628,7 +6762,7 @@ function CodeQualityReviewView({
   ) : null;
   const reviewProcess = (
     <div key="review-process" className="review-journey-experience">
-      {!terminalResult && <ReviewStatusHero journey={journey} />}
+      {!terminalResult && <ReviewStatusHero journey={journey} actions={reviewActionButtons} />}
       <ReviewJourneyTimeline
         journey={journey}
         review={review}
@@ -6640,23 +6774,23 @@ function CodeQualityReviewView({
   );
   const activeContent = terminalResult ? null : (
     <>
-      <Card>
-        <Space direction="vertical" size="small" className="full-width">
-          <div className="quality-result-head">
-            <Space wrap>
-              <Tag color={reviewJourneyStatusColor(journey?.status)}>{journey?.statusLabel || '历史任务未记录'}</Tag>
-              <Tag color="blue">{review.provider || '-'}</Tag>
-              {review.model && <Tag>{review.model}</Tag>}
-              <Tag color={reviewJourneyEngineColor(journey?.engineKind)}>{journey?.engineLabel || '历史任务未记录'}</Tag>
-            </Space>
-            {reviewActionButtons}
-          </div>
-          <Alert type="info" showIcon message={journey?.running ? 'Review 正在执行，正式结果尚未生成' : summaryText} />
-          {journey?.status === 'QUEUED' && <Alert type="info" showIcon message="AI Review 正在排队" description="任务已进入调度队列，执行状态会自动刷新。" />}
-          {journey?.status === 'RUNNING' && <Alert type="info" showIcon message="AI Review 正在执行" description="模型 Provider 正在分析代码变更，完成后结果会自动刷新。" />}
-          {reviewSupportingAlerts}
-        </Space>
-      </Card>
+      {journey?.running ? (hasSupportingAlerts && reviewSupportingAlerts) : (
+        <Card>
+          <Space direction="vertical" size="small" className="full-width">
+            <div className="quality-result-head">
+              <Space wrap>
+                <Tag color={reviewJourneyStatusColor(journey?.status)}>{journey?.statusLabel || '历史任务未记录'}</Tag>
+                <Tag color="blue">{review.provider || '-'}</Tag>
+                {review.model && <Tag>{review.model}</Tag>}
+                <Tag color={reviewJourneyEngineColor(journey?.engineKind)}>{journey?.engineLabel || '历史任务未记录'}</Tag>
+              </Space>
+              {reviewActionButtons}
+            </div>
+            <Alert type="info" showIcon message={summaryText} />
+            {reviewSupportingAlerts}
+          </Space>
+        </Card>
+      )}
       {memorySummary}
     </>
   );
@@ -7322,9 +7456,11 @@ function TaskDetail({ taskId, onBack, onOpen }) {
       <Tag>{taskTypeLabel(detail.triggerType)}</Tag>
       {taskSafeSummary.targetLabel && <Tag>历史端类型：{taskSafeSummary.targetLabel}</Tag>}
       <Text>{detail.authorName || detail.authorUsername || '-'}</Text>
-      <Text type="secondary"><ClockCircleOutlined /> {formatDateTime(detail.eventTime)}</Text>
+      <Text type="secondary"><ClockCircleOutlined /> {activeJourney?.running
+        ? <ReviewClock value={detail.eventTime} withDate />
+        : formatDateTime(detail.eventTime)}</Text>
       {detail.reviewStatus === 'REVIEWING' || activeJourney?.running
-        ? <Tag color="processing">审查中</Tag>
+        ? <Tag color="processing">{activeJourney?.status === 'QUEUED' ? activeJourney.statusLabel : '进行中'}</Tag>
         : <Tag color={taskExecutionStatusColor(detail.status)}>任务状态：{taskExecutionStatusLabel(detail.status)}</Tag>}
       {detail.externalUrl && (
         <Button
@@ -7342,13 +7478,13 @@ function TaskDetail({ taskId, onBack, onOpen }) {
   ) : null;
   const detailActions = detail ? (
     <>
-      <Button type="text" onClick={() => setTaskDetailsOpen(true)}>任务元信息</Button>
+      <Button type={activeJourney?.running ? 'default' : 'text'} onClick={() => setTaskDetailsOpen(true)}>任务元信息</Button>
       {detailActionItems.length > 0 && (
         <Dropdown
           trigger={['click']}
           menu={{ items: detailActionItems }}
         >
-          <Button type="text" icon={<DownOutlined />} iconPlacement="end" loading={rerunning || retrying} aria-haspopup="menu">
+          <Button type={activeJourney?.running ? 'default' : 'text'} icon={<DownOutlined />} iconPlacement="end" loading={rerunning || retrying} aria-haspopup="menu">
             {rerunning || retrying ? '执行中' : '更多操作'}
           </Button>
         </Dropdown>
@@ -7375,7 +7511,9 @@ function TaskDetail({ taskId, onBack, onOpen }) {
             {detail.errorMessage && detail.reviewStatus !== 'REVIEWING' && !activeJourney?.running && (
               <Alert type="error" showIcon message="任务执行失败" description={detail.errorMessage} />
             )}
-            <Paper variant="outlined" sx={{ p: { xs: 1.25, md: 2 }, borderRadius: 1, backgroundColor: '#ffffff' }}>
+            <Paper variant="outlined" sx={activeJourney?.running
+              ? { border: 0, backgroundColor: 'transparent' }
+              : { p: { xs: 1.25, md: 2 }, borderRadius: 1, backgroundColor: '#ffffff' }}>
               <Space direction="vertical" size="large" className="full-width">
                 {qualityReviewContent}
                 {detail.triggerType === 'GITLAB_PUSH_WEBHOOK' && (

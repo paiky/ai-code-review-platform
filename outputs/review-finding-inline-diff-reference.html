@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>质量问题 · 行内 Diff 参考稿</title>
+<style>
+:root{color-scheme:light;font:14px/1.6 Inter,"Segoe UI","Microsoft YaHei",sans-serif;color:#203044;background:#f4f6f9;--line:#dce3ea;--muted:#596a7c;--blue:#2458a0;--mono:"IBM Plex Mono",Consolas,monospace}
+*{box-sizing:border-box}body,h1,h2,p,pre{margin:0}button{font:inherit;cursor:pointer}button,summary{-webkit-tap-highlight-color:transparent}button:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid #618ed5;outline-offset:2px}main{max-width:1520px;margin:32px auto;padding:0 clamp(12px,3vw,40px)}.sheet{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}.sheet-head{display:flex;gap:10px;align-items:baseline;padding:20px 24px;border-bottom:1px solid var(--line)}h1{font-size:21px;letter-spacing:-.035em}.count{color:var(--muted);font-size:13px}.sample{margin-left:auto;color:var(--muted);font-size:12px}
+.finding+.finding{border-top:1px solid var(--line)}summary{list-style:none;cursor:pointer}summary::-webkit-details-marker{display:none}.item-head{display:grid;grid-template-columns:auto minmax(0,1fr) 14px;align-items:center;gap:4px 10px;padding:16px 24px}.item-head:hover{background:#f8fafc}.finding[open]>.item-head{background:#f7faff}.item-head strong{font-size:15px;line-height:1.5}.severity{align-self:start;border-radius:4px;font-size:12px;font-weight:650;padding:1px 7px;line-height:21px;color:#a34611;background:#fff0e4}.medium{color:#855812;background:#fbf3d9}.location{grid-column:2;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.path,.ref,time{font-family:var(--mono)}.chevron{width:8px;height:8px;border:solid #607185;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);grid-column:3;grid-row:1/3;justify-self:end}.finding[open]>.item-head .chevron{transform:rotate(45deg)}
+.body{padding:18px 24px 20px}.columns{display:grid;grid-template-columns:minmax(0,1.22fr) minmax(0,1fr);gap:16px;align-items:stretch}.panel{min-width:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}.panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;background:#f7f9fb;padding:9px 14px;border-bottom:1px solid var(--line)}h2{font-size:14px}.filename{color:var(--muted);overflow-wrap:anywhere;font:12px/1.5 var(--mono)}.code-scroll{overflow-x:auto}.lines{min-width:max-content;padding:7px 0;font:13px/1.85 var(--mono);font-variant-numeric:tabular-nums}.line{display:grid;grid-template-columns:3ch 3ch 2ch auto;column-gap:8px;padding:1px 14px 1px 8px}.num,.sign{color:#67788a;text-align:right;user-select:none}.line code{font:inherit;white-space:pre}.add{background:#e5f6eb}.add .sign{color:#187245}.del{background:#ffeded}.del .sign{color:#ac4c46}.focus{box-shadow:inset 3px 0 #5180c4}.kw{color:#724c99}.str{color:#17665c}.diff-meta{padding:5px 14px;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}.why{padding:0 15px}.note{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:10px;margin:12px 0}.ref{padding:1px 6px;border:1px solid #c8d9ee;border-radius:4px;background:#f1f6fd;color:var(--blue);font-size:12px}.ref[aria-pressed=true]{background:#e1edff;border-color:#87a9d9}.impact{padding:11px 0 13px;border-top:1px solid var(--line);color:#405167}.recommend{margin:14px 0;padding:9px 12px;background:#f1f7f4;border-left:3px solid #80ad99}.recommend b{color:#275841;margin-right:10px}.evidence{border:1px solid var(--line);border-radius:6px}.evidence summary{padding:8px 12px;font-weight:600}.evidence summary::before{content:'▸';display:inline-block;width:18px}.evidence[open] summary::before{content:'▾'}.evidence small{margin-left:12px;color:var(--muted);font-weight:400}.evidence p{padding:0 14px 12px;color:var(--muted)}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.btn{border:1px solid #cbd5df;border-radius:5px;background:#fff;padding:4px 11px;color:#304257}.btn:hover{background:#f4f7fb}.primary{color:var(--blue);border-color:#b4cbe8}.empty{padding:18px;color:var(--muted)}
+dialog{color:inherit;width:min(780px,calc(100% - 30px));padding:22px;border:1px solid var(--line);border-radius:10px}dialog::backdrop{background:#172a4266}dialog h2{font-size:18px}dialog pre{font:13px/1.8 var(--mono);overflow-x:auto;padding:12px;background:#f5f7fa;margin-top:12px}dialog .actions{justify-content:flex-end}
+@media(max-width:880px){.columns{grid-template-columns:1fr}.item-head,.body,.sheet-head{padding-inline:16px}main{margin-block:16px}}@media(max-width:460px){.item-head{gap:4px 7px}.location{grid-column:1/3}.note{grid-template-columns:1fr;gap:4px}.ref{justify-self:start}.panel-head{flex-wrap:wrap;gap:2px 10px}.line{column-gap:5px}.sample{font-size:11px}}
+</style>
+<main><section class="sheet"><header class="sheet-head"><h1>质量问题</h1><span class="count">7 项</span><span class="sample">示例 Diff · 交互参考稿</span></header><div id="list"></div></section></main>
+<dialog aria-labelledby="dialog-title"><h2 id="dialog-title"></h2><div id="dialog-content"></div><div class="actions"><button class="btn" id="close">关闭</button></div></dialog>
+<script>
+const base='scripts/translate/';
+const translation={
+  path:base+'pullTranslations.js',range:'17–18',severity:'高风险',title:'通过公网明文 HTTP 发送硬编码翻译服务凭据',
+  start:15,patch:[' const scope = "translations";',' const baseUrl =','-  "http://translation.internal/api";','+  "http://203.0.113.10/api";',' const authPath = "/auth";',' const listPath = "/translations";',' '],
+  from:16,to:18,refs:[
+    {label:'17–18 行',text:'地址切换到公网 IP，协议仍为 HTTP。登录请求与后续 token 缺少传输加密。'},
+    {label:'25、33 行',text:'同文件的 login() 将硬编码凭据提交到该服务。',context:[[25,'const credentials = { username: "•••", password: "•••" };'],[32,'async function login() {'],[33,'  return client.post(baseUrl + authPath, credentials);'],[34,'}']]}
+  ],impact:'明文链路可能暴露登录凭据，也可能让翻译响应被篡改并写入资源文件。',
+  fix:'使用 HTTPS 并校验服务端证书，通过环境变量或密钥管理系统注入凭据。',
+  basis:'地址取自变更后的第 17 行。第 25、33 行来自同文件上下文，用于说明请求如何携带凭据。',
+  preview:['-  "http://203.0.113.10/api";','+  "https://translations.example.org/api";','-const credentials = { username: "•••", password: "•••" };','+const credentials = {','+  username: process.env.TRANSLATION_USERNAME,','+  password: process.env.TRANSLATION_PASSWORD','+};']
+};
+const findings=[translation,{...translation,path:base+'pullTranslationsSingle.js',title:'单语言翻译脚本通过公网 HTTP 发送凭据'},
+ {path:'src/utils/resource-loader.js',range:'1–28',title:'脚本加载失败或并发调用会让功能永久等待',start:14,patch:[' const script = document.createElement("script");','+pending.set(url, promise);',' script.onload = resolve;',' document.head.appendChild(script);'],from:14,to:17,refs:[{label:'15–17 行',text:'缓存了进行中的请求，但只处理加载成功的回调。'}],impact:'加载失败后，后续调用可能持续等待同一个未完成的 Promise。',fix:'在 onerror 中拒绝请求并移除缓存，让下一次调用可以重试。',preview:['+script.onerror = () => {','+  pending.delete(url);','+  reject(new Error("加载失败"));','+};']},
+ {path:'nginx/static-assets.conf.example',range:'8',title:'为含花括号量词的 Nginx location 正则加引号',start:7,patch:[' # Hashed assets','+location ~ /[a-f0-9]{8}/ {','   expires 1y;',' }'],from:7,to:10,refs:[{label:'8 行',text:'新增正则包含花括号量词，整个表达式缺少引号。'}],impact:'配置解析可能失败，阻止服务重新加载。',fix:'为正则加双引号，并在发布前执行配置语法检查。',preview:['-location ~ /[a-f0-9]{8}/ {','+location ~ "/[a-f0-9]{8}/" {']},
+ ...['pullTranslations.js','pullTranslationsSingle.js'].map((name,i)=>({path:base+name,range:i?'65–69':'63–67',title:i?'单语言翻译响应未校验就覆盖目标语言文件':'翻译导出响应结构未校验即覆盖语言文件',start:i?65:63,patch:[' const result = await exportTranslations();','+const data = result.data;','+await writeFile(target, JSON.stringify(data));'],from:i?65:63,to:i?67:65,refs:[{label:i?'66–67 行':'64–65 行',text:'响应数据未经结构校验就传入文件写入操作。'}],impact:'如果服务返回错误对象，现有语言文件可能被无效内容覆盖。',fix:'按语言资源结构校验响应，通过后再写入目标文件。',preview:['+if (!isValidTranslationMap(data)) {','+  throw new Error("翻译响应结构无效");','+}']})),
+ {path:'src/icons/svg/upload.svg',range:'4',title:'删除仍被 TerminalCenter 引用的 upload 图标导致上传按钮缺失',refs:[{label:'原文件 4 行',text:'审查结果引用了已删除的图标文件。'}],impact:'依赖该图标的上传入口可能缺少可识别的按钮图形。',fix:'恢复图标或将调用方切换到已有图标资源。',preview:null}];
+function el(tag,cls,content){const n=document.createElement(tag);if(cls)n.className=cls;if(content!=null)n.textContent=content;return n}
+function button(label,fn,cls='btn'){const b=el('button',cls,label);b.type='button';b.onclick=fn;return b}
+function tokens(text){const out=el('code');for(const token of text.split(/("[^"]*"|\b(?:const|return|async|await|function|new)\b)/g)){out.append(el('span',token.startsWith('"')?'str':/^(const|return|async|await|function|new)$/.test(token)?'kw':'',token))}return out}
+function patchRows(f){let old=f.start,next=f.start;return f.patch.map(line=>({old:line[0]==='+'?'':old++,next:line[0]==='-'?'':next++,sign:line[0],text:line.slice(1)}))}
+function codeTable(rows,context){const pane=el('div','code-scroll');pane.tabIndex=0;pane.setAttribute('aria-label',context?'关联上下文代码':'变更代码，依次为旧行号、新行号和内容');const lines=el('div','lines');for(const r of rows){const row=el('div','line '+(r.sign==='+'?'add focus':r.sign==='-'?'del':r.focus?'focus':''));row.append(el('span','num',r.old),el('span','num',r.next),el('span','sign',r.sign),tokens(r.text));lines.append(row)}pane.append(lines);return pane}
+const dialog=document.querySelector('dialog'),content=document.querySelector('#dialog-content');
+document.querySelector('#close').onclick=()=>dialog.close();
+function modal(title,f,body){document.querySelector('#dialog-title').textContent=title;content.replaceChildren(el('p','filename',f.path),body);dialog.showModal()}
+function renderFinding(f,index){
+ const card=el('details','finding');card.open=index===0;
+ const head=el('summary','item-head'),location=el('span','location','参考位置 · ');location.append(el('span','path',f.path+':'+f.range));
+ head.append(el('span','severity '+(f.severity?'':'medium'),f.severity||'中风险'),el('strong','',f.title),location,el('i','chevron'));card.append(head);
+ const body=el('div','body'),cols=el('div','columns'),left=el('section','panel'),right=el('section','panel');
+ const lh=el('div','panel-head'),lt=el('h2','','变更片段');lh.append(lt,el('span','filename',f.path.split('/').pop()));
+ const display=el('div'),note=el('div','diff-meta'),refs=[];
+ function select(i){const ctx=f.refs[i].context;lt.textContent=ctx?'关联上下文':'变更片段';refs.forEach((b,k)=>b.setAttribute('aria-pressed',String(k===i)));
+ if(!f.patch){display.replaceChildren(el('p','empty','当前任务未保存该文件的 Diff。'));note.hidden=true;return}
+ if(ctx){const rows=[];ctx.forEach(([line,text],j)=>{if(j&&line>ctx[j-1][0]+1)rows.push({text:'⋯',sign:'',old:'',next:''});rows.push({old:'',next:line,sign:'',text,focus:line===25||line===33})});display.replaceChildren(codeTable(rows,true));note.textContent='同文件 · 行号对应变更后版本'}
+ else{display.replaceChildren(codeTable(patchRows(f).filter(r=>{const n=r.next||r.old;return n>=f.from&&n<=f.to}),false));note.textContent='旧行号 / 新行号　·　− 删除　+ 新增'}}
+ left.append(lh,display,note);const rh=el('div','panel-head');rh.append(el('h2','','问题定位与风险说明'));right.append(rh);const why=el('div','why');
+ f.refs.forEach((ref,i)=>{const row=el('div','note');let label;if(f.refs.length>1){label=button(ref.label,()=>select(i),'ref');label.title=i?'查看关联上下文':'查看变更片段';refs.push(label)}else label=el('span','ref',ref.label);row.append(label,el('span','',ref.text));why.append(row)});
+ select(0);why.append(el('p','impact',f.impact));right.append(why);cols.append(left,right);
+ const fix=el('p','recommend');fix.append(el('b','','修复建议'),f.fix);
+ const evidence=el('details','evidence'),eh=el('summary','','上下文与判断依据');eh.append(el('small','',f.patch?'上下文充分':'上下文有限'));evidence.append(eh,el('p','',f.basis||(f.patch?'判断依据为该示例文件中列出的变更行及相邻语句。':'目前仅有审查结果中的文件引用，无法核对原始删除行。')));
+ const actions=el('div','actions');const full=button('完整 Diff',()=>{
+   const hunks=el('div');for(const part of findings.filter(item=>item.path===f.path&&item.patch)){
+     const rows=patchRows(part),before=rows.filter(r=>r.old!=='').length,after=rows.filter(r=>r.next!=='').length;
+     hunks.append(el('p','diff-meta','@@ -'+part.start+','+before+' +'+part.start+','+after+' @@'),codeTable(rows,false));
+   }modal('完整 Diff',f,hunks)
+ },'btn primary');full.disabled=!f.patch;
+ const preview=button('生成修复预览',()=>modal('修复预览 · 示例',f,el('pre','',f.preview.join('\n'))));preview.disabled=!f.preview;
+ let flagged=false;const flag=button('标记误报',()=>{if(flagged){flagged=false;flag.textContent='标记误报';return}const confirm=el('div');confirm.append(el('p','','将此问题标记为误报？此操作仅用于当前参考稿。'),button('确认标记',()=>{flagged=true;flag.textContent='撤销误报标记';dialog.close()}));modal('标记误报',f,confirm)});
+ actions.append(full,preview,flag);body.append(cols,fix,evidence,actions);card.append(body);return card
+}
+document.querySelector('#list').append(...findings.map(renderFinding));
+</script>
+</html>
