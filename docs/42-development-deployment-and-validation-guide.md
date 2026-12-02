@@ -386,6 +386,20 @@ docker compose up -d --build
 
 ### 从 Windows 一键升级已有部署
 
+#### 图形部署窗口
+
+运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-console.ps1`。本机双击入口也可指向这个脚本。左侧核对连接、指纹、目标根目录和副本数，右侧查看检测结果和执行日志。「仅检测环境」读取挂载、容量、容器标签和运行配置；「开始打包部署」会重新检测，再构建和上传。
+
+在另一台 Windows 电脑上使用时，可复制部署窗口离线 ZIP。制包电脑在仓库根目录执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-deploy-console.ps1`，成品在 `.local/docker-deploy/`。包内包含当前架构的 Node.js 和 ssh2 依赖。目标电脑解压 ZIP，双击 `Start-Deploy.cmd`，选择要构建的审查平台源码根目录（含 `scripts/package-docker-deploy.ps1`）。选择同版本的完整工作区，并准备 Linux Docker Engine、SSH 私钥及可信主机指纹。界面中的 ssh2 目录可留空。离线包解决窗口运行依赖；构建应用镜像所需的基础镜像和软件包仍受 Docker 构建环境影响。
+
+窗口根据同一 SSH 目标的 Compose 实例和真实挂载识别来源。多个候选时填写旧部署根目录；原容器已删除时也可手动指定旧目录。只有显式选择全新安装才允许从空环境启动。首次安装使用已建立的外部 MySQL 数据库，填写数据库连接，工具生成独立的 Worker Token 和加密密钥。服务启动时沿用 Backend 自带的迁移流程。
+
+迁移会在新目录准备运行文件，保留原项目名，暂停接单并取消旧 Agent 审查，确认队列归零后停止写入服务并复制两个工作区（含 mirrors、worktrees 与文件权限），然后启动新版本。复制期间有维护窗口。核对新挂载、Worker 容量、历史任务提交和一次新审查后，再单独清理旧目录。历史版本包和 Docker 数据目录不随工作区复制。
+
+服务器需要 Python 3.6+、`findmnt`、`du`、`flock` 和支持 `config --format json` 的 Docker Compose V2。新目录可以尚未创建，但最近存在的父目录须对 SSH 用户可写。例如在 241 上可选择部署账号有权写入的 `/home` 子目录，先点「仅检测环境」核对发现的旧来源及工作区大小。「开始打包部署」会按本次导出包、镜像大小和工作区容量复核空间，再上传。
+
+复制出错时工具会尝试重新启动原先运行的 Backend 与 Worker；若已经发布新 runtime 后升级失败，可对同一新目标再次部署。日志位于 `.local/docker-deploy/logs/console-*.log`。遇到 SSH 中断时，先查看最近一条部署进度、两侧 Compose 容器状态和 Agent 接单开关，再决定继续新目录还是恢复旧实例。旧副本、未完成的上传目录及其磁盘占用由操作人员核实后清理。
+
 本机启动 Docker Desktop 的 Linux Engine，并准备 Node.js、已获服务器授权的 OpenSSH 私钥，以及通过可信渠道核对的服务器 host key `SHA256:…` 指纹。服务器需启用 SFTP，部署账号需能操作 Docker/Compose，且对部署根目录、其中的 `runtime/` 和已配置好的 `runtime/.env` 有写权限。服务器上的 `runtime/docker-compose.yml` 应为现有部署文件，系统需提供 `bash` 和 `flock`。
 
 从仓库根目录运行。已有可用的 `ssh2` 时，可以跳过安装，并在部署命令中通过 `-Ssh2ModulePath` 指向本机对应的 `node_modules/ssh2` 目录。
@@ -401,7 +415,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-remote.
 
 `-DeployRoot` 填 `runtime` 的上一级目录，`-Workers` 默认是 `2`。脚本当前使用未加口令的私钥文件，私钥只在本机读取。脚本先校验 SSH 主机指纹和远端运行环境，再打包并通过 SFTP 上传到独立暂存目录。上传完成后，自动在服务器版本目录执行 `bash load-images.sh`，随后切换到 `runtime` 执行 `./deploy-stage3.sh upgrade --workers 2`。
 
-已配置本机启动文件时，在资源管理器里双击 `scripts\deploy-remote-double-click.cmd`。双击入口从同目录的 `deploy-remote.local.ps1` 读取本机连接配置。直接调用 `scripts\deploy-remote.ps1` 时，请传入上例中的连接参数。缺少参数时，脚本会列出缺少的参数并停止。
+本机双击文件属于 Git 忽略的个人入口。要打开图形窗口，可将其中 PowerShell 的 `-File` 参数改为 `"%~dp0deploy-console.ps1"`。窗口读取同目录 `deploy-remote.local.ps1` 中的字面量连接参数，成功部署后优先载入本机上次成功的地址、路径和指纹。数据库连接仅用于当次初始化。直接调用 `scripts\deploy-remote.ps1` 时仍使用上例的升级流程。
 
 终端会显示出错阶段和版本号，打包与远端执行日志位于 `.local/docker-deploy/logs/`。日志分别记录各镜像的构建和导出、SFTP 上传、远端镜像加载以及 Stage 3 升级的耗时。预检发现已有一键部署持锁时会在本机打包前退出。若在打包或上传期间发生并发，加载镜像前的部署锁仍会拦住第二次升级。上传失败时服务器可能留有 `.upload-*` 暂存目录，运行目录尚未更新。若镜像加载或 Stage 3 升级失败，先根据日志核对服务器状态，再按下文的手动升级或回滚流程处理。对同一运行目录，请将手动部署、扩缩容和一键升级分开执行。
 
@@ -426,8 +440,7 @@ TLS 或连接重置失败不会自动重试，请根据日志确认是临时网�
 Backend 镜像使用 Python 基础镜像自带的 pip，在独立层安装 `pyproject.toml` 声明的构建依赖和运行依赖。
 该层已缓存时，只改 Backend 源码或迁移 SQL 会复用依赖，只重新安装项目本身。首次构建、依赖文件变化或构建缓存清理后，仍需从 Python 包索引下载依赖。
 
-如果默认 PyPI 下载较慢，可在运行打包脚本的 PowerShell 设置以下变量。使用双击入口时，把同一行放进本机的
-`scripts\deploy-remote.local.ps1`，位于调用 `deploy-remote.ps1` 之前。
+如果默认 PyPI 下载较慢，可在启动图形窗口或运行打包脚本的 PowerShell 设置以下变量；图形窗口的打包子进程继承启动环境。
 
 ```powershell
 $env:PIP_INDEX_URL = 'https://pypi.tuna.tsinghua.edu.cn/simple'

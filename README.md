@@ -191,6 +191,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-frontend.p
 
 ## Docker 快速部署
 
+Windows 打包与远程部署窗口：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-console.ps1`。环境检测、目录迁移和首次安装见 [部署指南](docs/42-development-deployment-and-validation-guide.md#图形部署窗口)。
+
 ```bash
 cd deploy
 cp .env.example .env

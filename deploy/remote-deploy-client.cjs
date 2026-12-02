@@ -36,19 +36,21 @@ function connect(client, config) {
   });
 }
 
-function runRemote(client, script) {
+function runRemote(client, script, { input, capture = false } = {}) {
   return new Promise((resolve, reject) => {
     client.exec(`bash -c ${shellQuote(script)}`, (error, stream) => {
       if (error) {
         reject(error);
         return;
       }
-      stream.on('data', (chunk) => process.stdout.write(chunk));
+      const output = [];
+      stream.on('data', (chunk) => capture ? output.push(chunk) : process.stdout.write(chunk));
+      if (input !== undefined) stream.end(input);
       stream.stderr.on('data', (chunk) => process.stdout.write(chunk));
       stream.on('error', reject);
       stream.on('close', (code, signal) => {
         if (code === 0) {
-          resolve();
+          resolve(capture ? Buffer.concat(output).toString('utf8') : undefined);
         } else {
           reject(new Error(`Remote command failed (${signal || code || 'connection closed'}).`));
         }
@@ -57,7 +59,7 @@ function runRemote(client, script) {
   });
 }
 
-async function uploadPackage(client, config, stagingDir) {
+async function uploadPackage(client, config, stagingDir, { existingDirectory = false } = {}) {
   const { packageDir, version } = config;
   const files = [
     `ai-code-review-backend-${version}.tar`,
@@ -77,7 +79,9 @@ async function uploadPackage(client, config, stagingDir) {
     return { name, local, size: info.size };
   });
 
-  await runRemote(client, `umask 077\nmkdir -- ${shellQuote(stagingDir)}`);
+  if (!existingDirectory) {
+    await runRemote(client, `umask 077\nmkdir -- ${shellQuote(stagingDir)}`);
+  }
   const sftp = await promisify(client.sftp.bind(client))();
   try {
     const put = promisify(sftp.fastPut.bind(sftp));
@@ -179,7 +183,10 @@ echo "Stage 3 upgrade took $((SECONDS - started))s."
   }
 }
 
-main().catch((error) => {
-  console.log(`ERROR: ${error.message}`);
-  process.exitCode = 1;
-});
+module.exports = { connect, runRemote, shellQuote, uploadPackage };
+if (require.main === module) {
+  main().catch((error) => {
+    console.log(`ERROR: ${error.message}`);
+    process.exitCode = 1;
+  });
+}

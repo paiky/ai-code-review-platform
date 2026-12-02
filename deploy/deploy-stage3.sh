@@ -80,7 +80,7 @@ case "$COMMAND" in
     usage
     exit 0
     ;;
-  status|preflight|upgrade|scale)
+  status|preflight|upgrade|scale|pause-for-migration|resume-after-migration)
     ;;
   *)
     usage >&2
@@ -421,6 +421,23 @@ case "$COMMAND" in
     echo "Upgrade will cancel any queued or running Agent reviews."
     [ "$ONLINE_CAPACITY" -gt 0 ] || fail "No accepting Agent Worker capacity is online"
     ;;
+  pause-for-migration)
+    # The console holds both source locks across the copy and cutover.
+    : "${MIGRATION_RESUME_FILE:?Missing migration state path}"
+    wait_for_backend_metrics
+    if [ "$AGENT_ENABLED" = true ]; then
+      touch "$MIGRATION_RESUME_FILE"
+    fi
+    pause_and_cancel_agent_reviews
+    compose stop agent-worker backend
+    ;;
+  resume-after-migration)
+    : "${MIGRATION_RESUME_FILE:?Missing migration state path}"
+    wait_for_backend_metrics
+    wait_for_worker_capacity "$WORKERS"
+    set_agent_enabled true
+    rm -f -- "$MIGRATION_RESUME_FILE"
+    ;;
   upgrade)
     if [ "$DRY_RUN" = true ]; then
       show_dry_run_upgrade
@@ -451,7 +468,7 @@ case "$COMMAND" in
     wait_for_worker_capacity "$WORKERS" "${worker_ids[@]}"
     compose up -d --no-deps frontend
 
-    if [ "$ORIGINAL_AGENT_ENABLED" = true ]; then
+    if [ "$ORIGINAL_AGENT_ENABLED" = true ] || [ -f "${MIGRATION_RESUME_FILE:-}" ]; then
       set_agent_enabled true
       AGENT_PAUSED_BY_SCRIPT=false
       load_snapshot || fail "Could not verify restored Agent settings"
