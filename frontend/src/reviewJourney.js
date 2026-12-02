@@ -369,7 +369,7 @@ export function buildReviewJourney(review, events, options = {}) {
     ? agentGroupProgress(attemptScopedEvents, sourceReview, nowMs, scopedEvents, claimScope)
     : null;
   const groupedAgent = identity.engineKind === 'AGENT' && (Boolean(groupProgress)
-    || /^openai-unified(?:-mr-diff)?-v\d+$/.test(sourceReview.agentRunSummary?.runnerVersion || ''));
+    || /^openai-unified(?:-mr-diff|-local-git)?-v\d+$/.test(sourceReview.agentRunSummary?.runnerVersion || ''));
   const timelineEvents = [...attemptScopedEvents];
   if (groupedAgent && groupProgress) {
     timelineEvents.push({
