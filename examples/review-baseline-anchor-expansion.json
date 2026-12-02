@@ -1,0 +1,74 @@
+[
+  {
+    "id": "alias-projection", "path": "sql/invoices.sql", "side": "NEW",
+    "patch": "@@ -16,4 +16,4 @@\n -- invoice export\n-SELECT invoice_id, cents\n+SELECT i.invoice_id\n FROM invoices i\n ORDER BY invoice_id",
+    "quote": "SELECT invoice_id", "title": "Export omits cents", "body": "The export now projects only invoice_id, so consumers lose the cents column.",
+    "gold": {"path": "sql/invoices.sql", "side": "NEW", "line": 17, "text": "SELECT i.invoice_id"}
+  },
+  {
+    "id": "alias-order", "path": "sql/queue.sql", "side": "NEW",
+    "patch": "@@ -37,4 +39,4 @@\n SELECT j.job_id\n FROM jobs j\n-ORDER BY j.priority DESC, j.job_id\n+ORDER BY j.priority\n LIMIT 10",
+    "quote": "ORDER BY priority", "title": "Queue reverses priority", "body": "The first ten jobs are now sorted by priority ascending, so high priority jobs are no longer served first.",
+    "gold": {"path": "sql/queue.sql", "side": "NEW", "line": 41, "text": "ORDER BY j.priority"}
+  },
+  {
+    "id": "alias-group", "path": "sql/rollup.sql", "side": "NEW",
+    "patch": "@@ -5,4 +5,4 @@\n SELECT COUNT(*)\n FROM events e\n-GROUP BY e.account_id, e.day\n+GROUP BY e.account_id\n HAVING COUNT(*) > 1",
+    "quote": "GROUP BY account_id", "title": "Daily aggregates collapse", "body": "Grouping only by account_id merges events from distinct days into the same result.",
+    "gold": {"path": "sql/rollup.sql", "side": "NEW", "line": 7, "text": "GROUP BY e.account_id"}
+  },
+  {
+    "id": "rename-projection", "path": "sql/current/customers.sql", "oldPath": "sql/legacy/client_list.sql", "side": "OLD",
+    "patch": "@@ -56,3 +8,3 @@\n -- customer feed\n-SELECT c.client_id\n+SELECT c.display_name\n FROM clients c",
+    "quote": "SELECT client_id", "title": "Feed loses client_id", "body": "The old feed returned client_id, which the new projection removes. Consumers lose the stable identifier.",
+    "gold": {"path": "sql/legacy/client_list.sql", "side": "OLD", "line": 57, "text": "SELECT c.client_id"}
+  },
+  {
+    "id": "rename-order", "path": "sql/pending.sql", "oldPath": "sql/backlog.sql", "side": "OLD",
+    "patch": "@@ -68,3 +4,3 @@\n SELECT t.task_id FROM tasks t\n-ORDER BY t.created_at\n+ORDER BY t.task_id\n LIMIT 5",
+    "quote": "ORDER BY created_at", "title": "Selection no longer uses arrival order", "body": "The old ordering used created_at to choose the first five pending tasks. Sorting by task_id changes that selection.",
+    "gold": {"path": "sql/backlog.sql", "side": "OLD", "line": 69, "text": "ORDER BY t.created_at"}
+  },
+  {
+    "id": "rename-boundary", "path": "sql/active_labels.sql", "oldPath": "legacy/labels.sql", "side": "OLD",
+    "patch": "@@ -22,2 +12,2 @@\n-SELECT l.label_code\n+SELECT l.display_name\n FROM labels l",
+    "quote": "SELECT label_code", "title": "Label lookup loses its code", "body": "The previous projection of label_code served as the stable lookup key. The replacement returns display_name alone.",
+    "gold": {"path": "legacy/labels.sql", "side": "OLD", "line": 22, "text": "SELECT l.label_code"}
+  },
+  {
+    "id": "repeat-after", "path": "sql/exports.sql", "side": "NEW",
+    "patch": "@@ -8,6 +8,6 @@\n -- live\n SELECT id\n FROM live_orders\n -- archive\n-SELECT id, total\n+SELECT id\n FROM archive_orders",
+    "quote": "SELECT id", "title": "Archive export loses total", "body": "The statement containing FROM archive_orders now returns only id. Its consumer also reads total.",
+    "gold": {"path": "sql/exports.sql", "side": "NEW", "line": 12, "text": "SELECT id"}
+  },
+  {
+    "id": "repeat-before", "path": "sql/batches.sql", "side": "NEW",
+    "patch": "@@ -10,3 +10,3 @@\n -- daily batch\n-SELECT ticket_id, owner\n+SELECT ticket_id\n FROM tickets\n@@ -42,3 +42,3 @@\n--- replay\n+-- replay batch\n SELECT ticket_id\n FROM tickets",
+    "quote": "SELECT ticket_id", "title": "Daily batch loses owner", "body": "In the statement marked -- daily batch the projection now returns ticket_id alone and omits the required owner.",
+    "gold": {"path": "sql/batches.sql", "side": "NEW", "line": 11, "text": "SELECT ticket_id"}
+  },
+  {
+    "id": "repeat-unspecified", "path": "sql/two_feeds.sql", "side": "NEW",
+    "patch": "@@ -1,6 +1,6 @@\n -- morning feed\n-SELECT id, total\n+SELECT id\n FROM orders\n -- evening feed\n-SELECT id, total\n+SELECT id\n FROM orders",
+    "quote": "SELECT id", "title": "Projection omits total", "body": "The feed now returns only id and omits the total column consumed by its caller.",
+    "gold": null
+  },
+  {
+    "id": "repeat-shared-neighbor", "path": "sql/dispatch.sql", "side": "NEW",
+    "patch": "@@ -24,6 +24,6 @@\n -- export one\n-SELECT job_id, owner\n+SELECT job_id\n FROM pending_jobs\n -- export two\n-SELECT job_id, owner\n+SELECT job_id\n FROM pending_jobs",
+    "quote": "SELECT job_id", "title": "Dispatch export loses owner", "body": "The statement containing FROM pending_jobs now returns job_id without owner.",
+    "gold": null
+  },
+  {
+    "id": "direct-new", "path": "sql/regions.sql", "side": "NEW",
+    "patch": "@@ -10,3 +10,3 @@\n -- region export\n-SELECT r.code, r.name\n+SELECT r.code\n FROM regions r",
+    "quote": "SELECT r.code", "title": "Region export drops name", "body": "The projection now exposes only code, dropping name from each exported row.",
+    "gold": {"path": "sql/regions.sql", "side": "NEW", "line": 11, "text": "SELECT r.code"}
+  },
+  {
+    "id": "direct-old", "path": "sql/new/feed.sql", "oldPath": "sql/old/feed.sql", "side": "OLD",
+    "patch": "@@ -80,3 +2,3 @@\n -- lookup\n-SELECT s.serial\n+SELECT s.name\n FROM stock s",
+    "quote": "SELECT s.serial", "title": "Stock feed loses serial", "body": "The old projection exposed serial for lookups. Its removal breaks the lookup contract.",
+    "gold": {"path": "sql/old/feed.sql", "side": "OLD", "line": 81, "text": "SELECT s.serial"}
+  }
+]
