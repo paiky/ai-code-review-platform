@@ -190,24 +190,45 @@ def rerun_review_task_in_place(db: Session, task_id: int) -> dict:
 def _refresh_mr_task_for_in_place_rerun(db: Session, task: ReviewTask) -> list[dict[str, Any]] | None:
     if task.trigger_type != "GITLAB_MR_WEBHOOK":
         return None
+    from app.agent_review.models import AgentReviewSettings
+    from app.agent_review.repository import selected_agent_runtime_snapshot
+    from app.agent_review.runtime import OPENAI_CHAT_RUNNER, OPENAI_RESPONSES_RUNNER
+
+    settings = db.get(AgentReviewSettings, 1)
+    local_git = settings and settings.enabled and selected_agent_runtime_snapshot(db)["runnerType"] in (
+        OPENAI_CHAT_RUNNER, OPENAI_RESPONSES_RUNNER,
+    )
     project = db.get(Project, task.project_id)
     event_record = db.query(GitLabMergeRequestEvent).filter_by(task_id=task.id).first()
     if project is None or event_record is None or not project.git_project_id or not task.external_source_id:
+        if local_git:
+            raise AppError("REVIEW_VERSION_UNAVAILABLE", "原地重跑缺少 MR 的项目或事件标识", 409)
         return None
     try:
         detail = gitlab_client.get_merge_request_detail(project.git_project_id, task.external_source_id)
     except AppError:
+        if local_git:
+            raise
         return None
+    if local_git and not (detail.get("baseSha") and detail.get("headSha")):
+        raise AppError("REVIEW_VERSION_UNAVAILABLE", "无法确认本次重跑的 MR 提交范围", 409)
     task.commit_sha = detail.get("commitSha") or task.commit_sha
     task.before_sha = detail.get("baseSha") or task.before_sha
     task.after_sha = detail.get("headSha") or task.after_sha or task.commit_sha
     try:
-        summary = _build_gitlab_changed_files_summary(
-            gitlab_client.list_merge_request_diffs(project.git_project_id, task.external_source_id),
-            "gitlab_api",
-        )
+        if local_git:
+            files = gitlab_client.list_merge_request_version_diffs(
+                project.git_project_id, task.external_source_id, detail["baseSha"], detail["headSha"],
+            )
+            if not files:
+                raise AppError("REVIEW_VERSION_UNAVAILABLE", "未取得本次重跑的 MR 版本清单", 409)
+        else:
+            files = gitlab_client.list_merge_request_diffs(project.git_project_id, task.external_source_id)
     except AppError:
+        if local_git:
+            raise
         return None
+    summary = _build_gitlab_changed_files_summary(files, "gitlab_api")
     event_record.changed_files_summary = json.dumps(summary, ensure_ascii=False)
     return summary.get("files", [])
 

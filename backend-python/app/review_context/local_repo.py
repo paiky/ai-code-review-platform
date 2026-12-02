@@ -60,6 +60,7 @@ def prepare_local_repository_context(
     repository_url: str | None,
     git_project_id: str | None,
     head_ref: str | None,
+    frozen_head: bool = False,
 ) -> dict[str, Any]:
     settings = get_settings()
     if not settings.local_repo_context_enabled:
@@ -78,18 +79,24 @@ def prepare_local_repository_context(
             git_project_id=git_project_id,
             head_ref=head_ref,
         )
+        if frozen_head:
+            plan.worktree_path = task_head_worktree_path(task_id, frozen_head=head_ref)
         cleanup_summary = _cleanup_workspace_best_effort(
             settings,
             current_task_id=task_id,
             current_project_id=project_id,
         )
         mirror_lock = _lock_for(str(plan.mirror_path))
-        worktree_lock = _lock_for(str(plan.worktree_path))
+        # Cleanup removes the entire task directory, including its SHA-specific checkouts.
+        worktree_lock = _lock_for(str(plan.worktree_path.parent / "head"))
         with mirror_lock:
             with worktree_lock:
-                mirror_status = _prepare_mirror(plan)
-                phase = "WORKTREE"
-                _prepare_head_worktree(plan, str(head_ref))
+                if frozen_head and plan.worktree_path.is_dir():
+                    mirror_status = "REUSED"
+                else:
+                    mirror_status = _prepare_mirror(plan)
+                    phase = "WORKTREE"
+                    _prepare_head_worktree(plan, str(head_ref))
         return _prepared_result(
             project_id=project_id,
             task_id=task_id,
@@ -138,13 +145,15 @@ def prepare_local_repository_context(
         )
 
 
-def task_head_worktree_path(task_id: int | str | None) -> Path:
+def task_head_worktree_path(task_id: int | str | None, *, frozen_head: str | None = None) -> Path:
     settings = get_settings()
     if task_id is None:
         raise LocalRepoUnavailableError("Task id is unavailable; local repository worktree cannot be resolved.")
     root = _workspace_root(settings.local_repo_workspace_root)
     task_key = _safe_segment(str(task_id))
-    return _child_path(root, "worktrees", task_key, "head")
+    if frozen_head is not None and not re.fullmatch(r"[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", frozen_head):
+        raise LocalRepoUnavailableError("A frozen worktree requires a full commit SHA.")
+    return _child_path(root, "worktrees", task_key, frozen_head.lower() if frozen_head else "head")
 
 
 def cleanup_local_repository_workspace(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from itertools import batched
 import re
 import subprocess
 from tempfile import TemporaryFile
@@ -52,6 +53,73 @@ def fixed_repo_git(
     return git, env
 
 
+def _read_git_batches(
+    git: list[str], env: dict[str, str], snapshot: dict[str, Any], paths: list[str],
+    sections: dict[str, DiffSection], missing: dict[str, str], deadline: float, cancel_event: Event | None,
+) -> None:
+    remaining = _MAX_RESTORED_BYTES
+    old_paths = snapshot.get("oldPaths") or {}
+    # Keep both aliases in the same pathspec. Bound argv even on long Windows paths.
+    for batch in batched(paths, 32):
+        timeout = deadline - monotonic()
+        if timeout <= 0 or (cancel_event is not None and cancel_event.is_set()):
+            break
+        allowed = {}
+        for path in batch:
+            try:
+                allowed[validate_review_path(path)] = validate_review_path(old_paths.get(path, path))
+            except ReviewToolError:
+                continue
+        if not allowed:
+            continue
+        if not remaining:
+            missing.update(dict.fromkeys(allowed, "AGENT_MR_DIFF_TOO_LARGE"))
+            continue
+        pathspecs = dict.fromkeys([*allowed, *allowed.values()])
+        with TemporaryFile() as output:
+            try:
+                subprocess.run(
+                    [*git, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=all",
+                     "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--find-renames",
+                     snapshot["baseSha"], snapshot["headSha"], "--", *pathspecs],
+                    stdout=output, stderr=subprocess.DEVNULL, env=env, timeout=timeout, check=True,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            # Index file boundaries on disk. A giant hunk or line must not hide the next file.
+            end = output.tell()
+            offsets = []
+            output.seek(0)
+            line_start = True
+            while chunk := output.readline(65536):
+                if line_start and chunk.startswith(b"diff --git "):
+                    offsets.append(output.tell() - len(chunk))
+                line_start = chunk.endswith(b"\n")
+            for start, stop in zip(offsets, [*offsets[1:], end]):
+                if monotonic() >= deadline or (cancel_event is not None and cancel_event.is_set()):
+                    return
+                size = stop - start
+                output.seek(start)
+                too_large = size > min(remaining, _MAX_PATCH_BYTES)
+                data = output.readline(65536) if too_large else output.read(size)
+                try:
+                    candidates = split_diff_sections(data.decode("utf-8"))
+                except UnicodeDecodeError:
+                    continue
+                if len(candidates) != 1:
+                    continue
+                section = candidates[0]
+                path = section.new_path or section.old_path
+                if path not in allowed or not validate_mr_diff_section(section, path, allowed[path]):
+                    continue
+                if too_large:
+                    missing[path] = "AGENT_MR_DIFF_TOO_LARGE"
+                else:
+                    sections[path] = section
+                    missing.pop(path, None)
+                    remaining -= size
+
+
 def restore_mr_diff_sections(
     worktree: Path,
     snapshot: dict[str, Any],
@@ -60,6 +128,7 @@ def restore_mr_diff_sections(
     cancel_event: Event | None = None,
     *,
     workspace_root: Path | None = None,
+    local_git: bool = False,
 ) -> tuple[int, dict[str, str]]:
     """Recover missing sections from the exact MR commits in the shared worktree."""
     base = str(snapshot.get("baseSha") or "").lower()
@@ -94,6 +163,9 @@ def restore_mr_diff_sections(
         return restored, missing
 
     deadline = monotonic() + _GIT_TIMEOUT_SECONDS
+    if local_git:
+        _read_git_batches(git, env, snapshot, list(missing), sections, missing, deadline, cancel_event)
+        return len(paths) - len(missing), missing
     remaining = _MAX_RESTORED_BYTES
     old_paths = snapshot.get("oldPaths") or {}
     for path in list(missing):

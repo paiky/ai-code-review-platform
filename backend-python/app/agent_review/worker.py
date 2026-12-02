@@ -28,6 +28,8 @@ from app.agent_review.schemas import (
     CONTEXT_REVIEW_RUNNER_VERSIONS,
     MR_DIFF_REVIEW_CAPABILITY,
     FIXED_DIFF_REVIEW_RUNNER_VERSIONS,
+    LOCAL_GIT_REVIEW_CAPABILITY,
+    LOCAL_GIT_REVIEW_RUNNER_VERSION,
     PARTIAL_DIFF_REVIEW_CAPABILITY,
     PARTIAL_DIFF_REVIEW_RUNNER_VERSION,
     ContextReviewSettings,
@@ -79,6 +81,7 @@ WORKER_CAPABILITIES = [
     CONTEXT_REVIEW_CAPABILITY,
     MR_DIFF_REVIEW_CAPABILITY,
     PARTIAL_DIFF_REVIEW_CAPABILITY,
+    LOCAL_GIT_REVIEW_CAPABILITY,
     ANTHROPIC_MESSAGES_RUNNER,
 ]
 AGENT_WORKER_SHUTDOWN_GRACE_SECONDS = 930
@@ -862,7 +865,8 @@ def _run_openai_review(
         on_pass_progress=latest_audit.update_group_pass if context_review else None,
         fixed_mr_diff=case["fixedMrDiff"] if runner_version in FIXED_DIFF_REVIEW_RUNNER_VERSIONS else None,
         workspace_root=workspace_root,
-        allow_partial=runner_version == PARTIAL_DIFF_REVIEW_RUNNER_VERSION,
+        allow_partial=runner_version in (PARTIAL_DIFF_REVIEW_RUNNER_VERSION, LOCAL_GIT_REVIEW_RUNNER_VERSION),
+        local_git=runner_version == LOCAL_GIT_REVIEW_RUNNER_VERSION,
     )
     return {**normalize(result), "runnerVersion": version}
 

@@ -188,8 +188,15 @@ export function buildTerminalReviewResultPresentation(review, journey) {
   let reason = null;
   if (successfulFallback) reason = 'Standard Review 已接管并生成正式结果';
   else if (status === 'FAILED') reason = errorCode ? `错误码：${errorCode}` : '本次 Review 未能成功完成。';
-  else if (status === 'CANCELLED') reason = '本次 Review 已取消。';
-  else if (status === 'SKIPPED') reason = '本次 Review 已跳过。';
+  else if (status === 'CANCELLED' || status === 'SKIPPED') {
+    if (journey?.deploymentCancellation || review?.errorMessage === '部署升级取消 AI Review') {
+      reason = '本次审查因部署升级已取消。部署完成后可重试 AI Review。';
+    } else if (['用户手动中断 AI Review', '用户手动中断调度任务', '用户请求取消 Agent Review'].includes(review?.errorMessage)) {
+      reason = '本次审查已由用户手动取消。';
+    } else {
+      reason = status === 'CANCELLED' ? '本次 Review 已取消。' : '本次 Review 已跳过。';
+    }
+  }
   const formalSummary = cleanFormalReviewSummary(review?.summary);
   const hasFormalSummary = formalSummary && formalSummary.toLowerCase() !== 'findings';
   const providerModelLabel = journey?.providerModelLabel || [review?.provider, review?.model].filter(Boolean).join(' / ') || '历史任务未记录';

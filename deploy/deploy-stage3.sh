@@ -27,9 +27,9 @@ Usage:
   ./deploy-stage3.sh scale --workers N [--timeout SECONDS] [--dry-run]
 
 Safety:
-  upgrade updates Backend first, waits for a zero Agent queue, temporarily
-  disables Agent, replaces Worker replicas, updates Frontend, and restores the
-  original Agent enabled state only after the target capacity is healthy.
+  upgrade pauses Agent admissions and cancels queued/running Agent reviews.
+  It replaces Workers and Backend, checks the target Workers' local Git review
+  capability, updates Frontend, then restores the original Agent enabled state.
   Successful upgrade and scale operations then remove only stopped containers
   labeled with the current Compose project; running containers and volumes are
   never removed.
@@ -201,6 +201,7 @@ agent_snapshot() {
   compose exec -T backend python -c '
 import json
 import os
+import sys
 import urllib.request
 
 port = os.environ.get("SERVER_PORT", "8090")
@@ -212,7 +213,9 @@ if not isinstance(data, dict):
     raise SystemExit(2)
 queue = data.get("queueMetrics")
 pool = data.get("workerPool")
-metrics_ready = isinstance(queue, dict)
+metrics_ready = isinstance(data.get("enabled"), bool) and isinstance(queue, dict) and all(
+    type(queue.get(key)) is int and queue[key] >= 0 for key in ("queued", "running", "expiredLease")
+)
 if not isinstance(queue, dict):
     queue = {}
 if not isinstance(pool, dict):
@@ -233,9 +236,12 @@ values = [
     str(number(queue.get("utilizationPercent"))),
     str(number(queue.get("drainingWorkers"))),
     str(data.get("workerStatus") or pool.get("status") or "OFFLINE"),
+    str(sum(1 for node in pool.get("nodes") or [] if node.get("online") is True
+            and node.get("state") in ("IDLE", "BUSY") and node.get("workerId") in sys.argv[1:]
+            and "OPENAI_LOCAL_GIT_REVIEW" in (node.get("capabilities") or []))),
 ]
 print("|".join(values))
-'
+' "$@"
 }
 
 parse_snapshot() {
@@ -251,7 +257,8 @@ parse_snapshot() {
     BUSY_CAPACITY \
     UTILIZATION_PERCENT \
     DRAINING_WORKERS \
-    WORKER_STATUS <<<"$snapshot"
+    WORKER_STATUS \
+    GIT_READY_WORKERS <<<"$snapshot"
 
   [[ "$METRICS_READY" =~ ^(true|false)$ ]] || return 1
   [[ "$AGENT_ENABLED" =~ ^(true|false)$ ]] || return 1
@@ -271,7 +278,7 @@ parse_snapshot() {
 
 load_snapshot() {
   local snapshot
-  snapshot="$(agent_snapshot)" || return 1
+  snapshot="$(agent_snapshot "$@")" || return 1
   parse_snapshot "$snapshot"
 }
 
@@ -317,55 +324,71 @@ wait_for_backend_metrics() {
   fail "Backend did not expose Stage 3 queue metrics within ${TIMEOUT_SECONDS}s"
 }
 
-pause_agent_at_zero_queue() {
-  local original_enabled="$1"
+cancel_active_agent_reviews() {
+  # Run inside the current Backend, including releases predating this script.
+  compose exec -T backend python - <<'PY'
+import json
+from sqlalchemy import select
+from app.agent_review.models import AgentReviewRun
+from app.code_quality.models import CodeQualitySchedulerJob as Job
+from app.code_quality.repository import append_progress, cancel_scheduler_job
+from app.code_quality.service import _sync_cancelled_agent_run
+from app.core.database import SessionLocal
+
+reason = "部署升级取消 AI Review"
+active = select(Job.id).where(Job.job_type == "AGENT_REVIEW", Job.status.in_(("QUEUED", "RUNNING")))
+unrequested = active.where(Job.cancel_requested_at.is_(None))
+with SessionLocal() as db:
+    job_ids = db.scalars(unrequested.order_by(Job.id)).all()
+    db.rollback()
+    for job_id in job_ids:
+        with db.begin():
+            if db.scalar(unrequested.where(Job.id == job_id).with_for_update()) is None:
+                continue
+            job = cancel_scheduler_job(db, job_id, reason)
+            run_id = db.scalar(select(AgentReviewRun.id).where(AgentReviewRun.scheduler_job_id == job_id))
+            _sync_cancelled_agent_run(db, job)
+            append_progress(db, job["taskId"], "AGENT_DEPLOY_CANCEL_REQUESTED", "INFO", reason,
+                            json.dumps({"jobId": job_id, "runId": run_id}), review_key=job["reviewKey"])
+    # The settings API may return fallback zero metrics if aggregation fails.
+    if db.scalar(active.limit(1)) is not None:
+        raise SystemExit(75)
+PY
+}
+
+pause_and_cancel_agent_reviews() {
   local deadline=$((SECONDS + TIMEOUT_SECONDS))
-
-  if [ "$original_enabled" = false ]; then
-    load_snapshot || fail "Could not read Agent queue metrics"
-    print_snapshot
-    [ "$QUEUED" -eq 0 ] && [ "$RUNNING" -eq 0 ] && [ "$EXPIRED_LEASE" -eq 0 ] \
-      || fail "Agent is already disabled but active jobs remain; recover them before upgrading"
-    return
+  if [ "$AGENT_ENABLED" = true ]; then
+    set_agent_enabled false
+    AGENT_PAUSED_BY_SCRIPT=true
   fi
-
-  echo "Waiting for a zero Agent queue before sealing new Agent admissions..."
+  echo "Cancelling active Agent reviews and waiting for cancellation acknowledgement..."
   while [ "$SECONDS" -lt "$deadline" ]; do
-    if load_snapshot; then
-      print_snapshot
-      if [ "$QUEUED" -eq 0 ] && [ "$RUNNING" -eq 0 ] && [ "$EXPIRED_LEASE" -eq 0 ]; then
-        set_agent_enabled false
-        AGENT_PAUSED_BY_SCRIPT=true
-        sleep 1
-        load_snapshot || fail "Could not verify Agent pause"
-        if [ "$AGENT_ENABLED" = false ] \
-          && [ "$QUEUED" -eq 0 ] \
-          && [ "$RUNNING" -eq 0 ] \
-          && [ "$EXPIRED_LEASE" -eq 0 ]; then
-          echo "Agent admissions paused at a zero queue."
-          return
-        fi
-
-        echo "A task entered during the pause boundary; restoring Agent and retrying."
-        set_agent_enabled true
-        AGENT_PAUSED_BY_SCRIPT=false
-      fi
+    load_snapshot && [ "$METRICS_READY" = true ] || fail "Could not verify Agent queue"
+    [ "$AGENT_ENABLED" = false ] || fail "Agent admissions must remain paused"
+    print_snapshot
+    if cancel_active_agent_reviews; then
+      return
+    elif [ "$?" -ne 75 ]; then
+      fail "Could not cancel or verify active Agent reviews"
     fi
     sleep 3
   done
-  fail "Agent queue did not reach a stable zero state within ${TIMEOUT_SECONDS}s"
+  fail "Agent cancellations did not settle within ${TIMEOUT_SECONDS}s"
 }
 
 wait_for_worker_capacity() {
   local target="$1"
+  shift
   local deadline=$((SECONDS + TIMEOUT_SECONDS))
   echo "Waiting for onlineCapacity >= $target and drainingWorkers=0..."
   while [ "$SECONDS" -lt "$deadline" ]; do
-    if load_snapshot; then
+    if load_snapshot "$@"; then
       print_snapshot
       if [ "$METRICS_READY" = true ] \
         && [ "$ONLINE_CAPACITY" -ge "$target" ] \
         && [ "$DRAINING_WORKERS" -eq 0 ] \
+        && { [ "$#" -eq 0 ] || [ "$GIT_READY_WORKERS" -eq "$target" ]; } \
         && [ "$WORKER_STATUS" = "ONLINE" ]; then
         return 0
       fi
@@ -376,12 +399,11 @@ wait_for_worker_capacity() {
 }
 
 show_dry_run_upgrade() {
-  echo "DRY RUN: docker compose up -d --no-deps backend"
-  echo "DRY RUN: wait for Stage 3 metrics and a zero Agent queue"
-  echo "DRY RUN: preserve enabled state and PUT only enabled=false when needed"
+  echo "DRY RUN: use the running Backend, starting Backend first if necessary"
+  echo "DRY RUN: preserve enabled state, pause admissions, cancel active Agent reviews and verify zero queue"
   echo "DRY RUN: docker compose up -d agent-egress-proxy"
   echo "DRY RUN: docker compose up -d --no-deps --scale agent-worker=$WORKERS agent-worker"
-  echo "DRY RUN: wait for onlineCapacity >= $WORKERS and drainingWorkers=0"
+  echo "DRY RUN: update Backend, recheck paused queue and wait for $WORKERS local Git capable Workers"
   echo "DRY RUN: docker compose up -d --no-deps frontend"
   echo "DRY RUN: restore the original enabled state only after healthy capacity"
   echo "DRY RUN: remove only created/exited/dead containers from the current Compose project"
@@ -396,8 +418,7 @@ case "$COMMAND" in
     load_snapshot || fail "Backend Agent Settings are unavailable or malformed"
     print_snapshot
     [ "$METRICS_READY" = true ] || fail "Backend does not expose Stage 3 queue metrics"
-    [ "$QUEUED" -eq 0 ] && [ "$RUNNING" -eq 0 ] && [ "$EXPIRED_LEASE" -eq 0 ] \
-      || fail "Agent queue is not ready for deployment"
+    echo "Upgrade will cancel any queued or running Agent reviews."
     [ "$ONLINE_CAPACITY" -gt 0 ] || fail "No accepting Agent Worker capacity is online"
     ;;
   upgrade)
@@ -406,14 +427,28 @@ case "$COMMAND" in
       exit 0
     fi
     acquire_change_lock
-    compose up -d --no-deps backend
+    backend_id="$(compose ps -q backend)"
+    if [ -z "$backend_id" ]; then
+      compose up -d --no-deps backend
+    fi
     wait_for_backend_metrics
     ORIGINAL_AGENT_ENABLED="$AGENT_ENABLED"
-    pause_agent_at_zero_queue "$ORIGINAL_AGENT_ENABLED"
+    pause_and_cancel_agent_reviews
 
     compose up -d agent-egress-proxy
     compose up -d --no-deps --scale "agent-worker=$WORKERS" agent-worker
-    wait_for_worker_capacity "$WORKERS"
+    worker_containers="$(compose ps -q agent-worker)"
+    worker_ids=()
+    while IFS= read -r container; do
+      [ -n "$container" ] || continue
+      worker_ids+=("$(docker exec "$container" python3 -c 'from app.agent_review.worker import _resolve_worker_id; print(_resolve_worker_id())')")
+    done <<<"$worker_containers"
+    [ "${#worker_ids[@]}" -eq "$WORKERS" ] || fail "Unexpected running Worker count"
+    compose up -d --no-deps backend
+    wait_for_backend_metrics
+    [ "$AGENT_ENABLED" = false ] || fail "Agent admissions reopened during upgrade"
+    pause_and_cancel_agent_reviews
+    wait_for_worker_capacity "$WORKERS" "${worker_ids[@]}"
     compose up -d --no-deps frontend
 
     if [ "$ORIGINAL_AGENT_ENABLED" = true ]; then

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 import json
 import logging
 import os
+from pathlib import Path
 import re
 from threading import Lock
 from typing import Any, Callable
@@ -48,6 +49,7 @@ from app.agent_review.schemas import (
     CONTEXT_REVIEW_RUNNER_VERSION,
     CONTEXT_REVIEW_RUNNER_VERSIONS,
     PARTIAL_DIFF_REVIEW_RUNNER_VERSION,
+    LOCAL_GIT_REVIEW_RUNNER_VERSION,
     ContextReviewSettings,
 )
 from app.agent_review.worker_resources import update_resource_window
@@ -62,6 +64,8 @@ from app.agent_review_spike.budgets import (
 )
 from app.agent_review_spike.retrieval_audit import sanitize_retrieval_detail
 from app.agent_review_spike.diff import owned_diff_sections
+from app.agent_review_spike.mr_diff import restore_mr_diff_sections
+from app.review_context.local_repo import task_head_worktree_path
 from app.agent_review_spike.finding_anchor import (
     MAX_CANDIDATES, AnchorLocation, AnchorResult, FindingAnchorIndex, RelocationProof,
 )
@@ -1704,6 +1708,10 @@ def create_agent_job(
     unified_review: bool = False,
 ) -> AgentReviewRun:
     ensure_agent_review_schema(db)
+    # Serialize the final enqueue with a deployment pause after input preparation.
+    enabled = db.scalar(select(AgentReviewSettings.enabled).where(AgentReviewSettings.id == 1).with_for_update(read=True))
+    if not enabled:
+        raise AppError("AGENT_REVIEW_UNAVAILABLE", "Agent Review is disabled", 409)
     now = utc_now()
     idempotency_key = f"agent:{task_id}:{uuid4().hex}"
     snapshot = runtime or selected_agent_runtime_snapshot(db)
@@ -1755,7 +1763,9 @@ def create_agent_job(
         requested_engine="AGENT",
         effective_engine=None,
         runner_version=(
-            PARTIAL_DIFF_REVIEW_RUNNER_VERSION
+            LOCAL_GIT_REVIEW_RUNNER_VERSION
+            if unified_review and input_payload["case"].get("diffMode") == "LOCAL_GIT"
+            else PARTIAL_DIFF_REVIEW_RUNNER_VERSION
             if unified_review and isinstance((input_payload.get("case") or {}).get("fixedMrDiff"), dict)
             else CONTEXT_REVIEW_RUNNER_VERSION
             if unified_review
@@ -2109,15 +2119,15 @@ def expire_exhausted_agent_jobs(db: Session) -> list[int]:
         if not running_expired and not queued_offline:
             continue
         job.status = "SKIPPED" if cancelled else "FAILED"
-        job.error_message = "AGENT_CANCELLED" if cancelled else "AGENT_LEASE_EXHAUSTED"
+        job.error_message = (job.error_message or "Agent Review 已取消") if cancelled else "AGENT_LEASE_EXHAUSTED"
         job.finished_at = now
         job.lease_expires_at = None
         job.updated_at = now
         if run is not None and run.status not in {"SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED", "TIMED_OUT"}:
             run.status = "CANCELLED" if cancelled else "FAILED"
             run.effective_engine = "AGENT"
-            run.failure_code = job.error_message
-            run.failure_message = "Agent Review 已取消" if cancelled else "Agent Worker was unavailable after the lease or queue grace period"
+            run.failure_code = "AGENT_CANCELLED" if cancelled else "AGENT_LEASE_EXHAUSTED"
+            run.failure_message = job.error_message if cancelled else "Agent Worker was unavailable after the lease or queue grace period"
             run.finished_at = now
             run.updated_at = now
             run_ids.append(int(run.id))
@@ -2555,7 +2565,8 @@ def sanitize_group_progress(value: Any) -> dict[str, Any]:
         "concurrency": _non_negative(value.get("concurrency")),
         "maxPasses": _limited_non_negative(value.get("maxPasses"), 3),
         **({"maxTurns": max_turns} if type(max_turns) is int and 6 <= max_turns <= ABSOLUTE_MAX_TURNS else {}),
-        **{key: _non_negative(value[key]) for key in ("restoredFileCount", "missingFileCount") if key in value},
+        **{key: _non_negative(value[key]) for key in ("localGitFileCount", "restoredFileCount", "missingFileCount")
+           if key in value},
         **_safe_group_pass_metrics(value, ("plannedAtMs",)),
         **({"diagnosticsOmittedCount": diagnostics_omitted} if diagnostics_omitted else {}),
         "omittedCount": _non_negative(value.get("omittedCount")) + max(0, len(rows) - 250),
@@ -2605,6 +2616,19 @@ def _save_group_pass_progress(
                 if relocation_index is None:
                     if sections is None:
                         sections = owned_diff_sections(str(case.get("diff") or ""), list(paths), unified=True)
+                    if run.runner_version == LOCAL_GIT_REVIEW_RUNNER_VERSION:
+                        snapshot = case["fixedMrDiff"]
+                        proof_paths = {
+                            f["filePath"] for item in value[:750] if isinstance(item, dict)
+                            and isinstance(item.get("findings"), list) for f in item["findings"][:50]
+                            if isinstance(f, dict) and isinstance(f.get("relocationProof"), dict)
+                            and isinstance(f.get("filePath"), str) and f["filePath"] in paths
+                        }
+                        restore_mr_diff_sections(
+                            task_head_worktree_path(run.task_id, frozen_head=snapshot["headSha"]),
+                            snapshot, sorted(proof_paths), sections, local_git=True,
+                            workspace_root=Path(get_settings().local_repo_workspace_root).expanduser(),
+                        )
                     relocation_index = FindingAnchorIndex(sections)
                 try:
                     proof = RelocationProof.model_validate(finding.get("relocationProof"))

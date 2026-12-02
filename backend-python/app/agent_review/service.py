@@ -31,6 +31,8 @@ from app.agent_review.schemas import (
     GROUPED_RUNNER_CAPABILITIES,
     CONTEXT_REVIEW_CAPABILITY,
     CONTEXT_REVIEW_RUNNER_VERSIONS,
+    LOCAL_GIT_REVIEW_CAPABILITY,
+    LOCAL_GIT_REVIEW_RUNNER_VERSION,
     PARTIAL_DIFF_REVIEW_CAPABILITY,
     PARTIAL_DIFF_REVIEW_RUNNER_VERSION,
     AgentConversationTurnEvent,
@@ -228,11 +230,16 @@ def enqueue_agent_review(
     runtime = repository.selected_agent_runtime_snapshot(db)
     runner_type = runtime.get("runnerType")
     unified_review = runner_type in {OPENAI_CHAT_RUNNER, OPENAI_RESPONSES_RUNNER}
-    fixed_diff_retry = unified_review and comparison_mode and (
-        task.trigger_type == "GITLAB_MR_WEBHOOK"
-        or (task.trigger_type == "GITLAB_PUSH_WEBHOOK" and _has_fixed_commit_range(task.before_sha, task.after_sha))
-    )
-    required_capability = PARTIAL_DIFF_REVIEW_CAPABILITY if fixed_diff_retry else CONTEXT_REVIEW_CAPABILITY
+    local_git = unified_review and task.trigger_type == "GITLAB_MR_WEBHOOK"
+    fixed_diff_retry = (unified_review and comparison_mode and task.trigger_type == "GITLAB_PUSH_WEBHOOK"
+                        and _has_fixed_commit_range(task.before_sha, task.after_sha))
+    required_capability = CONTEXT_REVIEW_CAPABILITY
+    if local_git:
+        if not _has_fixed_commit_range(task.before_sha, task.after_sha):
+            raise AppError("REVIEW_VERSION_UNAVAILABLE", "MR 缺少固定的 base/head 提交", 409)
+        required_capability = LOCAL_GIT_REVIEW_CAPABILITY
+    elif fixed_diff_retry:
+        required_capability = PARTIAL_DIFF_REVIEW_CAPABILITY
     if unified_review and not repository.worker_capability_online(db, required_capability, runner_type):
         raise AppError("AGENT_REVIEW_UNAVAILABLE", "No online Worker supports unified Agent Review for this Runtime", 409)
     runtime_code = str(runtime.get("runtimeCode") or DEFAULT_RUNTIME)
@@ -255,6 +262,25 @@ def enqueue_agent_review(
         review_snapshot = {**review_snapshot, **runtime_contract}
     display_name = f"Agent · {runtime.get('displayName') or 'Claude Code + DeepSeek'}"
     budgets, _ = repository.effective_agent_budgets(settings_record)
+    dispatch_attempt_id = f"agent-dispatch-{task.id}-{uuid4().hex}"
+    mark_review_failed = not bool((completion_context or {}).get("autoNotification"))
+    version_files = None
+    if local_git:
+        base_sha, head_sha = task.before_sha, task.after_sha
+        worktree = _prepare_agent_worktree_with_progress(
+            db, task=task, project=project, review_key=review_key, dispatch_attempt_id=dispatch_attempt_id,
+            changed_file_count=len(_changed_file_paths(request)), diff_bytes=0,
+            mark_review_failed=mark_review_failed, frozen_head=True,
+        )
+        if (task.before_sha, task.after_sha) != (base_sha, head_sha):
+            raise AppError("REVIEW_VERSION_CHANGED", "准备工作树期间 MR 提交已变化，请重新执行审阅", 409)
+        files = _frozen_mr_files(task, project, worktree, request)
+        if files is not request.get("changedFileDetails"):
+            version_files = files
+            request = {**request, "changedFiles": [file["path"] for file in files], "changedFileDetails": files,
+                       "diffText": ""}
+            if review_snapshot:
+                review_snapshot["complete"] = False
     requested_files = _changed_file_paths(request)
     if not requested_files:
         raise AppError("VALIDATION_ERROR", "Agent Review requires changedFiles", 400)
@@ -270,12 +296,21 @@ def enqueue_agent_review(
         )
     diff_text = _filter_review_diff(request, changed_files, allow_unheaded=not excluded_files)
     fixed_diff_snapshot = None
-    if fixed_diff_retry:
+    if fixed_diff_retry or (local_git and comparison_mode):
         diff_text, fixed_diff_snapshot = _prepare_fixed_retry_diff(task, request, changed_files, diff_text)
+    elif local_git:
+        included_paths = set(changed_files)
+        fixed_diff_snapshot = {
+            "baseSha": base_sha, "headSha": head_sha,
+            "oldPaths": {file["path"]: file["oldPath"] for file in files if file["path"] in included_paths
+                         and file.get("oldPath") and file["oldPath"] != file["path"]},
+        }
     if task.trigger_type == "GITLAB_MR_WEBHOOK":
+        # Server-side memory and policy matching still use the bounded GitLab context.
         diff_text = _complete_mr_diff(
             task, project, changed_files, diff_text,
-            mr_old_paths=fixed_diff_snapshot["oldPaths"] if fixed_diff_snapshot is not None else None,
+            mr_old_paths=fixed_diff_snapshot["oldPaths"] if local_git and comparison_mode else None,
+            version_files=version_files,
         )
     if excluded_files and not diff_text.strip() and fixed_diff_snapshot is None:
         raise AppError(
@@ -283,25 +318,18 @@ def enqueue_agent_review(
             "Allowed changed files could not be separated from excluded sensitive diff content",
             409,
         )
-    diff_bytes = len(diff_text.encode("utf-8"))
+    diff_bytes = 0 if local_git else len(diff_text.encode("utf-8"))
     if diff_bytes > repository.MAX_DIFF_BYTES:
         raise AppError(
             "AGENT_INPUT_TOO_LARGE",
             f"Agent Review diff exceeds {repository.MAX_DIFF_BYTES} bytes",
             409,
         )
-    dispatch_attempt_id = f"agent-dispatch-{task.id}-{uuid4().hex}"
-    mark_review_failed = not bool((completion_context or {}).get("autoNotification"))
-    worktree = _prepare_agent_worktree_with_progress(
-        db,
-        task=task,
-        project=project,
-        review_key=review_key,
-        dispatch_attempt_id=dispatch_attempt_id,
-        changed_file_count=len(changed_files),
-        diff_bytes=diff_bytes,
-        mark_review_failed=mark_review_failed,
-    )
+    if not local_git:
+        worktree = _prepare_agent_worktree_with_progress(
+            db, task=task, project=project, review_key=review_key, dispatch_attempt_id=dispatch_attempt_id,
+            changed_file_count=len(changed_files), diff_bytes=diff_bytes, mark_review_failed=mark_review_failed,
+        )
     if task.trigger_type == "CODE_QUALITY_MANUAL" and task.after_sha and not _worktree_matches_head(worktree, task.after_sha):
         raise AppError("REVIEW_VERSION_CHANGED", "Agent 工作树与已确认的提交不一致", 409)
     if task.trigger_type == "GITLAB_PUSH_WEBHOOK":
@@ -407,7 +435,9 @@ def enqueue_agent_review(
             value for value in (base_instructions, file_rules["text"] if file_rules else "") if value
         )
         diff_mode = "INLINE" if unified_review or diff_bytes <= budgets["inlineDiffBytes"] else "TOOL_PAGED"
-        if review_snapshot and diff_mode != "INLINE":
+        if local_git:
+            diff_mode = "LOCAL_GIT"
+        if review_snapshot and diff_mode == "TOOL_PAGED":
             review_snapshot["complete"] = False
         preflight_summary = request.get("_deterministicPreflightSummary")
         baseline_context = _bounded_context(request)
@@ -418,7 +448,7 @@ def enqueue_agent_review(
             "baseRef": request.get("baseRef") or task.target_branch,
             "commitSha": request.get("commitSha") or task.after_sha or task.commit_sha,
             "changedFiles": changed_files,
-            "diff": diff_text,
+            "diff": "" if local_git else diff_text,
             "diffMode": diff_mode,
             "reviewInstructions": review_instructions,
             "severityPolicy": request.get("severityPolicy"),
@@ -487,6 +517,8 @@ def enqueue_agent_review(
             ) from exception
         if fixed_diff_snapshot is not None:
             fixed_diff_snapshot["gitDir"] = _worktree_git_dir_relative(worktree, workspace_root)
+            if local_git and not fixed_diff_snapshot["gitDir"]:
+                raise AppError("AGENT_WORKTREE_UNAVAILABLE", "固定版本的 Git 元数据目录不可用", 409)
         elif unified_review and _has_fixed_commit_range(task.before_sha, task.after_sha):
             git_dir = _worktree_git_dir_relative(worktree, workspace_root)
             if git_dir is not None:
@@ -875,8 +907,11 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         if run.runner_version in GROUPED_RUNNER_CAPABILITIES:
             covered_paths, missing = validate_group_coverage(
                 run_summary.get("groupCoverage"), changed_files, partial=partial,
-                allow_missing_diff=bool(run.runner_version == PARTIAL_DIFF_REVIEW_RUNNER_VERSION
-                                        and run.comparison_mode and (input_payload.get("case") or {}).get("fixedMrDiff")),
+                allow_group_failures=run.runner_version != LOCAL_GIT_REVIEW_RUNNER_VERSION,
+                allow_missing_diff=bool((input_payload.get("case") or {}).get("fixedMrDiff") and (
+                    run.runner_version == LOCAL_GIT_REVIEW_RUNNER_VERSION
+                    or (run.runner_version == PARTIAL_DIFF_REVIEW_RUNNER_VERSION and run.comparison_mode)
+                )),
             )
             if partial:
                 coverage = _partial_review_coverage(len(covered_paths), missing)
@@ -964,7 +999,8 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         anchor_snapshot = case.get("fixedMrDiff") or case.get("anchorSnapshot")
         if anchor_snapshot and result["findings"]:
             try:
-                worktree = task_head_worktree_path(task.id)
+                frozen_head = anchor_snapshot["headSha"] if run.runner_version == LOCAL_GIT_REVIEW_RUNNER_VERSION else None
+                worktree = task_head_worktree_path(task.id, frozen_head=frozen_head)
             except LocalRepoUnavailableError:
                 pass
         if case.get("fixedMrDiff") and result["findings"]:
@@ -979,7 +1015,10 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
                 restore_mr_diff_sections(
                     worktree, case["fixedMrDiff"], [path for path in changed_files if path in evidence_paths], sections,
                     workspace_root=Path(get_settings().local_repo_workspace_root).expanduser(),
+                    local_git=run.runner_version == LOCAL_GIT_REVIEW_RUNNER_VERSION,
                 )
+                if run.runner_version == LOCAL_GIT_REVIEW_RUNNER_VERSION:
+                    original_diff_paths = set(sections)
             validation_diff = "\n".join(section.text for section in sections.values())
     # A duplicate in the submitted card shifts Worker indices after schema normalization.
     indices_match = len(card["findings"]) == len(request["reviewCard"]["findings"])
@@ -1143,7 +1182,10 @@ def fail_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str, Any
                 idempotency_key=idempotency_key,
             )
         return {"accepted": True, "idempotent": True, "run": repository.run_to_summary(run)}
-    failure_message = "Agent Review 已取消" if cancelled else str(request.get("failureMessage") or "Agent Review failed")[:1024]
+    if cancelled:
+        failure_message = (job.error_message if job.cancel_requested_at else None) or "Agent Review 已取消"
+    else:
+        failure_message = str(request.get("failureMessage") or "Agent Review failed")[:1024]
     task = db.get(ReviewTask, run.task_id)
     is_fix_review = task is not None and task.trigger_type == AUTO_FIX_REVIEW_TRIGGER
     from app.code_quality.service import finish_unsuccessful_agent_review
@@ -1618,8 +1660,8 @@ def _agent_trace_phase_and_message(event: dict[str, Any]) -> tuple[str, str]:
     return "AGENT_TOOL_ACTIVITY", "Agent 正在补充审查证据"
 
 
-def _ensure_worktree(task: ReviewTask, project: Project) -> Path:
-    path = task_head_worktree_path(task.id)
+def _ensure_worktree(task: ReviewTask, project: Project, *, frozen_head: bool = False) -> Path:
+    path = task_head_worktree_path(task.id, frozen_head=task.after_sha if frozen_head else None)
     if path.is_dir():
         return path
     summaries: list[dict[str, Any]] = []
@@ -1630,6 +1672,7 @@ def _ensure_worktree(task: ReviewTask, project: Project) -> Path:
             repository_url=project.repository_url,
             git_project_id=project.git_project_id,
             head_ref=task.after_sha or task.commit_sha,
+            frozen_head=frozen_head,
         )
         nested_summary = outcome.get("summary") if isinstance(outcome, dict) else None
         summary = nested_summary if isinstance(nested_summary, dict) else outcome
@@ -1681,6 +1724,7 @@ def _prepare_agent_worktree_with_progress(
     changed_file_count: int,
     diff_bytes: int,
     mark_review_failed: bool = False,
+    frozen_head: bool = False,
 ) -> Path:
     started = perf_counter()
     base_detail = _dispatch_progress_base(
@@ -1705,7 +1749,9 @@ def _prepare_agent_worktree_with_progress(
     )
     db.commit()
     try:
-        worktree = _ensure_worktree(task, project)
+        worktree = _ensure_worktree(task, project, frozen_head=frozen_head)
+        if frozen_head and not _worktree_matches_head(worktree, task.after_sha):
+            raise AppError("AGENT_MR_WORKTREE_MISMATCH", "MR 工作树与冻结提交不一致", 409)
     except Exception as exception:
         wrapped = _persist_dispatch_failure(
             db,
@@ -2036,6 +2082,39 @@ def _worktree_git_dir_relative(worktree: Path, root: Path) -> str | None:
         return None
 
 
+def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request: dict) -> list[dict]:
+    # Compare only names here. The Worker reads the patch bodies, from the same two object IDs.
+    try:
+        output = subprocess.run(
+            ["git", "--no-replace-objects", "-C", str(worktree), "diff", "--no-ext-diff", "--no-textconv",
+             "--name-status", "-z", "--find-renames",
+             "--ignore-submodules=none", task.before_sha, task.after_sha, "--"],
+            capture_output=True, timeout=30, check=True,
+        ).stdout.decode("utf-8")
+        fields = iter(output.removesuffix("\0").split("\0") if output else [])
+        frozen = {}
+        for status in fields:
+            old_path = next(fields)
+            path = next(fields) if status.startswith("R") else old_path
+            frozen[path] = old_path
+    except (OSError, UnicodeError, StopIteration, subprocess.SubprocessError) as exception:
+        raise AppError("REVIEW_VERSION_UNAVAILABLE", "无法读取 MR 固定提交的文件清单", 409) from exception
+
+    def matches(files: list[dict]) -> bool:
+        aliases = {f.get("path"): f.get("oldPath") or f.get("path") for f in files if isinstance(f, dict)}
+        return bool(frozen) and len(aliases) == len(files) and aliases == frozen
+
+    supplied = request.get("changedFileDetails") or []
+    if matches(supplied) and set(_changed_file_paths(request)) == frozen.keys():
+        return supplied
+    files = gitlab_client.list_merge_request_version_diffs(
+        project.git_project_id, task.external_source_id, task.before_sha, task.after_sha, require_complete=True,
+    )
+    if not matches(files):
+        raise AppError("REVIEW_VERSION_UNAVAILABLE", "MR 文件清单与固定提交不一致", 409)
+    return files
+
+
 def _prepare_fixed_retry_diff(
     task: ReviewTask, request: dict[str, Any], paths: list[str], diff_text: str,
 ) -> tuple[str, dict[str, Any]]:
@@ -2086,6 +2165,7 @@ def _prepare_fixed_retry_diff(
 def _complete_mr_diff(
     task: ReviewTask, project: Project, changed_files: list[str], diff_text: str,
     *, mr_old_paths: dict[str, str] | None = None,
+    version_files: list[dict] | None = None,
 ) -> str:
     base_sha, head_sha = task.before_sha, task.after_sha
     project_id, mr_iid = project.git_project_id, task.external_source_id
@@ -2098,14 +2178,15 @@ def _complete_mr_diff(
     if not missing:
         return diff_text
 
-    try:
-        files = gitlab_client.list_merge_request_version_diffs(project_id, mr_iid, base_sha, head_sha)
-    except (AppError, ValueError) as exception:
-        _LOGGER.warning("Agent MR Diff completion unavailable taskId=%s errorType=%s", task.id, type(exception).__name__)
-        return diff_text
+    if version_files is None:
+        try:
+            version_files = gitlab_client.list_merge_request_version_diffs(project_id, mr_iid, base_sha, head_sha)
+        except (AppError, ValueError) as exception:
+            _LOGGER.warning("Agent MR Diff completion unavailable taskId=%s errorType=%s", task.id, type(exception).__name__)
+            return diff_text
 
     parts = [diff_text] if diff_text else []
-    for item in files:
+    for item in version_files:
         deleted = item.get("deletedFile") is True
         old_path = item.get("oldPath")
         path = old_path if deleted else item.get("path")

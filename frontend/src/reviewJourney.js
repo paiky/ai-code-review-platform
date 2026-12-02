@@ -361,6 +361,10 @@ export function buildReviewJourney(review, events, options = {}) {
   const claimScope = claim && claim.runId === (sourceReview.agentRunId ?? sourceReview.agentRunSummary?.runId)
     && claim.claimAttempt > (traceScope?.claimAttempt || 0) ? claim : traceScope;
   const attemptScopedEvents = selectLatestAgentAttempt(scopedEvents, claimScope, sourceReview.taskId);
+  const runId = sourceReview.agentRunId ?? sourceReview.agentRunSummary?.runId;
+  const deploymentCancellation = Number.isSafeInteger(runId) && attemptScopedEvents.some(event =>
+    event.phase === 'AGENT_DEPLOY_CANCEL_REQUESTED' && parseDetailObject(event.detail)?.runId === runId
+  );
   const status = deriveReviewStatus(sourceReview, attemptScopedEvents);
   const agentSummary = ['AGENT', 'FALLBACK'].includes(identity.engineKind)
     ? safeAgentSummary(summarizeAgentTrace(attemptScopedEvents, nowMs), nowMs)
@@ -481,6 +485,7 @@ export function buildReviewJourney(review, events, options = {}) {
     providerModelLabel: providerModelLabel(sourceReview),
     status,
     statusLabel: reviewJourneyStatusLabel(status),
+    deploymentCancellation,
     running: status === 'QUEUED' || status === 'RUNNING',
     terminal: isTerminalReviewStatus(status),
     currentStageId,
@@ -644,6 +649,7 @@ function deriveReviewStatus(review, events) {
   if (rawStatus === 'FAILED') return 'FAILED';
   if (
     phases.has('AGENT_CANCELLED')
+    || (rawStatus === 'SKIPPED' && review?.agentRunSummary?.status === 'CANCELLED')
     || phases.has('JOB_INTERRUPTED')
     || ['CANCELLED', 'CANCELED'].includes(rawStatus)
   ) {
@@ -1100,6 +1106,7 @@ function buildStageSafeMetrics(stageId, events, context = {}) {
     return [
       safeMetric('分组数', plan.groups.length + (plan.omittedCount || 0)),
       safeMetric('补取 Diff 文件', plan.restoredFileCount),
+      safeMetric('本地 Git 读取文件', plan.localGitFileCount),
       safeMetric('缺少 Diff 文件', plan.missingFileCount)
     ].filter(Boolean);
   }
@@ -1514,7 +1521,7 @@ function agentInputSummary(events, review, scope) {
     changedFileCount: count('changedFileCount'),
     includedFileCount: count('includedFileCount'),
     diffBytes: count('diffBytes'),
-    diffMode: ['INLINE', 'TOOL_PAGED'].includes(detail?.diffMode) ? detail.diffMode : null,
+    diffMode: ['INLINE', 'TOOL_PAGED', 'LOCAL_GIT'].includes(detail?.diffMode) ? detail.diffMode : null,
     memoryCount: count('memorySelectedCount'),
     memoryBytes: count('memoryInjectedBytes'),
     policyCount: conversationInteger(policy?.injectedCount, 10_000)

@@ -262,6 +262,7 @@ def _combine_cards(cards: list[dict[str, Any]], paths: list[str], *, three_tier:
 
 def validate_group_coverage(
     value: Any, paths: list[str], *, partial: bool = False, allow_missing_diff: bool = True,
+    allow_group_failures: bool = True,
 ) -> tuple[list[str], dict[str, str]]:
     if not isinstance(value, list) or not value:
         raise ValueError("Grouped review requires completed group coverage")
@@ -283,7 +284,7 @@ def validate_group_coverage(
         if entry["status"] == "FAILED":
             reason = entry.get("reason")
             if not isinstance(reason, str) or not (
-                reason in GROUP_FAILURE_REASONS or
+                (allow_group_failures and reason in GROUP_FAILURE_REASONS) or
                 (allow_missing_diff and len(group_paths) == 1 and reason in MISSING_DIFF_REASONS)
             ):
                 raise ValueError("Partial review requires an eligible reason for each incomplete group")
@@ -316,6 +317,7 @@ def run_grouped_review(
     fixed_mr_diff: dict[str, Any] | None = None,
     workspace_root: Path | None = None,
     allow_partial: bool = False,
+    local_git: bool = False,
 ) -> dict[str, Any]:
     started = monotonic()
     context_review = isinstance(options, ContextReviewSettings)
@@ -323,15 +325,18 @@ def run_grouped_review(
     paths = case["changedFiles"]
     if cancel_event.is_set():
         return {"status": "FAILED", "errorCode": "AGENT_CANCELLED"}
-    diff_sections = owned_diff_sections(str(case.get("diff") or ""), paths, unified=unified)
-    relocation_paths = (frozenset(diff_sections)
-                        if unified and context_review and case.get("anchorRelocationEnabled") is True else frozenset())
+    diff_sections = {} if local_git else owned_diff_sections(str(case.get("diff") or ""), paths, unified=unified)
+    inline_paths = frozenset(diff_sections)
     restored = 0
     missing = {}
     if fixed_mr_diff is not None:
         restored, missing = restore_mr_diff_sections(
             worktree, fixed_mr_diff, paths, diff_sections, cancel_event, workspace_root=workspace_root,
+            local_git=local_git,
         )
+    relocation_paths = frozenset()
+    if unified and context_review and case.get("anchorRelocationEnabled") is True:
+        relocation_paths = frozenset(diff_sections) if local_git else inline_paths
     reviewable_paths = [path for path in paths if path not in missing]
     complete_diff = bool(reviewable_paths) and len(diff_sections) == len(reviewable_paths)
     sections = {path: section.text for path, section in diff_sections.items()}
@@ -459,7 +464,8 @@ def run_grouped_review(
                 "maxPasses": max_passes,
                 "plannedAtMs": planned_at_ms,
                 **({"maxTurns": runner.config.max_turns} if unified else {}),
-                **({"restoredFileCount": restored, "missingFileCount": len(missing)} if fixed_mr_diff is not None else {}),
+                **({("localGitFileCount" if local_git else "restoredFileCount"): restored,
+                    "missingFileCount": len(missing)} if fixed_mr_diff is not None else {}),
                 "groups": [dict(group) for group in group_progress],
             })
 
@@ -820,7 +826,8 @@ def run_grouped_review(
     partial = bool(failed_reasons)
     for error in failed_reasons:
         if not covered_paths or not (
-            (context_review and error in GROUP_FAILURE_REASONS) or (allow_partial and error in MISSING_DIFF_REASONS)
+            (context_review and not local_git and error in GROUP_FAILURE_REASONS)
+            or (allow_partial and error in MISSING_DIFF_REASONS)
         ):
             return {**result, "status": "FAILED", "errorCode": error}
     try:

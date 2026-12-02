@@ -477,8 +477,7 @@ cd ../runtime
 
 `load-images.sh` 是每次离线部署和升级的必执行步骤：它会加载 backend、frontend、Agent Worker 和 Agent 出站代理镜像，并自动将当前版本的 `docker-compose.yml` 复制到 `runtime`，不需要手工替换。脚本只在首次部署创建 `runtime/.env`，升级时只更新 `APP_VERSION`，不覆盖已有连接和密钥。默认保留最近两个应用镜像版本；可用 `KEEP_IMAGE_VERSIONS=3 ./load-images.sh` 临时增加保留数。
 
-`deploy-stage3.sh upgrade` 会先更新 Backend，再通过现有 Agent Settings GET/PUT 等待零队列并自动短暂暂停
-Agent，随后更新指定数量的 Worker、等待容量恢复、更新 Frontend，最后仅在健康检查通过后恢复原启用状态。
+`deploy-stage3.sh upgrade` 在运行中的 Backend 上暂停 Agent 接单，取消排队的 Agent 审查，并向正在执行的审查请求取消。脚本等待 Worker 确认或租约到期结算，队列归零后替换代理、Worker 和 Backend；首次安装则先启动 Backend。新 Backend 确认目标 Worker 的本地 Git 审查能力心跳后，更新 Frontend 并恢复原启用状态。取消确认超时会停止升级，保留暂停状态；被取消的审查可在部署完成后从任务详情手动重试。
 完整升级成功后，脚本会清理当前 Compose 项目中处于 `created / exited / dead` 状态的旧容器，其中包括
 同项目已经停止的 orphan。清理通过运行中 Backend 的 Compose project 标签限定范围，逐个使用
 非强制删除；不会删除运行中容器、其它 Compose 项目、镜像、网络、Volume 或数据库数据。部署失败时不执行
@@ -606,7 +605,7 @@ Linux runtime 会同时向 Worker 注入 `HTTP_PROXY` 和 `HTTPS_PROXY`，两者
 ./deploy-stage3.sh upgrade --workers 2
 ```
 
-该命令会等待 Agent 队列清空、短暂暂停 Agent Review、更新 Backend 与代理、恢复两个 Worker、更新 Frontend，最后恢复
+该命令会暂停接单并取消在途 Agent 审查、更新代理、两个 Worker 和 Backend、核实能力并更新 Frontend，最后恢复
 原启用状态。只在旧 runtime 中删除代理变量或重启旧 Worker 不会补齐旧 Compose 缺失的 `HTTP_PROXY`。
 
 Windows 自动启动配置不会进入远程 runtime，也不会改变原离线部署步骤。`scripts/package-docker-deploy.ps1` 仍会打包 backend、frontend、Agent Worker、出站代理和 Linux `docker-compose.runtime.yml`；服务器仍按“加载镜像 -> 维护 runtime/.env -> docker compose up -d”部署。

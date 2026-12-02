@@ -4861,6 +4861,7 @@ function AgentGroupedProgress({ progress, review, expandSingle }) {
         {progress.concurrency != null && <Tag>并发槽位 {progress.concurrency}</Tag>}
         {progress.maxPasses != null && <Tag>每组最多 {progress.maxPasses} 遍</Tag>}
         {Number.isSafeInteger(progress.maxTurns) && <Tag>每遍最多 {progress.maxTurns} 回合</Tag>}
+        {progress.localGitFileCount != null && <Tag>本地 Git 读取 {progress.localGitFileCount} 个文件</Tag>}
         {progress.restoredFileCount > 0 && <Tag>补取 Diff {progress.restoredFileCount} 个文件</Tag>}
         {progress.missingFileCount > 0 && <Tag>缺少 Diff {progress.missingFileCount} 个文件</Tag>}
       </Space>
@@ -5030,7 +5031,7 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
                 <Tag key={label}>{label} {value}</Tag>
               ))}
               {agentInput.diffMode && (
-                <Tag>{agentInput.diffMode === 'TOOL_PAGED' ? 'Diff 待按需读取' : 'Diff 准备内联'}</Tag>
+                <Tag>{{ LOCAL_GIT: 'Worker 从本地 Git 读取', TOOL_PAGED: 'Diff 待按需读取', INLINE: 'Diff 准备内联' }[agentInput.diffMode]}</Tag>
               )}
             </Space>
           </div>
@@ -5243,11 +5244,12 @@ function GroupedStageDrawer({ stage, journey, review }) {
         {plan.maxPasses != null && <Tag>每组最多 {plan.maxPasses} 遍</Tag>}
       </Space>
     ) : <Text type="secondary">{journey.running ? '等待分组方案' : '本次 Review 未记录分组方案'}</Text>;
-    if (plan?.restoredFileCount > 0 || plan?.missingFileCount > 0) {
+    if (plan?.localGitFileCount != null || plan?.restoredFileCount > 0 || plan?.missingFileCount > 0) {
       supplement = (
         <section className="review-inline-rules">
-          <Title level={5}>Diff 补取</Title>
+          <Title level={5}>{plan.localGitFileCount != null ? '本地 Git 取材' : 'Diff 补取'}</Title>
           <Space wrap>
+            {plan.localGitFileCount != null && <Text>从本地 Git 读取 {plan.localGitFileCount} 个文件</Text>}
             {plan.restoredFileCount != null && <Text>已补取 {plan.restoredFileCount} 个文件</Text>}
             {plan.missingFileCount != null && <Tag color={plan.missingFileCount > 0 ? 'orange' : undefined}>
               缺少 Diff {plan.missingFileCount} 个文件
