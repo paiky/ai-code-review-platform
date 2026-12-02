@@ -1615,7 +1615,7 @@ function positiveListNumber(value, fallback) {
 
 function taskListParams(filters, pageNo, pageSize) {
   const params = new URLSearchParams({ pageNo, pageSize });
-  for (const key of ['keyword', 'projectId', 'targetType', 'triggerType']) {
+  for (const key of ['keyword', 'projectId', 'triggerType']) {
     if (filters[key]) params.set(key, filters[key]);
   }
   filters.reviewStatuses.forEach(value => params.append('reviewStatus', value));
@@ -1629,7 +1629,6 @@ function TaskListPage() {
   const filters = useMemo(() => ({
     keyword: params.get('keyword') || '',
     projectId: positiveListNumber(params.get('projectId'), undefined),
-    targetType: params.get('targetType') || undefined,
     triggerType: params.get('triggerType') || undefined,
     reviewStatuses: params.getAll('reviewStatus').filter(Boolean)
   }), [params]);
@@ -1695,7 +1694,6 @@ function TaskListPage() {
       ellipsis: true,
       render: (_, row) => row.authorName || row.authorUsername || '-'
     },
-    { title: '端类型', dataIndex: 'targetType', width: 82, render: targetTypeLabel },
     { title: '类型', dataIndex: 'triggerType', width: 56, render: taskTypeLabel },
     { title: '分支', width: 222, render: (_, row) => (
       <span className="task-list-branch" title={taskListBranchText(row)}>
@@ -1729,14 +1727,6 @@ function TaskListPage() {
             value={filters.projectId}
             options={projectOptions}
             onChange={value => applyFilters({ projectId: value })}
-          />
-          <Select
-            allowClear
-            aria-label="端类型"
-            placeholder="端类型"
-            value={filters.targetType}
-            options={TARGET_TYPE_OPTIONS}
-            onChange={value => applyFilters({ targetType: value })}
           />
           <Select
             allowClear
@@ -1774,8 +1764,8 @@ function TaskListPage() {
           columns={columns}
           dataSource={tasks}
           tableLayout="fixed"
-          scroll={{ x: 1040 }}
-          locale={{ emptyText: error ? '加载失败' : filters.projectId || filters.targetType || filters.triggerType || filters.keyword || filters.reviewStatuses.length
+          scroll={{ x: 958 }}
+          locale={{ emptyText: error ? '加载失败' : filters.projectId || filters.triggerType || filters.keyword || filters.reviewStatuses.length
             ? <Space>没有符合条件的任务<Button type="link" onClick={() => {
               setKeyword('');
               showList({ reviewStatuses: [] }, 1, pageSize);
@@ -5962,7 +5952,7 @@ function ReviewImmersiveWorkspace({
             <Descriptions.Item label="任务 ID">{task.id ?? '历史任务未记录'}</Descriptions.Item>
             <Descriptions.Item label="任务标题">{task.title}</Descriptions.Item>
             <Descriptions.Item label="触发类型">{task.triggerLabel}</Descriptions.Item>
-            <Descriptions.Item label="端类型">{task.targetLabel}</Descriptions.Item>
+            {task.targetLabel && <Descriptions.Item label="历史端类型">{task.targetLabel}</Descriptions.Item>}
             <Descriptions.Item label="任务状态">{task.taskStatusLabel}</Descriptions.Item>
             <Descriptions.Item label="事件时间">
               {task.eventAt ? formatDateTime(task.eventAt) : '历史任务未记录'}
@@ -6911,7 +6901,8 @@ function TaskDetail({ taskId, onBack, onOpen }) {
     id: detail.id,
     title: `${detail.projectName || '代码审查'} · ${taskTypeLabel(detail.triggerType)}`,
     triggerLabel: taskTypeLabel(detail.triggerType),
-    targetLabel: targetTypeLabel(detail.targetType),
+    targetLabel: [...new Set([detail.targetType, ...(detail.targetTypes || [])].filter(Boolean))]
+      .map(targetTypeLabel).join('、'),
     taskStatusLabel: taskReviewStatusLabel(detail.reviewStatus),
     eventAt: detail.eventTime,
     changedFileCount
@@ -7327,7 +7318,7 @@ function TaskDetail({ taskId, onBack, onOpen }) {
     <Space wrap size={[8, 8]} className="task-detail-header-meta">
       <Tag>#{detail.id}</Tag>
       <Tag>{taskTypeLabel(detail.triggerType)}</Tag>
-      {detail.targetType && <Tag>{targetTypeLabel(detail.targetType)}</Tag>}
+      {taskSafeSummary.targetLabel && <Tag>历史端类型：{taskSafeSummary.targetLabel}</Tag>}
       <Text>{detail.authorName || detail.authorUsername || '-'}</Text>
       <Text type="secondary"><ClockCircleOutlined /> {formatDateTime(detail.eventTime)}</Text>
       {detail.reviewStatus === 'REVIEWING' || activeJourney?.running

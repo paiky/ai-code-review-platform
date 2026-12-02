@@ -354,7 +354,7 @@ body {
 }
 .task-list-filters {
   display: grid;
-  grid-template-columns: minmax(140px, 1.22fr) repeat(3, minmax(96px, .76fr)) minmax(175px, 1.85fr) auto;
+  grid-template-columns: minmax(140px, 1.22fr) repeat(2, minmax(96px, .76fr)) minmax(175px, 1.85fr) auto;
   gap: 10px;
   padding: 16px 18px;
   border-bottom: 1px solid #dfe3ea;
@@ -391,11 +391,12 @@ body {
 .task-list-panel td a:hover { text-decoration: underline; }
 .task-list-panel .ant-table-pagination { padding-inline: 12px; }
 @container (max-width: 900px) {
-  .task-list-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 12px; }
-  .task-list-search { grid-column: span 3; }
+  .task-list-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px; }
+  .task-list-search { grid-column: span 2; }
 }
 @container (max-width: 550px) {
   .task-list-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .task-list-filters > :first-child { grid-column: 1 / -1; }
   .task-list-search { grid-column: auto; }
 }
 

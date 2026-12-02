@@ -292,7 +292,7 @@ function safeTaskSummary(value, nowMs) {
     id,
     title: title || `Review 任务 #${id}`,
     triggerLabel: safeText(value.triggerLabel, '历史任务未记录'),
-    targetLabel: safeText(value.targetLabel, '历史任务未记录'),
+    targetLabel: safeText(value.targetLabel, ''),
     taskStatusLabel: safeText(value.taskStatusLabel, '历史任务未记录'),
     eventAt: safeIsoTime(value.eventAt, nowMs),
     changedFileCount: nonNegativeNumber(value.changedFileCount)
