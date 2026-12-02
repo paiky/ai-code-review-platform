@@ -434,9 +434,9 @@ def enqueue_agent_review(
             # Keep the frozen input compatible with Workers already supporting MR retry.
             input_case["fixedMrDiff"] = fixed_diff_snapshot
         if unified_review:
-            if os.getenv("AGENT_REVIEW_GROUP_PLAN", "").lower() == "true":
+            if os.getenv("AGENT_REVIEW_GROUP_PLAN", "true").lower() == "true":
                 input_case["groupPlanEnabled"] = True
-            if os.getenv("AGENT_REVIEW_CONTEXT_SUMMARY", "").lower() == "true":
+            if os.getenv("AGENT_REVIEW_CONTEXT_SUMMARY", "true").lower() == "true":
                 input_case["contextSummaryEnabled"] = True
             if os.getenv("AGENT_REVIEW_ANCHOR_RELOCATION", "").lower() == "true":
                 input_case["anchorRelocationEnabled"] = True
