@@ -103,16 +103,19 @@ class HttpxResponsesTransport:
         self.api_key = api_key
         self.verify_tls = verify_tls
 
+    def request_headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "ai-code-review-responses-agent/0.1",
+        }
+
     def create(self, payload: dict[str, Any], timeout_seconds: float) -> dict[str, Any]:
         try:
             response = httpx.post(
                 self.endpoint_url,
                 json=payload,
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "Content-Type": "application/json",
-                    "User-Agent": "ai-code-review-responses-agent/0.1",
-                },
+                headers=self.request_headers(),
                 timeout=max(float(timeout_seconds), 0.001),
                 verify=self.verify_tls,
             )

@@ -614,6 +614,7 @@ Windows 自动启动配置不会进入远程 runtime，也不会改变原离线�
 安全约束：
 
 - Worker 不持有数据库或 GitLab 凭据，只读挂载 review workspace。
+- 发布含 87 改动的 Worker 后，Responses 配置测试和审查都会向模型端点请求 SSE。先验证配置测试可提交，再按相同出站路径验证超过 120 秒的请求；前端继续轮询任务进度。[87 号实施与验收](87-agent-responses-streaming.md)
 - Agent 使用本仓库的受控工具。Claude CLI 通过 MCP 暴露工具，HTTP Runner 使用模型协议注册的函数工具。运行时不开放 Bash、文件编辑、Web 或子 Agent。
 - 自动审查受全局能力开关、项目触发策略、Agent 运行时和 Worker 可用性约束。项目策略当前固定返回 `AGENT` 和外发许可兼容值。部署时应按组织要求确认可发送到模型端点的源码范围。
 - Worker 使用受限出站网络，只允许访问已批准模型端点。

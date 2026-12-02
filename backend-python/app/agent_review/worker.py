@@ -51,10 +51,10 @@ from app.agent_review_spike.chat_completions_runner import (
 from app.agent_review_spike.conversation_capture import AgentReviewProgress
 from app.agent_review_spike.grouped import EFFORT_PASSES, GroupedRunner, run_grouped_review
 from app.agent_review_spike.responses_runner import (
-    HttpxResponsesTransport,
     OpenAIResponsesAgentRunner,
     ResponsesRunnerConfig,
 )
+from app.agent_review_spike.responses_stream import HttpxResponsesTransport
 from app.agent_review_spike.runner import RunnerConfig, run_agent_candidate
 WORKER_VERSION = "agent-worker-v1"
 CLI_VERSION = "2.1.112"
@@ -386,6 +386,7 @@ def _run_job(
                     endpoint,
                     str(runtime.get("apiKey") or ""),
                     verify_tls=_custom_tls_verify(runtime),
+                    cancel_event=cancelled,
                 ),
                 _responses_runner_config_from_budgets(
                     job.get("budgets"),
