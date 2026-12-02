@@ -18,13 +18,14 @@ export const releaseNotes = [
     id: '2026-12-01-standard-review-retirement',
     version: 'v1.6.0',
     releaseDate: '2026-12-01',
-    title: 'Standard Review 退役',
-    summary: 'MR、Push 和手工任务触发的 AI 审查统一由 Agent Review 执行。历史 Standard 审查结果仍可在原任务详情中查看。',
+    title: 'Standard Review 与质量治理板块退役',
+    summary: 'MR、Push 和手工任务触发的 AI 审查统一由 Agent Review 执行。历史 Standard 审查结果仍可在原任务详情中查看。质量治理页面下线，历史评估数据保留。',
     highlights: [
       'Agent 遇到网络故障且重试耗尽时，本次 AI 审查会显示失败原因。Standard 自动兜底已移除，任务保留已生成的规则审查结果。',
-      '需要复查历史 Standard 或降级审查的 GitLab 任务时，可在详情页选择「按原提交新建 Agent 审查」。MR 也可选择「按当前 MR 提交新建 Agent 审查」。新结果保存在独立任务中，方便与原结论对照。'
+      '需要复查历史 Standard 或降级审查的 GitLab 任务时，可在详情页选择「按原提交新建 Agent 审查」。MR 也可选择「按当前 MR 提交新建 Agent 审查」。新结果保存在独立任务中，方便与原结论对照。',
+      '质量看板、评估样本、规则缺口、验收记录和回放记录页面已撤下，旧书签会返回运行总览。14 个页面专属 API 已退役，样本维护 API 和固定样本离线复核仍可使用。'
     ],
-    tags: ['Agent Review', 'Standard Review', '历史任务']
+    tags: ['Agent Review', 'Standard Review', '历史任务', '质量治理']
   },
   {
     id: '2026-11-30-agent-runtime-overview',
