@@ -278,7 +278,10 @@ docker version
   检查 Worker 和独立 Agent CLI 镜像是否一并打包共享 schema、提示词元数据、标准提示词模块和 Pydantic 2。
   两个镜像按清单复制 Python 模块，并在构建时用运行用户导入入口模块。新增顶层共享模块时同步更新两份 Dockerfile
   的复制清单，例如缺少分级提示词会触发 `No module named 'app.review_severity'`。若打包日志只记录构建退出码，
-  可从仓库根目录执行 `docker build --progress=plain -f deploy/agent-review-worker.Dockerfile .` 查看完整回溯。
+  可用 `docker buildx history ls` 找到失败的 Worker 构建，再用 `docker buildx history logs <构建 ID>` 读取原始回溯。
+  例如组前计划曾为调用脱敏函数而导入 `app.code_quality.repository`，导致 Worker 构建失败。后端与 Worker
+  共用的脱敏函数位于 `app.code_quality.redaction`，两个轻量镜像都按文件复制它。修复后从仓库根目录执行
+  `docker build --progress=plain -f deploy/agent-review-worker.Dockerfile .` 复验导入步骤。
 - 非 root Squid 容器若启动后立即退出，先检查是否仍尝试写默认 PID 文件；只读代理镜像可配置 `pid_filename none`，并关闭 cache/access log，再用 `squid -k parse -f /etc/squid/squid.conf` 验证。仅设置 `read_only` 不能限制外网，必须结合 internal network 与域名白名单代理或等效防火墙。
 - Docker 前端镜像构建使用 `npm ci`，要求 `frontend/package.json` 和 `frontend/package-lock.json` 同步。不要使用 `latest` 或浮动顶层依赖；更新依赖后同步 lock。
 - 如果本机 npm 与 Dockerfile 的 Node / npm 版本差异导致 lock 不一致，用与 Dockerfile 一致的 Node 镜像更新 lock。

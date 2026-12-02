@@ -38,7 +38,7 @@ COPY backend-python/app/agent_review/schemas.py /opt/agent-review/app/agent_revi
 COPY backend-python/app/review_prompt_metadata.py /opt/agent-review/app/review_prompt_metadata.py
 COPY backend-python/app/review_severity.py /opt/agent-review/app/review_severity.py
 COPY backend-python/app/review_rules /opt/agent-review/app/review_rules
-COPY backend-python/app/code_quality/__init__.py backend-python/app/code_quality/prompt.py /opt/agent-review/app/code_quality/
+COPY backend-python/app/code_quality/__init__.py backend-python/app/code_quality/prompt.py backend-python/app/code_quality/redaction.py /opt/agent-review/app/code_quality/
 
 USER 10001:10001
 RUN python3 -c "import app.agent_review.worker"

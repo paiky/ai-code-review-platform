@@ -13,7 +13,7 @@ from app.agent_review_spike.responses_runner import (
 from app.agent_review_spike.review_context import (
     COMPRESSION_THRESHOLD, REQUEST_TIMEOUT_SECONDS, estimate_context_tokens, normalized_openai_usage,
 )
-from app.code_quality.repository import scrub_sensitive
+from app.code_quality.redaction import scrub_sensitive
 
 
 _INSTRUCTIONS = (
