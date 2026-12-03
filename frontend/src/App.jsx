@@ -3775,6 +3775,7 @@ function FindingDiffExcerpt({ finding, changedFile, taskId, canExpand }) {
   const [selectedLine, setSelectedLine] = useState(null);
   const [sourceLines, setSourceLines] = useState(null);
   const [sourceError, setSourceError] = useState('');
+  const [sourceAttempt, setSourceAttempt] = useState(0);
   const path = changedFile?.path || changedFile?.newPath || changedFile?.oldPath;
   const diffText = changedFile?.diffText;
   const hunks = useMemo(() => parseUnifiedDiff(diffText), [diffText]);
@@ -3784,7 +3785,7 @@ function FindingDiffExcerpt({ finding, changedFile, taskId, canExpand }) {
   const inRange = line => first > 0 && line[lineKey] != null
     && line[lineKey] >= first && line[lineKey] <= last;
   let rows = excerptRows(hunks, first > 0, inRange);
-  const showSource = selectedLine !== null && rows.length === 0;
+  const showSource = rows.length === 0 && first > 0 && (selectedLine !== null || (canExpand && path));
   const loadSource = showSource && canExpand && path && !sourceLines;
   useEffect(() => {
     if (!loadSource) return;
@@ -3796,10 +3797,11 @@ function FindingDiffExcerpt({ finding, changedFile, taskId, canExpand }) {
       })
       .catch(error => { if (!controller.signal.aborted) setSourceError(error.message); });
     return () => controller.abort();
-  }, [loadSource, path, side, taskId]);
-  if (showSource && sourceLines && selectedLine <= sourceLines.length) {
-    const offset = Math.max(0, selectedLine - 3);
-    rows = sourceLines.slice(offset, selectedLine + 2).map((text, i) => ({
+  }, [loadSource, path, side, taskId, sourceAttempt]);
+  if (showSource && sourceLines && first <= sourceLines.length) {
+    const offset = Math.max(0, first - 3);
+    const end = Math.min(last || first, first + 11);
+    rows = sourceLines.slice(offset, end + 2).map((text, i) => ({
       type: 'context', text, [lineKey]: offset + i + 1
     }));
   }
@@ -3839,12 +3841,12 @@ function FindingDiffExcerpt({ finding, changedFile, taskId, canExpand }) {
               </div>
             </div>
             <div className="finding-excerpt-key">{showSource
-              ? `同文件上下文 · ${side === 'OLD' ? '变更前' : '变更后'}第 ${selectedLine} 行`
+              ? `同文件上下文 · ${side === 'OLD' ? '变更前' : '变更后'}第 ${first}${last > first ? `–${last}` : ''} 行`
               : '旧行号 / 新行号 · − 删除　+ 新增'}</div>
           </>
         ) : <div className="finding-excerpt-empty">{emptyText}
-          {!showSource && path && canExpand && startLine > 0 && (
-            <button type="button" className="finding-line-link" onClick={() => setSelectedLine(startLine)}>查看该行上下文</button>
+          {showSource && sourceError && (
+            <button type="button" className="finding-line-link" onClick={() => setSourceAttempt(n => n + 1)}>重新读取上下文</button>
           )}
         </div>}
       </section>
