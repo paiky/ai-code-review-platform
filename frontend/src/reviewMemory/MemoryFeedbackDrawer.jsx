@@ -170,7 +170,7 @@ export default function MemoryFeedbackDrawer({
   const snapshot = detail?.itemSnapshot || {};
   return (
     <Drawer
-      open title="误报反馈与踩坑案例" size="min(860px, 100vw)" className="memory-source-drawer memory-feedback-drawer"
+      open title={detail?.feedbackType === 'LEVEL_TOO_HIGH' ? '等级过高反馈' : '误报反馈与踩坑案例'} size="min(860px, 100vw)" className="memory-source-drawer memory-feedback-drawer"
       styles={{ wrapper: { maxWidth: '100vw', minWidth: 0 } }}
       onClose={onClose} mask={{ closable: !busy }} keyboard={!busy}
       footer={
@@ -216,7 +216,7 @@ export default function MemoryFeedbackDrawer({
             <Text>此反馈已转为旧项目策略，不重复生成记忆案例。</Text>
             {legacyPolicies.length > 0 && <><br />{legacyPolicies.map((item) => `#${item.id} ${item.title}`).join('、')}</>}
           </Paragraph>}
-          {blocked && detail.status !== 'CONVERTED' && <Alert type="warning" title="当前反馈不能确认案例"
+          {blocked && detail.feedbackType !== 'LEVEL_TOO_HIGH' && detail.status !== 'CONVERTED' && <Alert type="warning" title="当前反馈不能确认案例"
             description={!detail.findingAvailable ? '原 finding 已不存在或发生变化。' : source?.state === 'DELETED' ? '来源已删除，不能重新确认恢复。' : '仅待分析或有效的误报反馈可确认；已撤回或信息不足的反馈不能直接发布。'} />}
           {!blocked && needsCompare && <Checkbox className="memory-top-space" checked={compared} disabled={loading || busy || pending}
             onChange={(event) => setCompared(event.target.checked)}>
@@ -253,7 +253,7 @@ export default function MemoryFeedbackDrawer({
             </Paragraph>
           </>}
           {blocked && (draft?.misjudgmentCause || detail.reasonText) && <>
-            <Text strong>误判原因</Text>
+            <Text strong>{detail.feedbackType === 'LEVEL_TOO_HIGH' ? '评级过高原因' : '误判原因'}</Text>
             <Paragraph className="memory-top-space">{draft?.misjudgmentCause || detail.reasonText}</Paragraph>
           </>}
           <details className="memory-usage-notes" open={needsCompare || undefined}>
@@ -263,7 +263,7 @@ export default function MemoryFeedbackDrawer({
               { key: 'source', label: '案例来源', children: source ? `#${source.id} · v${source.version} · ${STATE_LABELS[source.state] || source.state}` : '尚未生成案例' },
               { key: 'task', label: '关联任务', children: <a href={`/tasks/${detail.taskId}`} target="_blank" rel="noreferrer">查看任务 #{detail.taskId}</a> }
             ]} />
-            {detail.reasonText && <><Text strong>原人工说明 / 参考证据</Text><pre className="memory-plain-text">{detail.reasonText}</pre></>}
+            {detail.reasonText && <><Text strong>原反馈说明 / 参考证据</Text><pre className="memory-plain-text">{detail.reasonText}</pre></>}
             {!!detail.missingContextTypes?.length && <Paragraph>缺失背景：{detail.missingContextTypes.map((value) => labelFor(MISSING_CONTEXT_TYPE_OPTIONS, value)).join('、')}</Paragraph>}
             {source?.entries?.map((entry) => <div key={entry.id}>
               <Text strong>当前案例正文 · v{source.version}</Text>

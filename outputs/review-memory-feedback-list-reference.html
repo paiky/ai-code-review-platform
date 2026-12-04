@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>记忆库 · 误报打标</title>
+<style>
+  :root { color-scheme:light; --ink:#202b3a; --muted:#606f82; --line:#dce3eb; --accent:#215bb3; --mono:"IBM Plex Mono",Consolas,monospace; }
+  * { box-sizing:border-box; }
+  body { margin:0; color:var(--ink); background:#f4f6f9; font:14px/1.6 "Source Sans 3","Microsoft YaHei",sans-serif; }
+  main { max-width:1680px; margin:auto; padding:clamp(16px,3vw,42px); }
+  h1 { margin:0 0 16px; font-size:26px; letter-spacing:-.04em; }
+  .panel { background:white; border:1px solid var(--line); border-radius:10px; }
+  .tabs { display:flex; gap:24px; padding:0 22px; border-bottom:1px solid var(--line); }
+  button,input,select { font:inherit; }
+  button,select { cursor:pointer; }
+  button { color:inherit; }
+  .tabs button { background:none; border:0; border-bottom:2px solid transparent; padding:13px 0 11px; color:var(--muted); }
+  .tabs [aria-pressed=true] { color:var(--accent); border-color:var(--accent); font-weight:650; }
+  .content { padding:20px 22px 15px; }
+  form.filters { display:flex; align-items:end; flex-wrap:nowrap; gap:12px; min-width:680px; padding:2px 2px 4px; }
+  .filter-scroll,.table-scroll { overflow-x:auto; }
+  label { display:grid; gap:4px; font-size:13px; font-weight:600; }
+  .keyword { flex:1 1 340px; max-width:440px; }
+  input,select { height:34px; border:1px solid #c9d3df; border-radius:6px; background:white; color:var(--ink); padding:0 10px; min-width:0; font-size:14px; font-weight:400; }
+  input::placeholder { color:#707e90; }
+  select { width:clamp(145px,15vw,225px); }
+  .status-select { width:150px; }
+  .search { height:34px; padding:0 19px; border:1px solid #2058aa; border-radius:6px; color:white; background:var(--accent); font-weight:600; }
+  .search:hover { background:#194b96; }
+  :focus-visible { outline:2px solid #497bd0; outline-offset:2px; }
+  .table-scroll { margin-top:18px; border:1px solid var(--line); border-radius:8px; }
+  table { width:100%; min-width:940px; border-collapse:collapse; text-align:left; }
+  thead { background:#f4f6f9; color:#49596e; }
+  th { white-space:nowrap; font-size:13px; font-weight:600; }
+  th,td { padding:11px 13px; vertical-align:middle; }
+  td { border-top:1px solid #e4e9ef; }
+  tbody tr:hover { background:#fafbfd; }
+  .conclusion { width:40%; }
+  .project { width:20%; }
+  td strong { font-size:14px; font-weight:650; }
+  .reason { color:var(--muted); margin:3px 0 0; font-size:13px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .ids { display:block; font:12px/1.8 var(--mono); color:var(--muted); }
+  .pill { display:inline-block; white-space:nowrap; border-radius:5px; padding:2px 7px; font-size:12px; font-weight:600; }
+  .fp { color:#7e477b; background:#f5edf4; }
+  .level { color:#3a5885; background:#ebf1fa; }
+  .state { color:#49576a; background:#eef1f5; }
+  .pending { color:#84540b; background:#fff3d9; }
+  .source,.row-action { white-space:nowrap; }
+  .row-action { padding:3px 0; color:var(--accent); border:0; background:none; }
+  .row-action:hover { text-decoration:underline; }
+  .count { text-align:right; color:var(--muted); font-size:13px; margin:10px 0 0; }
+  .empty { text-align:center; color:var(--muted); padding:36px 12px; }
+  dialog { width:min(510px,calc(100% - 28px)); padding:24px; border:1px solid var(--line); border-radius:10px; color:var(--ink); }
+  dialog::backdrop { background:#1b293c50; }
+  dialog h2 { margin:0; font-size:18px; }
+  dialog p { margin:10px 0; }
+  dialog form { margin-top:18px; text-align:right; }
+  dialog button { border:1px solid var(--line); border-radius:5px; background:white; padding:4px 14px; }
+  @media(max-width:700px) { main { padding:12px; } .content { padding:12px; } .tabs { padding-inline:14px; } }
+</style>
+</head>
+<body><main>
+  <h1>记忆库</h1>
+  <section class="panel" aria-label="反馈与案例">
+    <nav class="tabs" aria-label="记忆库视图"><button id="feedback-tab" aria-controls="feedback-view" aria-pressed="true">误报打标</button><button id="saved-tab" aria-controls="saved-view" aria-pressed="false">已沉淀案例</button></nav>
+    <div id="feedback-view" class="content">
+      <div class="filter-scroll"><form class="filters" id="query">
+        <label class="keyword">关键词<input name="keyword" type="text" placeholder="搜索原结论或误判原因" maxlength="128"></label>
+        <label>项目<select name="project" id="project"><option value="">全部项目</option></select></label>
+        <label>反馈状态<select name="status" class="status-select"><option value="">全部反馈状态</option><option>待分析</option><option>有效反馈</option><option>信息不足</option><option>已撤回 / 忽略</option><option>已转为旧项目策略</option></select></label>
+        <button class="search" type="submit">搜索</button>
+      </form></div>
+      <div class="table-scroll"><table aria-label="误报与等级过高反馈">
+        <thead><tr><th scope="col" class="conclusion">原审查结论 / 反馈原因</th><th scope="col" class="project">项目 / 任务</th><th scope="col">反馈类型</th><th scope="col">打标来源</th><th scope="col">反馈状态</th><th scope="col">操作</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <p class="count" aria-live="polite" id="count"></p>
+    </div>
+    <div id="saved-view" class="empty" hidden>暂无已沉淀案例</div>
+  </section>
+</main>
+<dialog aria-labelledby="detail-title"><h2 id="detail-title"></h2><p id="meta"></p><strong id="original"></strong><p id="evidence"></p><form method="dialog"><button>关闭</button></form></dialog>
+<script>
+  // Local prototype data. The origin is explicit on each feedback.
+  const feedbacks = [
+    { id:5, task:2611, project:'ljdw-old/web-cloud', mr:660, type:'等级过高', source:'Codex 评估', status:'待分析', title:'主人查询上下文过早删除导致下游失败不可重试', reason:'建议 MAJOR 降为 MINOR。单次恢复失败后，下一次跨阈值仍可触发；错配回包消耗上下文和两路通知部分成功的风险仍在。' },
+    { id:4, task:2418, project:'huangjinjian/swdcloud', mr:3, type:'误报', source:'手动打标', status:'待分析', title:'无消息规则记录时查询接口会触发空指针', reason:'服务层已有默认值逻辑，覆盖了审查所指的空记录路径。' },
+    { id:3, task:587, project:'ljdw/ljdw-ios', mr:17, type:'误报', source:'手动打标', status:'已撤回 / 忽略', title:'删除了公开分类接口 SWDCarStatus (UIStatus) 的属性声明', reason:'' },
+    { id:2, task:576, project:'ljdw-old/app_push', mr:13, type:'误报', source:'手动打标', status:'已转为旧项目策略', title:'推送回调域名变更可能导致回调不可用', reason:'' }
+  ];
+  const query = document.getElementById('query');
+  const rows = document.getElementById('rows');
+  const detail = document.querySelector('dialog');
+  const project = document.getElementById('project');
+  for (const name of new Set(feedbacks.map(row => row.project))) project.add(new Option(name, name));
+  function showDetail(row, action) {
+    document.getElementById('detail-title').textContent = action + ' · #' + row.id;
+    document.getElementById('meta').textContent = [row.project, '任务 #' + row.task, row.type, row.source, row.status].join(' · ');
+    document.getElementById('original').textContent = row.title;
+    document.getElementById('evidence').textContent = row.reason || '未填写反馈原因';
+    detail.showModal();
+  }
+  function render() {
+    const form = new FormData(query);
+    const keyword = form.get('keyword').trim().toLowerCase();
+    const matches = feedbacks.filter(row => (!form.get('project') || row.project === form.get('project'))
+      && (!form.get('status') || row.status === form.get('status'))
+      && [row.title,row.reason].some(value => value.toLowerCase().includes(keyword)));
+    rows.replaceChildren();
+    for (const row of matches) {
+      const tr = rows.insertRow();
+      const cell = tr.insertCell();
+      const title = document.createElement('strong');
+      title.textContent = row.title;
+      cell.append(title);
+      if (row.reason) {
+        const reason = document.createElement('p');
+        reason.className = 'reason';
+        reason.textContent = row.reason;
+        cell.append(reason);
+      }
+      const context = tr.insertCell();
+      context.append(row.project + ' !' + row.mr);
+      const ids = document.createElement('span');
+      ids.className = 'ids';
+      ids.textContent = '任务 #' + row.task + ' · 反馈 #' + row.id;
+      context.append(ids);
+      function pill(value, style) {
+        const badge = document.createElement('span');
+        badge.className = 'pill ' + style;
+        badge.textContent = value;
+        tr.insertCell().append(badge);
+      }
+      pill(row.type, row.type === '误报' ? 'fp' : 'level');
+      const source = tr.insertCell();
+      source.className = 'source';
+      source.textContent = row.source;
+      pill(row.status, row.status === '待分析' ? 'pending' : 'state');
+      const button = document.createElement('button');
+      button.className = 'row-action';
+      button.textContent = row.type === '误报' && row.status === '待分析' ? '整理案例' : '查看反馈';
+      button.onclick = () => showDetail(row, button.textContent);
+      tr.insertCell().append(button);
+    }
+    if (!matches.length) {
+      const cell = rows.insertRow().insertCell();
+      cell.colSpan = 6;
+      cell.className = 'empty';
+      cell.textContent = '没有符合条件的反馈';
+    }
+    document.getElementById('count').textContent = '共 ' + matches.length + ' 条反馈';
+  }
+  query.onsubmit = event => { event.preventDefault(); render(); };
+  for (const name of ['feedback','saved']) {
+    document.getElementById(name + '-tab').onclick = () => {
+      for (const tab of ['feedback','saved']) {
+        document.getElementById(tab + '-view').hidden = tab !== name;
+        document.getElementById(tab + '-tab').setAttribute('aria-pressed', String(tab === name));
+      }
+    };
+  }
+  render();
+</script>
+</body></html>

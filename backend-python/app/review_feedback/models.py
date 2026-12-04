@@ -26,6 +26,7 @@ class ReviewItemFeedback(Base):
     risk_title: Mapped[str | None] = mapped_column(String(255))
     original_risk_level: Mapped[str | None] = mapped_column(String(32))
     feedback_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    marking_source: Mapped[str | None] = mapped_column(String(16))
     reason_type: Mapped[str | None] = mapped_column(String(64))
     reason_text: Mapped[str | None] = mapped_column(Text)
     missing_context_types_json: Mapped[str | None] = mapped_column(Text)

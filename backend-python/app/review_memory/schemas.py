@@ -472,6 +472,8 @@ class MemoryFeedbackManagementQuery(MemorySchema):
 
 class MemoryFeedbackManagementItem(MemorySchema):
     id: int
+    feedback_type: Literal["FALSE_POSITIVE", "LEVEL_TOO_HIGH"] = Field(alias="feedbackType")
+    marking_source: Literal["CODEX", "MANUAL"] = Field(alias="markingSource")
     project_id: int = Field(alias="projectId")
     task_id: int = Field(alias="taskId")
     risk_title: str | None = Field(alias="riskTitle")

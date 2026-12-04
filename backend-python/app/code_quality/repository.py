@@ -1994,7 +1994,12 @@ def result_to_response(db: Session, result: CodeQualityReviewResult | None) -> d
         return None
     findings = json.loads(result.findings_json or "[]")
     if _needs_finding_repair(findings):
-        findings = _repair_findings_from_raw_output(findings, result.raw_output, result.provider)
+        stored_findings = findings
+        findings = _repair_findings_from_raw_output(stored_findings, result.raw_output, result.provider)
+        if findings is not stored_findings:
+            for index, (stored, repaired) in enumerate(zip(stored_findings, findings)):
+                if ai_finding_fingerprint(result, stored, index) != ai_finding_fingerprint(result, repaired, index):
+                    repaired["localAssessmentUnavailable"] = True
     findings = attach_ai_finding_feedbacks(db, result, findings) if isinstance(findings, list) else findings
     if isinstance(findings, list):
         from app.code_quality.refinement_repository import attach_refinement_overlays

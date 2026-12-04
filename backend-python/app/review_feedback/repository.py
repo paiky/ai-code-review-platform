@@ -26,6 +26,10 @@ def ensure_feedback_schema(db: Session) -> None:
     db.flush()
 
 
+def resolve_marking_source(source: str | None, operator: str | None, username: str | None) -> str:
+    return source or ("CODEX" if operator == "本地 Agent" and not username else "MANUAL")
+
+
 def feedback_to_response(
     record: ReviewItemFeedback,
     *,
@@ -51,6 +55,7 @@ def feedback_to_response(
         "riskTitle": record.risk_title,
         "originalRiskLevel": record.original_risk_level,
         "feedbackType": record.feedback_type,
+        "markingSource": resolve_marking_source(record.marking_source, record.operator_name, record.operator_username),
         "reasonType": record.reason_type,
         "reasonText": record.reason_text,
         "missingContextTypes": read_json_array(record.missing_context_types_json),
@@ -105,6 +110,7 @@ def upsert_feedback(
     operator_name: str | None,
     operator_username: str | None,
     item_snapshot_json: str | None,
+    marking_source: str = "MANUAL",
 ) -> ReviewItemFeedback:
     ensure_feedback_schema(db)
     now = datetime.now()
@@ -135,6 +141,7 @@ def upsert_feedback(
     record.risk_title = target.get("riskTitle")
     record.original_risk_level = target.get("originalRiskLevel")
     record.feedback_type = feedback_type
+    record.marking_source = marking_source
     record.reason_type = reason_type
     record.reason_text = reason_text
     record.missing_context_types_json = (

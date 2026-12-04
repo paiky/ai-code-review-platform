@@ -13,6 +13,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Col,
   Collapse,
   Descriptions,
@@ -97,7 +98,8 @@ import AutoFixProgress from './AutoFixProgress.jsx';
 import ReviewMemoryPage from './reviewMemory/ReviewMemoryPage.jsx';
 import ReviewMemorySummary from './reviewMemory/ReviewMemorySummary.jsx';
 import FalsePositiveControl from './reviewMemory/FalsePositiveControl.jsx';
-import { MISSING_CONTEXT_TYPE_OPTIONS, REVIEW_FEEDBACK_REASON_OPTIONS } from './reviewMemory/feedbackModel.js';
+import LocalAssessmentAction, { eligibleAssessmentItems } from './LocalAssessmentAction.jsx';
+import { FEEDBACK_STATUS_OPTIONS, MISSING_CONTEXT_TYPE_OPTIONS, REVIEW_FEEDBACK_REASON_OPTIONS } from './reviewMemory/feedbackModel.js';
 import { AppFrameOperationsContext } from './appFrameOperations.js';
 import {
   buildAppShellNavigation,
@@ -6268,6 +6270,7 @@ function ReviewResultSummary({
 }
 
 function CodeQualityReviewView({
+  assessmentTask,
   taskId,
   projectId,
   targetType,
@@ -6292,6 +6295,7 @@ function CodeQualityReviewView({
   const [fixPreviewLoadingIndex, setFixPreviewLoadingIndex] = useState(null);
   const [cancelingAction, setCancelingAction] = useState(null);
   const [findingExpansionByReview, setFindingExpansionByReview] = useState({});
+  const [assessmentSelection, setAssessmentSelection] = useState(null);
   const [summaryExpansionByReview, setSummaryExpansionByReview] = useState({});
   const initializedFindingReviewsRef = useRef(new Set());
   const findingsCardRef = useRef(null);
@@ -6438,6 +6442,14 @@ function CodeQualityReviewView({
   const orderedFindings = findings.map((finding, index) => ({ finding, index }))
     .sort((a, b) => severityWeight(b.finding.severity) - severityWeight(a.finding.severity));
   const leading = orderedFindings[0];
+  const showAssessment = !autoFixChild && Boolean(assessmentTask?.localAssessment);
+  const eligible = showAssessment ? eligibleAssessmentItems(assessmentTask, review, orderedFindings) : [];
+  const eligibleKeys = new Set(eligible.map(({ finding }) => finding.fingerprint));
+  const selectionKey = JSON.stringify([taskId, review.reviewKey, review.reviewSnapshot?.executionId, review.reviewSnapshot?.headSha]);
+  const omitted = assessmentSelection?.key === selectionKey ? assessmentSelection.omitted : new Set();
+  const selected = eligible.filter(({ finding }) => !omitted.has(finding.fingerprint));
+  const allSelected = selected.length > 0 && selected.length === eligible.length;
+  const showBatch = showAssessment && findings.length > 1;
   const viewFinding = index => {
     const hash = `#finding-${index}`;
     setFindingExpansionByReview(current => ({
@@ -6508,7 +6520,13 @@ function CodeQualityReviewView({
   const hasSupportingAlerts = Boolean(partialCoverage || reviewCoverage || fallbackDiagnosticText);
   const findingsSection = (terminalResult && (['SUCCESS', 'PARTIAL'].includes(resultPresentation.status)
     || findings.length > 0)) ? (
-    <Card ref={findingsCardRef} className="review-findings-card" title={`质量问题（${findings.length}）`}>
+    <Card ref={findingsCardRef} className="review-findings-card" title={`质量问题（${findings.length}）`}
+      extra={showBatch && <Space className="assessment-batch">
+        <Checkbox checked={allSelected} disabled={!eligible.length} indeterminate={selected.length > 0 && !allSelected}
+          onChange={event => setAssessmentSelection({ key: selectionKey, omitted: event.target.checked ? new Set() : eligibleKeys })}>全选</Checkbox>
+        <LocalAssessmentAction task={assessmentTask} review={review} selected={selected}
+          allSelected={allSelected && eligible.length === findings.length} available={selected.length > 0} />
+      </Space>}>
         {findings.length === 0 ? (
           <Empty description={partialCoverage ? '已审查文件中未发现需要报告的代码质量问题' : '本次 Review 未发现需要报告的代码质量问题'} />
         ) : (
@@ -6544,14 +6562,29 @@ function CodeQualityReviewView({
                 : null;
               const contextIncomplete = ['PARTIAL', 'INSUFFICIENT'].includes(finding.contextStatus)
                 || normalizeTextList(finding.missingContext).length > 0;
+              const available = eligibleKeys.has(finding.fingerprint) && !finding.localAssessmentUnavailable;
+              const feedback = !autoFixChild && finding.feedback;
               return {
                 key: `finding-${index}`,
-                className: 'review-finding-item',
+                className: `review-finding-item${showAssessment ? ' with-assessment' : ''}${showBatch ? ' with-assessment-pick' : ''}`,
+                collapsible: showAssessment ? 'header' : undefined,
+                extra: showAssessment && <>
+                  {showBatch && <Checkbox className="assessment-pick" aria-label={`选择：${finding.title || '未命名问题'}`}
+                    disabled={!available} checked={available && !omitted.has(finding.fingerprint)}
+                    onChange={event => {
+                      const next = new Set(omitted);
+                      if (event.target.checked) next.delete(finding.fingerprint);
+                      else next.add(finding.fingerprint);
+                      setAssessmentSelection({ key: selectionKey, omitted: next });
+                    }} />}
+                  <span className="assessment-single"><LocalAssessmentAction task={assessmentTask} review={review} finding={finding} available={available} /></span>
+                </>,
                 label: (
                   <span className="review-finding-heading" id={`finding-${index}`}>
                     <span className="review-finding-title">
                       <Tag color={severityColor(finding.severity)}>{severityLabel(finding.severity)}</Tag>
-                      <Text strong>{cleanAiMarkdown(finding.title) || '未命名问题'}</Text>
+                      {showAssessment && finding.category && <Text type="secondary">{categoryLabel(finding.category)}</Text>}
+                      <Text className="review-finding-subject" strong>{cleanAiMarkdown(finding.title) || '未命名问题'}</Text>
                     </span>
                     {filePath && (
                       <Text
@@ -6573,6 +6606,13 @@ function CodeQualityReviewView({
                 ),
                 children: (
                   <div className="review-finding-content" id={`fix-preview-${index}`}>
+                    {feedback && <section className="finding-feedback-result" aria-label="反馈结果">
+                      <div><Space wrap><Text strong>反馈结果</Text><Tag>{reviewFeedbackTypeLabel(feedback.feedbackType)}</Tag>
+                        {feedback.status && <Text type="secondary">{FEEDBACK_STATUS_OPTIONS.find(item => item.value === feedback.status)?.label || feedback.status}</Text>}</Space>
+                        <Text type="secondary">打标来源 · {({ CODEX: 'Codex 评估', MANUAL: '手动打标' })[feedback.markingSource] || '未记录'} · 反馈 #{feedback.id}</Text>
+                      </div>
+                      {feedback.reasonText && <p>{feedback.reasonText}</p>}
+                    </section>}
                     {filePath ? <FindingDiffExcerpt key={`${taskId}:${filePath}:${finding.anchor?.location?.side || ''}`}
                       finding={finding} changedFile={changedFile} taskId={taskId} canExpand={diffContextCapabilities?.diff} />
                       : finding.body && <Paragraph className="review-finding-copy">{cleanAiMarkdown(finding.body)}</Paragraph>}
@@ -6619,7 +6659,7 @@ function CodeQualityReviewView({
                         )}
                       </div>
                     </details>
-                    {!autoFixChild && REVIEW_LEARNING_UI_ENABLED && (
+                    {!autoFixChild && !feedback && REVIEW_LEARNING_UI_ENABLED && (
                       <details className="review-finding-disclosure">
                         <summary>更多操作</summary>
                         <div className="review-finding-disclosure-content">
@@ -6856,6 +6896,7 @@ function ReviewSelectorIdentity({ journey, compact = false }) {
 }
 
 function CodeQualityReviewsPanel({
+  assessmentTask,
   taskId,
   projectId,
   targetType,
@@ -6898,6 +6939,7 @@ function CodeQualityReviewsPanel({
       : progress;
     return (
       <CodeQualityReviewView
+        assessmentTask={assessmentTask}
         key={resolveReviewPresentationKey(review, journey)}
         taskId={taskId}
         projectId={projectId}
@@ -6934,6 +6976,7 @@ function CodeQualityReviewsPanel({
             label: <ReviewSelectorIdentity journey={journey} compact />,
             children: (
               <CodeQualityReviewView
+                assessmentTask={assessmentTask}
                 key={resolveReviewPresentationKey(review, journey)}
                 taskId={taskId}
                 projectId={projectId}
@@ -7382,6 +7425,7 @@ function TaskDetail({ taskId, onBack, onOpen }) {
     : null;
   const qualityReviewContent = (
     <CodeQualityReviewsPanel
+      assessmentTask={detail}
       taskId={taskId}
       projectId={detail?.projectId}
       targetType={detail?.targetType}

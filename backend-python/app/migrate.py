@@ -560,6 +560,12 @@ def _migration_statement_already_satisfied(
     connection, migration: MigrationFile, statement: str
 ) -> bool:
     """Reconcile migration effects that already exist outside the migration ledger."""
+    if migration.version == 76 and "ADD COLUMN marking_source" in statement:
+        column = next((c for c in inspect(connection).get_columns("review_item_feedbacks")
+                       if c["name"] == "marking_source"), None)
+        if column is not None and (not column["nullable"] or str(column["type"]).upper() != "VARCHAR(16)"):
+            raise MigrationError("Incompatible review_item_feedbacks.marking_source")
+        return column is not None
     if migration.version == 75 and "ADD COLUMN entry_selection_enabled" in statement:
         column = next((c for c in inspect(connection).get_columns("review_memory_project_sources")
                        if c["name"] == "entry_selection_enabled"), None)

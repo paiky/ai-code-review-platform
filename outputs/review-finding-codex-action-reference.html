@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finding 详情 · 在 Codex 中评估</title>
+<style>
+  :root { color-scheme:light; --ink:#192739; --muted:#536478; --line:#d9e1eb; --mono:"IBM Plex Mono",Consolas,monospace; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#f3f6fa; color:var(--ink); font:15px/1.65 "Source Sans 3","Microsoft YaHei",sans-serif; }
+  main { width:min(1390px,100%); margin:auto; padding:clamp(18px,3vw,46px); }
+  .crumb { color:var(--muted); font-size:13px; margin-bottom:25px; }
+  .crumb span { color:#8998aa; padding:0 7px; }
+  h1,h2,h3,p,pre { margin:0; }
+  h1 { font-size:clamp(24px,2.2vw,32px); letter-spacing:-.04em; }
+  .count { font:600 15px var(--mono); vertical-align:middle; color:#475a72; background:#e5ebf3; padding:4px 9px; border-radius:7px; margin-left:5px; }
+  article { background:white; border:1px solid #cfd9e6; border-radius:14px; box-shadow:0 5px 20px #26395309; margin-top:17px; }
+  .head { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:23px 26px; }
+  .identity { min-width:0; }
+  .meta,.actions,footer { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  .meta { color:var(--muted); font-size:13px; }
+  .risk { background:#fff2d8; color:#874b00; border:1px solid #f0d499; padding:0 8px; border-radius:5px; font-weight:650; }
+  h2 { font-size:clamp(18px,1.6vw,23px); line-height:1.45; margin:7px 0 4px; }
+  .path { color:var(--muted); font:12px/1.65 var(--mono); overflow-wrap:anywhere; }
+  button,summary { cursor:pointer; font:inherit; }
+  button { color:inherit; }
+  button:focus-visible,summary:focus-visible,a:focus-visible { outline:3px solid #5485ed; outline-offset:3px; }
+  .actions { flex-wrap:nowrap; flex-shrink:0; gap:8px; }
+  .cta { display:inline-flex; align-items:center; gap:7px; height:32px; padding:0 10px; border:1px solid #cbd2da; border-radius:7px; background:#f4f5f7; color:#354152; font-size:13px; font-weight:600; }
+  .cta:hover { background:#eaedf1; border-color:#a4adba; }
+  .cta img { width:18px; height:18px; }
+  .toggle { border:1px solid var(--line); background:white; border-radius:7px; width:32px; height:32px; display:grid; place-items:center; }
+  .toggle::after { content:""; width:8px; height:8px; border-right:2px solid #55687b; border-bottom:2px solid #55687b; transform:translateY(2px) rotate(225deg); }
+  .toggle[aria-expanded=false]::after { transform:translateY(-2px) rotate(45deg); }
+  .body { padding:20px 26px; border-top:1px solid var(--line); }
+  .pair { display:grid; grid-template-columns:minmax(0,1.16fr) minmax(0,1fr); gap:16px; }
+  .panel { min-width:0; border:1px solid var(--line); border-radius:9px; overflow:hidden; }
+  .panel h3 { background:#f7f9fb; border-bottom:1px solid var(--line); padding:9px 15px; font-size:14px; }
+  .scroll { overflow:auto; background:#f1faf4; }
+  pre { width:max-content; min-width:100%; padding:8px 0; color:#243e37; font:13px/1.85 var(--mono); tab-size:4; }
+  .line { display:block; padding-right:12px; }
+  .anchor { background:#dbefdf; box-shadow:inset 3px 0 #26784d; }
+  .ln { display:inline-block; width:58px; text-align:center; color:#557566; user-select:none; }
+  .kw { color:#7643a2; }
+  .fn { color:#225a9d; }
+  .copy { padding:15px 18px; }
+  .copy strong { display:block; font-size:13px; color:#355b8c; margin-bottom:7px; }
+  .code { font-family:var(--mono); font-size:.94em; }
+  .fix { background:#f0f7f4; border-left:3px solid #5f9a7e; padding:13px 16px; margin:16px 0; border-radius:0 7px 7px 0; }
+  .fix h3 { font-size:14px; color:#265943; margin-bottom:3px; }
+  details { border:1px solid var(--line); border-radius:7px; padding:9px 14px; }
+  summary { font-weight:600; }
+  summary small { color:var(--muted); font-weight:400; padding-left:8px; }
+  details ul { margin:8px 0 3px; padding-left:20px; }
+  footer { margin-top:15px; gap:8px; }
+  .secondary { background:white; border:1px solid #ccd6e1; border-radius:6px; font-size:13px; padding:5px 12px; }
+  .secondary:hover,.toggle:hover { background:#f1f5fa; }
+  dialog { width:min(580px,calc(100% - 32px)); border:1px solid var(--line); border-radius:12px; padding:24px; color:var(--ink); box-shadow:0 16px 60px #10264233; }
+  dialog::backdrop { background:#15263965; }
+  dialog p { white-space:pre-line; margin:12px 0 18px; overflow-wrap:anywhere; }
+  @media(max-width:850px) { .head { flex-wrap:wrap; gap:14px; } .pair { grid-template-columns:1fr; } }
+  @media(max-width:600px) { main { padding:16px 12px; } .crumb { margin-bottom:14px; } .head,.body { padding:16px; } .actions { width:100%; justify-content:space-between; } }
+</style>
+<main>
+  <div class="crumb">审查任务 <span>/</span> #2674 <span>/</span> client/ljdw-client-internal · MR !470</div>
+  <h1>质量问题 <span class="count">1</span></h1>
+  <article aria-labelledby="finding">
+    <header class="head">
+      <div class="identity">
+        <div class="meta"><span class="risk">中风险</span>关键测试覆盖</div>
+        <h2 id="finding">补充服务商快照批量切片与完成边界的关键测试</h2>
+        <p class="path">src/main/java/com/swd/ljdw/client/service/push/impl/OperationPushPrepareServiceImpl.java:83</p>
+      </div>
+      <div class="actions">
+        <!-- Codex icon from @lobehub/icons-static-svg, icons/codex-color.svg -->
+        <button type="button" class="cta" data-preview="codex"><img src="data:image/svg+xml,%3Csvg%20height%3D%221em%22%20style%3D%22flex%3Anone%3Bline-height%3A1%22%20viewBox%3D%220%200%2024%2024%22%20width%3D%221em%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Ctitle%3ECodex%3C%2Ftitle%3E%3Cpath%20d%3D%22M19.503%200H4.496A4.496%204.496%200%20000%204.496v15.007A4.496%204.496%200%20004.496%2024h15.007A4.496%204.496%200%200024%2019.503V4.496A4.496%204.496%200%200019.503%200z%22%20fill%3D%22%23fff%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M9.064%203.344a4.578%204.578%200%20012.285-.312c1%20.115%201.891.54%202.673%201.275.01.01.024.017.037.021a.09.09%200%2000.043%200%204.55%204.55%200%20013.046.275l.047.022.116.057a4.581%204.581%200%20012.188%202.399c.209.51.313%201.041.315%201.595a4.24%204.24%200%2001-.134%201.223.123.123%200%2000.03.115c.594.607.988%201.33%201.183%202.17.289%201.425-.007%202.71-.887%203.854l-.136.166a4.548%204.548%200%2001-2.201%201.388.123.123%200%2000-.081.076c-.191.551-.383%201.023-.74%201.494-.9%201.187-2.222%201.846-3.711%201.838-1.187-.006-2.239-.44-3.157-1.302a.107.107%200%2000-.105-.024c-.388.125-.78.143-1.204.138a4.441%204.441%200%2001-1.945-.466%204.544%204.544%200%2001-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.81%205.81%200%2001-.37-.961%204.582%204.582%200%2001-.014-2.298.124.124%200%2000.006-.056.085.085%200%2000-.027-.048%204.467%204.467%200%2001-1.034-1.651%203.896%203.896%200%2001-.251-1.192%205.189%205.189%200%2001.141-1.6c.337-1.112.982-1.985%201.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098.098%200%2000.065-.066%204.51%204.51%200%2001.829-1.615%204.535%204.535%200%20011.837-1.388zm3.482%2010.565a.637.637%200%20000%201.272h3.636a.637.637%200%20100-1.272h-3.636zM8.462%209.23a.637.637%200%2000-1.106.631l1.272%202.224-1.266%202.136a.636.636%200%20101.095.649l1.454-2.455a.636.636%200%2000.005-.64L8.462%209.23z%22%20fill%3D%22url(%23lobe-icons-codex-_R_0_)%22%3E%3C%2Fpath%3E%3Cdefs%3E%3ClinearGradient%20gradientUnits%3D%22userSpaceOnUse%22%20id%3D%22lobe-icons-codex-_R_0_%22%20x1%3D%2212%22%20x2%3D%2212%22%20y1%3D%223%22%20y2%3D%2221%22%3E%3Cstop%20stop-color%3D%22%23B1A7FF%22%3E%3C%2Fstop%3E%3Cstop%20offset%3D%22.5%22%20stop-color%3D%22%237A9DFF%22%3E%3C%2Fstop%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%233941FF%22%3E%3C%2Fstop%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3C%2Fsvg%3E" alt="">在 Codex 中评估</button>
+        <button type="button" class="toggle" aria-controls="detail" aria-expanded="true" aria-label="收起问题详情" title="收起问题详情"></button>
+      </div>
+    </header>
+    <div class="body" id="detail">
+      <div class="pair">
+        <section class="panel"><h3>变更片段</h3><div class="scroll" tabindex="0" aria-label="变更片段，可横向滚动"><pre><code><span class="line"><span class="ln">81 +</span><span class="kw">if</span> (OperationPushAudienceServiceImpl.PROVIDER.equals(task.getTargetCode())) {</span><span class="line"><span class="ln">82 +</span>    <span class="kw">if</span> (pageSize &lt;= 0) throw new IllegalStateException("准备快照分页大小必须大于0");</span><span class="line anchor"><span class="ln">83 +</span>    providerRows = audienceService.<span class="fn">page</span>(task, cursor, Math.multiplyExact(pageSize, maxBatches));</span><span class="line"><span class="ln">84 +</span>}</span><span class="line"><span class="ln">85 +</span><span class="kw">for</span> (int batch = 0; batch &lt; maxBatches; batch++) {</span><span class="line"><span class="ln">86 +</span>    int offset = batch * pageSize;</span><span class="line"><span class="ln">87 +</span>    List&lt;OperationPushModels.TargetUserRow&gt; rows = providerRows == null ? audienceService.page(task, cursor, pageSize)</span><span class="line"><span class="ln">88 +</span>        : providerRows.<span class="fn">subList</span>(offset, Math.min(offset + pageSize, providerRows.size()));</span></code></pre></div></section>
+        <section class="panel"><h3>问题定位与风险说明</h3><div class="copy"><strong>已核验位置 · 变更后第 83 行</strong><p>服务商准备流程改为一次取多批后切片，收件人快照的游标与结束判断随之变化。现有测试仅校验控制器操作人，未覆盖零用户、尾批不足一页、恰好满批及提交失败后续跑。</p><p style="margin-top:8px">这些路径缺少自动验证。当前代码尚未证实存在短页切片越界。</p></div></section>
+      </div>
+      <section class="fix"><h3>修复建议</h3>补充准备服务测试，覆盖空集、满页前后、恰好填满整轮，以及第二批提交失败后续跑。逐批核对收件人、持久化游标和 <span class="code">finish</span> 的调用时机。</section>
+      <details><summary>上下文与判断依据 <small>上下文充分</small></summary><ul><li>准备流程第 81–98 行包含分批切片、游标提交与完成判断。</li><li>现有控制器测试只验证创建草稿时的操作人来源。</li></ul></details>
+      <footer aria-label="其他问题操作"><button class="secondary" data-preview="diff">完整 Diff</button><button class="secondary" data-preview="fix">生成修复预览</button><button class="secondary" data-preview="feedback">标记误报</button></footer>
+    </div>
+  </article>
+</main>
+<dialog aria-labelledby="dialog-title"><h2 id="dialog-title"></h2><p id="dialog-body"></p><form method="dialog"><button class="secondary">关闭</button></form></dialog>
+<script>
+  const toggle = document.querySelector('.toggle');
+  const detail = document.getElementById('detail');
+  toggle.addEventListener('click', () => {
+    detail.hidden = !detail.hidden;
+    const label = detail.hidden ? '展开问题详情' : '收起问题详情';
+    toggle.setAttribute('aria-expanded', String(!detail.hidden));
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+  });
+  const previews = {
+    codex: ['在 Codex 中评估 · 交接预览', '项目　client/ljdw-client-internal\nMR　!470 · feat/push-target-refinement → master\n原审查提交　982912ca\n\n核验快照批量切片的测试缺口，按证据判断是否回写。若仍需修复，询问是否在源分支补齐测试。\n\n正式页面将任务交给本地 Codex。本原型仅展示交接内容。'],
+    diff: ['完整 Diff', '正式页面从此处查看完整差异。本稿展示第 81–88 行的变更片段。'],
+    fix: ['生成修复预览', '正式页面从此处为当前 Finding 生成修复预览。'],
+    feedback: ['标记误报', '正式页面从此处为当前 Finding 提交人工反馈。']
+  };
+  const dialog = document.querySelector('dialog');
+  document.querySelectorAll('[data-preview]').forEach(button => {
+    button.addEventListener('click', () => {
+      const [title, body] = previews[button.dataset.preview];
+      document.getElementById('dialog-title').textContent = title;
+      document.getElementById('dialog-body').textContent = body;
+      dialog.showModal();
+    });
+  });
+</script>
+</html>

@@ -2,6 +2,7 @@ import json
 import logging
 from datetime import datetime
 from typing import Any, TypedDict
+from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import and_, case, func, inspect, or_, select, text
 from sqlalchemy.orm import Session
@@ -293,6 +294,24 @@ def list_review_tasks(
     return page_response(items, page_no, page_size, total)
 
 
+def assessment_origin(value: str | None) -> str | None:
+    """Project web URLs may include credentials. Only publish the repository address."""
+    if not value:
+        return None
+    try:
+        remote = urlsplit(value)
+        if remote.scheme in {"http", "https", "ssh"} and remote.hostname:
+            host = remote.netloc.rsplit("@", 1)[-1]
+            if remote.scheme == "ssh" and remote.username == "git":
+                host = "git@" + host
+            return urlunsplit((remote.scheme, host, remote.path, "", ""))
+    except ValueError:
+        return None
+    if value.startswith("git@") and ":" in value and not any(c in value for c in "?# "):
+        return value
+    return None
+
+
 def get_review_task_detail(db: Session, task_id: int) -> dict:
     ensure_review_task_status_schema(db)
     ensure_project_config_schema(db)
@@ -319,6 +338,7 @@ def get_review_task_detail(db: Session, task_id: int) -> dict:
     raw_payload = mr_event.raw_payload if mr_event else (push_event.raw_payload if push_event else None)
     mr_id = mr_event.mr_id if mr_event else task.external_source_id
     return {
+        "localAssessment": {"originUrl": assessment_origin(project.repository_url)},
         "id": task.id,
         "projectId": task.project_id,
         "projectName": project.name,

@@ -946,7 +946,20 @@ CALLEE_CONTEXT / RELATED_FILE / DB_SCHEMA_CONTEXT / CONFIG_CONTEXT /
 PROJECT_POLICY_CONTEXT / TEST_RESULT_CONTEXT / OTHER
 ```
 
+#### 8.1.1 本地 Codex 评估
+
+任务详情的 `localAssessment.originUrl` 提供可公开的仓库地址；缺少该对象时客户端不提供交接入口。两种请求共用 `/api/review-tasks/{taskId}/local-assessment`。
+
+| 请求 | 字段与结果 |
+|---|---|
+| GET | 查询参数 `reviewKey`、`executionId`、`headSha`、`itemFingerprint` 必填。返回所选正式 Finding、原提交范围、仓库及分支、判定说明、反馈查询地址和 POST JSON 示例。 |
+| POST | JSON 带以上四项，另传 `feedbackType`（`FALSE_POSITIVE` 或 `LEVEL_TOO_HIGH`）、`reasonText`（1～4000 字），可选 `reasonType` 沿用反馈枚举。成功回执包含 `id/status/feedbackType/reasonText/created/executionId`。相同标签复用原记录；不同标签返回 409 和原记录摘要。 |
+
+任务已重跑、版本变化或指纹无法唯一定位时返回 409；查阅者须从任务详情重新选择。批量交接使用同一版本的 `code-quality-results` 取得选中项的指纹，再逐条使用上述 GET/POST。Finding 的 feedback.markingSource 与记忆库列表采用相同的 CODEX / MANUAL 语义。人工编辑使用原反馈接口。详见 [89 号计划](89-local-codex-finding-assessment-plan.md)。
+
 ### 8.2 反馈池
+
+记忆库管理列表 `GET /api/review-memory/feedbacks` 返回 AI Finding 的误报和等级过高反馈。每行包含 `feedbackType`（`FALSE_POSITIVE`、`LEVEL_TOO_HIGH`）和 `markingSource`（`CODEX`、`MANUAL`）。按 `projectId`、`status` 和 `keyword`（原结论或原因）组合查询后分页，兼容已有 `targetType` 查询参数。等级过高使用项目反馈详情查看；案例确认仍限符合条件的完整误报。
 
 ```http
 GET /api/risk-feedback

@@ -1,5 +1,18 @@
 export const releaseNotes = [
   {
+    id: '2026-12-05-local-codex-finding-assessment',
+    version: 'v1.6.2',
+    releaseDate: '2026-12-05',
+    title: '审查问题支持在本地 Codex 中单条或批量评估',
+    summary: '在任务详情点击「在 Codex 中评估」，即可把项目、分支和原审查提交带入本地会话。也可勾选同一审查版本的多个问题，一次交给 Codex 逐条核验。',
+    highlights: [
+      '发送预填任务后，Codex 会对照原提交和当前工作区核验风险。若仍需修复，会说明建议修改的内容和分支，询问是否执行。',
+      '判定为「误报」或「等级过高」时，Codex 可按问题回写理由。已有反馈会保留，任务重跑后旧版本链接会被拒绝。展开问题即可在「反馈结果」中查看结论、理由和打标来源。',
+      '记忆库「误报打标」可按关键词、项目和反馈状态查询两类反馈。列表区分 Codex 评估和手动打标，完整误报可继续整理为案例。'
+    ],
+    tags: ['本地 Codex', '批量评估', '误报打标']
+  },
+  {
     id: '2026-12-02-project-review-and-agent-workflow',
     version: 'v1.6.1',
     releaseDate: '2026-12-02',

@@ -588,7 +588,6 @@ export default function ReviewMemoryPage() {
           <Tabs aria-label="案例与打标视图" activeKey={caseTab}
             items={[{ key: 'feedbacks', label: '误报打标' }, { key: 'saved', label: '已沉淀案例' }]}
             onChange={changeCaseTab} />
-          {feedbackView && <Paragraph type="secondary" className="memory-case-hint">在任务详情标记误报，整理确认后加入原项目记忆。</Paragraph>}
           {feedbackView ? <MemoryFeedbackList key={`global-${projectId}`} globalView projectId={projectId} refresh={refresh}
             projectOptions={projectOptions} projectLoading={projectLoading} onProjectSearch={setProjectSearch} projectLabel={projectLabel}
             onOpen={(feedbackId, actualProjectId) => openDrawer({ mode: 'feedback', feedbackId, projectId: String(actualProjectId) })} /> : sourceList}

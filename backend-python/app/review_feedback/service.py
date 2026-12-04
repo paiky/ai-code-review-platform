@@ -96,7 +96,7 @@ def require_writable_feedback(source_type: str) -> None:
 
 
 def create_or_update_feedback(db: Session, task_id: int, request: dict[str, Any]) -> dict[str, Any]:
-    task = db.get(ReviewTask, task_id)
+    task = db.get(ReviewTask, task_id, with_for_update=True)
     if task is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Review task not found: {task_id}", 404)
 

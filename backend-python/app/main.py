@@ -33,6 +33,7 @@ from app.project_review_policy.api import project_policy_project_router
 from app.project_review_policy.api import project_policy_router
 from app.review_feedback.api import feedback_pool_router
 from app.review_feedback.api import task_feedback_router
+from app.review_feedback.local_assessment import router as local_assessment_router
 from app.review_memory.api import router as review_memory_router
 from app.review_memory.api import shared_router as shared_memory_router
 from app.review_memory.api import management_router as memory_management_router
@@ -130,6 +131,7 @@ def create_app() -> FastAPI:
     app.include_router(review_task_router)
     app.include_router(auto_fix_router)
     app.include_router(task_feedback_router)
+    app.include_router(local_assessment_router)
     app.include_router(feedback_pool_router)
     app.include_router(review_memory_router)
     app.include_router(shared_memory_router)

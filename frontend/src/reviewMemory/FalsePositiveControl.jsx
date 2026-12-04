@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Alert, Button, Checkbox, Form, Input, message, Modal, Select, Tag, Typography } from 'antd';
+import { Alert, Button, Checkbox, Form, Input, message, Modal, Select, Typography } from 'antd';
 import { fetchApi } from '../api.js';
 import { registerSettingsNavigationGuard } from '../settingsNavigation.js';
 import { saveFindingFeedback, withdrawFeedback } from './api.js';
-import { FEEDBACK_STATUS_OPTIONS, MISSING_CONTEXT_TYPE_OPTIONS, REVIEW_FEEDBACK_REASON_OPTIONS, feedbackError } from './feedbackModel.js';
-import { labelFor } from './model.js';
+import { MISSING_CONTEXT_TYPE_OPTIONS, REVIEW_FEEDBACK_REASON_OPTIONS, feedbackError } from './feedbackModel.js';
 import MemoryFeedbackDrawer from './MemoryFeedbackDrawer.jsx';
 
 export default function FalsePositiveControl({ projectId, taskId, review, finding, findingTitle, findingLocation, findingIndex, onRefresh }) {
@@ -76,6 +75,10 @@ export default function FalsePositiveControl({ projectId, taskId, review, findin
       const rows = await fetchApi(`/api/review-tasks/${taskId}/feedback`);
       if (!opened.current || sequence !== openSequence.current) return;
       const current = rows.find((row) => row.sourceType === 'AI_FINDING' && row.itemFingerprint === finding.fingerprint) || null;
+      if (current && !feedback) {
+        setFeedback(current); discard(); onRefresh?.();
+        messageApi.info('该问题已有反馈，请查看反馈结果。'); return;
+      }
       setFeedback(current);
       setLoaded(true);
       setDraft({ reasonType: current?.reasonType || 'OTHER', reasonText: current?.reasonText || '',
@@ -122,10 +125,7 @@ export default function FalsePositiveControl({ projectId, taskId, review, findin
   return (
     <>
       {contextHolder}
-      <Button size="small" disabled={!projectId || !taskId || !finding.fingerprint || saving} onClick={open}>
-        {isFalsePositive ? '修改误报标记' : '标记误报'}
-      </Button>
-      {isFalsePositive && <Tag>误报 · {labelFor(FEEDBACK_STATUS_OPTIONS, feedback.status)}</Tag>}
+      {!feedback && <Button size="small" disabled={!projectId || !taskId || !finding.fingerprint || saving} onClick={open}>标记误报</Button>}
       {isFalsePositive && <Button size="small" disabled={saving} onClick={() => { opened.current = true; setCaseId(feedback.id); }}>整理 / 查看踩坑案例</Button>}
       {isFalsePositive && feedback.status !== 'IGNORED' && <Button size="small" danger loading={saving} onClick={withdraw}>撤回误报标记</Button>}
       <Modal title="标记误报" open={modalOpen} onCancel={() => requestLeave()} onOk={submit}

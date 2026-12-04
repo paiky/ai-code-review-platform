@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.project_integration.schemas import TargetType
 from app.review_feedback.models import ReviewItemFeedback as Feedback
+from app.review_feedback.repository import resolve_marking_source
 from app.review_memory.management import _reader
 from app.review_memory.models import ReviewMemorySource as Source, ReviewMemoryWriteback as Writeback
 from app.review_memory.schemas import (
@@ -19,7 +20,7 @@ from app.review_record.models import ReviewTask
 
 def list_feedbacks(db: Session, query: MemoryFeedbackManagementQuery) -> MemoryFeedbackManagementPage:
     query = MemoryFeedbackManagementQuery.model_validate(query.model_dump())
-    conditions = [Feedback.source_type == "AI_FINDING", Feedback.feedback_type == "FALSE_POSITIVE"]
+    conditions = [Feedback.source_type == "AI_FINDING", Feedback.feedback_type.in_(("FALSE_POSITIVE", "LEVEL_TOO_HIGH"))]
     if query.project_id is not None:
         conditions.append(Feedback.project_id == query.project_id)
     if query.target_type is not None:
@@ -40,7 +41,8 @@ def list_feedbacks(db: Session, query: MemoryFeedbackManagementQuery) -> MemoryF
         rows = reader.execute(
             select(
                 Feedback.id, Feedback.project_id, Feedback.task_id, Feedback.risk_title,
-                Feedback.risk_type, Feedback.reason_type,
+                Feedback.risk_type, Feedback.reason_type, Feedback.feedback_type, Feedback.marking_source,
+                Feedback.operator_name, Feedback.operator_username,
                 func.substr(Feedback.reason_text, 1, 1000).label("reason_text"),
                 Feedback.status, Feedback.created_at, ReviewTask.target_type,
             ).outerjoin(ReviewTask, task_match).where(*conditions)
@@ -63,6 +65,9 @@ def list_feedbacks(db: Session, query: MemoryFeedbackManagementQuery) -> MemoryF
         for row in rows:
             source, job = sources.get(row["id"]), jobs.get(row["id"])
             values = dict(row)
+            operator = values.pop("operator_name")
+            username = values.pop("operator_username")
+            values["marking_source"] = resolve_marking_source(values["marking_source"], operator, username)
             if values["target_type"] not in get_args(TargetType):
                 values["target_type"] = None
             items.append(MemoryFeedbackManagementItem(
