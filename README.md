@@ -11,9 +11,8 @@
 
 ## 代码目录
 
-- `backend-python/`：当前主后端，Python 3.12+ / FastAPI。
+- `backend-python/`：后端，Python 3.12+ / FastAPI。
 - `frontend/`：React 前端，当前以 Ant Design 为主，并逐步使用 Material Design 3 / MUI。
-- `backend/`：已停止维护的 Java 历史后端，仅在明确需要对照旧行为时读取。
 - `docs/`：设计、API、schema、路线和操作文档。
 - `examples/`：Webhook、manual review 和生产验证示例。
 - `scripts/`：本地启动、测试、构建、迁移和部署打包脚本。

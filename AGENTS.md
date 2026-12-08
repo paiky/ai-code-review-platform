@@ -17,8 +17,7 @@ AI代码质量审查平台
 
 ## Architecture and engineering constraints
 
-- Active backend：Python FastAPI（`backend-python/`），运行时 Python 3.12+。
-- Legacy backend：Java Spring Boot（`backend/`）只作历史参考；除非用户明确要求，不新增实现、测试或编译验证。
+- Backend：Python FastAPI（`backend-python/`），运行时 Python 3.12+。
 - Frontend：React + Ant Design（`frontend/`）。
 - Database：MySQL。Redis 运行时依赖按功能可选；MQ 重点是变更分析和抽象，不默认引入重型运行基础设施。
 - 数据库兼容：现有部署包含 MySQL 5.7，新增或修改 SQL 默认保留 5.7 兼容；使用窗口函数、CTE、`SKIP LOCKED`
