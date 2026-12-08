@@ -265,6 +265,7 @@ def enqueue_agent_review(
     dispatch_attempt_id = f"agent-dispatch-{task.id}-{uuid4().hex}"
     mark_review_failed = not bool((completion_context or {}).get("autoNotification"))
     version_files = None
+    excluded_rename_paths = set()
     if local_git:
         base_sha, head_sha = task.before_sha, task.after_sha
         worktree = _prepare_agent_worktree_with_progress(
@@ -274,7 +275,7 @@ def enqueue_agent_review(
         )
         if (task.before_sha, task.after_sha) != (base_sha, head_sha):
             raise AppError("REVIEW_VERSION_CHANGED", "准备工作树期间 MR 提交已变化，请重新执行审阅", 409)
-        files = _frozen_mr_files(task, project, worktree, request)
+        files, excluded_rename_paths = _frozen_mr_files(task, project, worktree, request)
         if files is not request.get("changedFileDetails"):
             version_files = files
             request = {**request, "changedFiles": [file["path"] for file in files], "changedFileDetails": files,
@@ -286,7 +287,7 @@ def enqueue_agent_review(
         raise AppError("VALIDATION_ERROR", "Agent Review requires changedFiles", 400)
     changed_files, excluded_files = _partition_review_paths(
         requested_files,
-        forced_excluded=_changed_files_with_sensitive_aliases(request),
+        forced_excluded=excluded_rename_paths | _changed_files_with_sensitive_aliases(request),
     )
     if not changed_files:
         raise AppError(
@@ -2082,7 +2083,7 @@ def _worktree_git_dir_relative(worktree: Path, root: Path) -> str | None:
         return None
 
 
-def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request: dict) -> list[dict]:
+def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request: dict) -> tuple[list[dict], set[str]]:
     # Compare only names here. The Worker reads the patch bodies, from the same two object IDs.
     try:
         output = subprocess.run(
@@ -2093,10 +2094,15 @@ def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request
         ).stdout.decode("utf-8")
         fields = iter(output.removesuffix("\0").split("\0") if output else [])
         frozen = {}
+        added, deleted = set(), set()
         for status in fields:
             old_path = next(fields)
             path = next(fields) if status.startswith("R") else old_path
             frozen[path] = old_path
+            if status == "A":
+                added.add(path)
+            elif status == "D":
+                deleted.add(path)
     except (OSError, UnicodeError, StopIteration, subprocess.SubprocessError) as exception:
         raise AppError("REVIEW_VERSION_UNAVAILABLE", "无法读取 MR 固定提交的文件清单", 409) from exception
 
@@ -2106,13 +2112,38 @@ def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request
 
     supplied = request.get("changedFileDetails") or []
     if matches(supplied) and set(_changed_file_paths(request)) == frozen.keys():
-        return supplied
+        return supplied, set()
     files = gitlab_client.list_merge_request_version_diffs(
         project.git_project_id, task.external_source_id, task.before_sha, task.after_sha, require_complete=True,
     )
-    if not matches(files):
+    if matches(files):
+        return files, set()
+
+    by_path = {file["path"]: file for file in files}
+    if len(by_path) != len(files):
         raise AppError("REVIEW_VERSION_UNAVAILABLE", "MR 文件清单与固定提交不一致", 409)
-    return files
+    excluded = set()
+    # GitLab paired a rename that the Worker's Git will read as separate patches.
+    for file in files:
+        old, new = file.get("oldPath"), file["path"]
+        if file.get("renamedFile") and old in deleted and new in added and old not in by_path:
+            allowed_paths, denied_paths = _partition_review_paths([old, new])
+            if denied_paths:
+                excluded.update(allowed_paths)
+                excluded.update(denied_paths)
+            by_path[old] = {"path": old, "oldPath": old, "deletedFile": True}
+            by_path[new] = {"path": new, "oldPath": new, "newFile": True}
+
+    # Git paired a rename that GitLab recorded as separate patches.
+    for new, old in frozen.items():
+        if new != old and by_path.get(old, {}).get("deletedFile") and by_path.get(new, {}).get("newFile"):
+            del by_path[old]
+            by_path[new] = {"path": new, "oldPath": old, "renamedFile": True}
+
+    aligned = list(by_path.values())
+    if not matches(aligned):
+        raise AppError("REVIEW_VERSION_UNAVAILABLE", "MR 文件清单与固定提交不一致", 409)
+    return aligned, excluded
 
 
 def _prepare_fixed_retry_diff(
