@@ -457,7 +457,7 @@ class OpenAIResponsesAgentRunner:
                 status = exception.status_code if isinstance(exception, ResponsesTransportError) else None
                 if retryable_transport_status(status) and attempts < self.config.max_retries:
                     attempts += 1
-                    delay = 0.1 * (2 ** (attempts - 1))
+                    delay = 1.0
                     if deadline - self.clock() <= delay:
                         raise ResponsesAgentError("AGENT_TIMEOUT", http_status=status) from exception
                     self.sleeper(delay)

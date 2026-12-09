@@ -280,6 +280,8 @@ def _format_code_quality_summary(task_id: int, result: dict | None) -> str:
     if result.get("status") != "SUCCESS":
         status = str(result.get("status") or "").upper()
         status_label = _review_status_label(status)
+        if status == "PARTIAL":
+            return _format_partial_review_summary(result, status_label)
         reason = _review_failure_reason(result)
         message = f"- 代码质量 Review {status_label}。"
         if reason:
@@ -303,6 +305,50 @@ def _format_code_quality_summary(task_id: int, result: dict | None) -> str:
     other = [item for item in indexed_findings if not _severity_in(item[1], *grouped_levels)]
     _append_finding_section(sections, task_id, review_key, "建议关注", other)
     return "\n\n".join(sections) if sections else "- 未发现需要修复的问题。"
+
+
+def _format_partial_review_summary(result: dict, status_label: str) -> str:
+    agent_summary = result.get("agentRunSummary") or {}
+    coverage = agent_summary.get("coverage") if isinstance(agent_summary, dict) else None
+    if not isinstance(coverage, dict):
+        return f"- 代码质量 Review {status_label}，请查看详情。"
+
+    reviewed_count = coverage.get("reviewedFileCount", 0)
+    required_count = coverage.get("requiredFileCount", 0)
+    missing_count = coverage.get("missingFileCount", 0)
+    message = (
+        f"- 代码质量 Review {status_label}，已审查 {reviewed_count}/{required_count} 个文件。"
+    )
+
+    missing_files = coverage.get("missingFiles")
+    if isinstance(missing_files, list) and missing_files:
+        paths = [
+            str(item.get("filePath"))
+            for item in missing_files[:3]
+            if isinstance(item, dict) and item.get("filePath")
+        ]
+        if paths:
+            remaining_count = max(missing_count - len(paths), 0)
+            omitted_count = coverage.get("missingFilesOmittedCount", 0)
+            remaining_count = max(remaining_count, omitted_count)
+            path_summary = "、".join(paths)
+            if remaining_count:
+                path_summary += f" 等（另有 {remaining_count} 个）"
+            message += f"\n- 未完成文件：{path_summary}。"
+    elif missing_count:
+        message += f"\n- 另有 {missing_count} 个文件未完成审查。"
+
+    reasons = {
+        str(item.get("reason") or "").upper()
+        for item in missing_files or []
+        if isinstance(item, dict) and item.get("reason")
+    }
+    if "AGENT_CUSTOM_RATE_LIMITED" in reasons:
+        message += "\n- 原因：AI Provider 请求触发速率限制。"
+    elif reasons:
+        message += "\n- 原因：部分审查组未能完成。"
+    message += "\n- 请查看详情。"
+    return message
 
 
 def _append_finding_section(

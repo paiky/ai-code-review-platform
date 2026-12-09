@@ -368,10 +368,7 @@ class AnthropicMessagesAgentRunner:
                 status = exception.status_code if isinstance(exception, AnthropicMessagesTransportError) else None
                 if retryable_transport_status(status) and attempts < self.config.max_retries:
                     attempts += 1
-                    delay = min(
-                        0.1 * (2 ** (attempts - 1)),
-                        max(deadline - self.clock(), 0.0),
-                    )
+                    delay = min(1.0, max(deadline - self.clock(), 0.0))
                     if delay <= 0:
                         raise AnthropicMessagesAgentError("AGENT_TIMEOUT") from exception
                     self.sleeper(delay)
