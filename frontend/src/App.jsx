@@ -10461,15 +10461,11 @@ function HelpPage() {
             <Paragraph>进入平台：</Paragraph>
             <HelpCodeBlock>设置 -&gt; 项目配置</HelpCodeBlock>
             <Paragraph>
-              在机器人库中保存上一步复制的 Webhook URL 并启用机器人，再为需要接收通知的项目选择对应机器人。
-              平台只按项目配置发送通知；项目未关联可用机器人时，本次通知会记录为跳过。
+              平台收到 GitLab Webhook 后会按 GitLab 项目 ID 自动创建项目记录。打开项目配置并找到对应项目，选择 AI Review Profile，
+              按需开启记忆库、MR 自动 Review 和 Push 自动 Review，并关联需要接收通知的钉钉机器人。
             </Paragraph>
-            <HelpImage
-              src="https://seeworld-internal-gn.oss-cn-beijing.aliyuncs.com/images/temp/screenshot_2026-05-27_11-10-57.png"
-              alt="平台项目与钉钉机器人配置示例"
-            />
             <Paragraph>
-              首次收到 GitLab Webhook 后，平台自动创建项目并绑定文件审查模板。可在项目配置中修改 AI Review Profile、触发策略和通知机器人。审查时按每个变更文件的路径选择检查清单。
+              钉钉机器人可在“钉钉机器人库”中新增、启用和测试。保存项目配置后，平台按项目的触发开关执行审查，完成后通知已关联的钉钉群。
             </Paragraph>
           </div>
         </section>
