@@ -8810,7 +8810,11 @@ function TemplateConfig() {
         { key: 'concurrency', label: '并发组数', unit: '组', min: 1, max: Number.MAX_SAFE_INTEGER,
           description: '同时并行审查的变更分组数量。' },
         { key: 'maxPasses', label: '每组最多遍数', unit: '遍', min: 1, max: 3,
-          description: '单组尚未收敛时，最多执行的审查遍数。' }
+          description: '单组尚未收敛时，最多执行的审查遍数。' },
+        { key: 'maxRetries', label: '单次请求最大重试次数', unit: '次', min: 0, max: 5,
+          description: '每个模型请求失败后最多额外尝试的次数。' },
+        { key: 'retryWaitSeconds', label: '请求重试等待时间', unit: '秒', min: 0, max: 60,
+          description: '模型请求失败后，每次重试前等待的时间。' }
       ]
     },
     {

@@ -464,6 +464,10 @@ def run_grouped_review(
                 "maxPasses": max_passes,
                 "plannedAtMs": planned_at_ms,
                 **({"maxTurns": runner.config.max_turns} if unified else {}),
+                **({
+                    "maxRetries": options.maxRetries,
+                    "retryWaitSeconds": options.retryWaitSeconds,
+                } if unified else {}),
                 **({("localGitFileCount" if local_git else "restoredFileCount"): restored,
                     "missingFileCount": len(missing)} if fixed_mr_diff is not None else {}),
                 "groups": [dict(group) for group in group_progress],

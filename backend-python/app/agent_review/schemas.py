@@ -59,6 +59,8 @@ class GroupedReviewSettings(BaseModel):
     )
     maxTokens: int = Field(default=0, ge=0, le=9_007_199_254_740_991)
     timeoutMinutesPerPass: int = Field(default=15, ge=0, le=1440)
+    maxRetries: int = Field(default=1, ge=0, le=5)
+    retryWaitSeconds: int = Field(default=1, ge=0, le=60)
 
 
 class ContextReviewSettings(BaseModel):
@@ -69,6 +71,8 @@ class ContextReviewSettings(BaseModel):
     maxTurns: int = GroupedReviewSettings.model_fields["maxTurns"]
     contextSoftLimit: Literal[-1] | Annotated[int, Field(ge=1, lt=200_000)] = -1
     timeoutMinutesPerPass: Literal[-1] | Annotated[int, Field(ge=1, le=1440)] = 15
+    maxRetries: int = GroupedReviewSettings.model_fields["maxRetries"]
+    retryWaitSeconds: int = GroupedReviewSettings.model_fields["retryWaitSeconds"]
 
 
 AGENT_CONVERSATION_INPUT = "AGENT_CONVERSATION_INPUT"

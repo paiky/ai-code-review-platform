@@ -127,10 +127,15 @@ class ChatCompletionsRunnerConfig:
     converge_at_calls: int = DEFAULT_AGENT_BUDGETS["convergeAtCalls"]
     submit_by_turn: int = DEFAULT_AGENT_BUDGETS["submitByTurn"]
     max_retries: int = 2
+    retry_wait_seconds: int = 1
 
     def __post_init__(self) -> None:
         validate_agent_budgets(self.effective_budgets())
-        if not self.model.strip() or not 0 <= self.max_retries <= 3:
+        if (
+            not self.model.strip()
+            or not 0 <= self.max_retries <= 5
+            or not 0 <= self.retry_wait_seconds <= 60
+        ):
             raise ChatCompletionsAgentError("AGENT_CUSTOM_CONFIG_INCOMPLETE")
 
     @classmethod
@@ -139,7 +144,8 @@ class ChatCompletionsRunnerConfig:
         budgets: Mapping[str, int],
         *,
         model: str = "synthetic-chat-model",
-        max_retries: int = 2,
+        max_retries: int | None = None,
+        retry_wait_seconds: int | None = None,
     ) -> ChatCompletionsRunnerConfig:
         validated = validate_agent_budgets(dict(budgets))
         return cls(
@@ -152,7 +158,8 @@ class ChatCompletionsRunnerConfig:
             max_evidence_calls=validated["maxEvidenceCalls"],
             converge_at_calls=validated["convergeAtCalls"],
             submit_by_turn=validated["submitByTurn"],
-            max_retries=min(max(int(max_retries), 0), 3),
+            max_retries=2 if max_retries is None else max_retries,
+            retry_wait_seconds=1 if retry_wait_seconds is None else retry_wait_seconds,
         )
 
     def effective_budgets(self) -> dict[str, int]:
@@ -442,7 +449,7 @@ class OpenAIChatCompletionsAgentRunner:
                 status = exception.status_code if isinstance(exception, ChatCompletionsTransportError) else None
                 if retryable_transport_status(status) and attempts < self.config.max_retries:
                     attempts += 1
-                    delay = min(1.0, max(deadline - self.clock(), 0.0))
+                    delay = min(self.config.retry_wait_seconds, max(deadline - self.clock(), 0.0))
                     if delay <= 0:
                         raise ChatCompletionsAgentError("AGENT_TIMEOUT") from exception
                     self.sleeper(delay)

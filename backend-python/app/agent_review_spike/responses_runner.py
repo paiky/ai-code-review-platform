@@ -145,12 +145,13 @@ class ResponsesRunnerConfig:
     converge_at_calls: int = DEFAULT_AGENT_BUDGETS["convergeAtCalls"]
     submit_by_turn: int = DEFAULT_AGENT_BUDGETS["submitByTurn"]
     max_retries: int = 1
+    retry_wait_seconds: int = 1
 
     def __post_init__(self) -> None:
         validate_agent_budgets(self.effective_budgets())
         if not self.model.strip() or self.reasoning_effort not in {"low", "medium", "high"}:
             raise ResponsesAgentError("AGENT_CUSTOM_CONFIG_INCOMPLETE")
-        if not 0 <= self.max_retries <= 3:
+        if not 0 <= self.max_retries <= 5 or not 0 <= self.retry_wait_seconds <= 60:
             raise ResponsesAgentError("AGENT_CUSTOM_CONFIG_INCOMPLETE")
 
     @classmethod
@@ -160,7 +161,8 @@ class ResponsesRunnerConfig:
         *,
         model: str = "gpt-5.6-sol",
         reasoning_effort: str = "high",
-        max_retries: int = 1,
+        max_retries: int | None = None,
+        retry_wait_seconds: int | None = None,
     ) -> ResponsesRunnerConfig:
         validated = validate_agent_budgets(dict(budgets))
         if not model.strip() or reasoning_effort not in {"low", "medium", "high"}:
@@ -176,7 +178,8 @@ class ResponsesRunnerConfig:
             max_evidence_calls=validated["maxEvidenceCalls"],
             converge_at_calls=validated["convergeAtCalls"],
             submit_by_turn=validated["submitByTurn"],
-            max_retries=min(max(int(max_retries), 0), 3),
+            max_retries=1 if max_retries is None else max_retries,
+            retry_wait_seconds=1 if retry_wait_seconds is None else retry_wait_seconds,
         )
 
     def effective_budgets(self) -> dict[str, int]:
@@ -450,16 +453,33 @@ class OpenAIResponsesAgentRunner:
             try:
                 if conversation is not None:
                     conversation.record_request()
-                return self.transport.create(payload, min(request_timeout, max(remaining, 0.001)))
-            except ResponsesAgentError:
+                response = self.transport.create(payload, min(request_timeout, max(remaining, 0.001)))
+                _validate_response(response)
+                return response
+            except ResponsesAgentError as exception:
+                if (
+                    exception.code == "AGENT_RESPONSES_PROTOCOL_INVALID"
+                    and attempts < self.config.max_retries
+                ):
+                    attempts += 1
+                    delay = self.config.retry_wait_seconds
+                    if deadline - self.clock() <= delay:
+                        raise ResponsesAgentError("AGENT_TIMEOUT") from exception
+                    self.sleeper(delay)
+                    continue
                 raise
             except (ResponsesTransportError, httpx.TransportError, OSError) as exception:
                 status = exception.status_code if isinstance(exception, ResponsesTransportError) else None
-                if retryable_transport_status(status) and attempts < self.config.max_retries:
+                retryable_protocol_status = status in {400, 409, 422}
+                if (
+                    retryable_transport_status(status) or retryable_protocol_status
+                ) and attempts < self.config.max_retries:
                     attempts += 1
-                    delay = 1.0
+                    delay = self.config.retry_wait_seconds
                     if deadline - self.clock() <= delay:
-                        raise ResponsesAgentError("AGENT_TIMEOUT", http_status=status) from exception
+                        raise ResponsesAgentError(
+                            "AGENT_TIMEOUT", http_status=status
+                        ) from exception
                     self.sleeper(delay)
                     continue
                 raise ResponsesAgentError(_transport_error_code(status), http_status=status) from exception

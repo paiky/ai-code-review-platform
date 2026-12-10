@@ -109,7 +109,7 @@ $env:PYTHONPATH = Join-Path $PWD 'backend-python'
 
 - **改动量等级：大。** 涉及 Agent 设置接口、存储、两种 HTTP Runner、Worker 领取与设置页。
 - **目标与范围**　分组和各遍审查沿用任务选定的 Chat Completions 或 Responses Runtime。设置页用数字输入和开关管理分组启用、并发、最大遍数、单遍模型轮数、整任务 Token 软上限和组时间上限。默认单遍最多 100 轮，最迟提交回合从轮数减 3；单遍原有取证、工具和超时预算继续生效。
-- **契约**　沿用 Agent 设置 GET/PUT。新增 `groupedReview`，字段为 `enabled`、`concurrency`、`maxPasses`、`maxTurns`、`maxTokens` 和 `timeoutMinutesPerPass`。后两项用 0 表示关闭，默认分别为 0 和 15。默认启用分组，并发 8、最多 2 遍。保存设置影响新任务，已有部署环境变量作为首次配置及恢复默认值的来源。
+- **契约**　沿用 Agent 设置 GET/PUT。新增 `groupedReview`，字段为 `enabled`、`concurrency`、`maxPasses`、`maxTurns`、`maxTokens`、`timeoutMinutesPerPass`、`maxRetries` 和 `retryWaitSeconds`。`maxTokens` 用 0 表示关闭，单遍时间上限默认 15 分钟。请求重试次数默认 1、范围 0–5，重试等待默认 1 秒、范围 0–60 秒。保存设置影响新任务，已有部署环境变量作为首次配置及恢复默认值的来源。
 - **非目标**　新增其他协议的分组执行、接入 A3B 事实复核或改变历史整任务的预算。
 - **验收**　用替身验证 Responses 分组、跨组 diff 读取与组内 Finding、次审结果汇总、设定预算以及旧 Worker 继续领取原整任务。构建前端和 Worker 镜像。
 - **授权边界与停止点**　本地验收后交付。生产按既有发布流程验证，回退前收敛已入队的新版分组任务。
@@ -162,6 +162,14 @@ Open Code Review `d4f568f` 为每组分配一个并发槽位，在槽位内逐�
 - 在 `feat/unified-agent-review` 用隔离 SQLite 和两种协议的替身走通入队、领取、Worker 执行与正式结果回传。验证单文件无头 diff、关闭拆分、分页、缺失部分 diff、小变更合组、规则目录变化和未生成文件规则。默认预算为 100 回合及第 97 回合提交。复核只处理本遍新增项，有效反证正常落库，缺 diff 的 Finding 保留并记录跳过。重复完成只保留一份卡片。旧 Worker 继续领取旧任务，新任务要求新版能力。
 - 两种协议均跑通 9 组、峰值 8 槽、跨组取证、加审、取消及 Token 上限。74 的分组合成验收、Ruff、前端构建和 Worker 镜像构建通过。
 - 隔离浏览器验证 Responses 界面显示一套预算，关闭拆分后保存并刷新能回显，恢复默认后回到 100 回合。切换旧 Runtime 仍可看到其已保存的整任务回合与提交阈值。真实 Provider 的完成率、耗时及 Token 对照待生产样本验收。未运行单元测试。
+
+### 6.4 模型请求重试预算
+
+- **改动量等级：中。** 扩展现有 Agent 设置 DTO 和任务预算快照，调整三种模型协议的请求重试行为及设置页。
+- **目标与范围。** 在统一 Agent 执行预算中增加单次模型请求的最大额外重试次数和重试等待秒数。Responses 对 `AGENT_RESPONSES_PROTOCOL_INVALID` 与既有可重试传输错误使用该配置。旧任务快照缺少新字段时沿用协议原有重试次数，等待时间按 1 秒处理。
+- **非目标。** 改变组级遍数、Worker 接管策略、其他业务错误的重试范围，或自动读取 Provider 的 `Retry-After`。
+- **验收。** 静态核验配置读写、任务快照和 Worker Runner 构造路径；确认 Responses 协议结构错误和传输错误受配置控制，其他错误保持原判定。
+- **授权边界与停止点。** 完成本地实现及静态核验后交付，真实 Provider 验收由用户安排。
 ## 7. 统一审查预算与上下文收敛
 
 本节是新版设置和执行口径。第 6 节记录上一版统一审查。

@@ -33,7 +33,8 @@ export const defaultAgentBudgetLimits = {
 
 const defaultGroupedReview = {
   concurrency: 8, maxPasses: 2, maxTurns: 100,
-  contextSoftLimit: -1, timeoutMinutesPerPass: 15
+  contextSoftLimit: -1, timeoutMinutesPerPass: 15,
+  maxRetries: 1, retryWaitSeconds: 1
 };
 
 export function normalizeGroupedReview(settings) {
@@ -48,10 +49,17 @@ export function validateGroupedReview(value) {
     ['maxPasses', '每组最多遍数', 1, 3],
     ['maxTurns', '每遍模型回合', 6, 100],
     ['contextSoftLimit', '上下文 Token 软上限', -1, 199999],
-    ['timeoutMinutesPerPass', '审查组每遍时间上限', -1, 1440]
+    ['timeoutMinutesPerPass', '审查组每遍时间上限', -1, 1440],
+    ['maxRetries', '单次请求最大重试次数', 0, 5],
+    ['retryWaitSeconds', '请求重试等待时间', 0, 60]
   ];
   for (const [key, label, min, max] of bounds) {
-    if (!Number.isSafeInteger(value[key]) || value[key] < min || value[key] > max || value[key] === 0) {
+    if (
+      !Number.isSafeInteger(value[key])
+      || value[key] < min
+      || value[key] > max
+      || (value[key] === 0 && min !== 0)
+    ) {
       const range = min === -1 ? `-1 或 1～${max}` : `${min}～${max}`;
       return `${label}必须输入 ${range} 范围内的整数`;
     }

@@ -2565,6 +2565,10 @@ def sanitize_group_progress(value: Any) -> dict[str, Any]:
         "concurrency": _non_negative(value.get("concurrency")),
         "maxPasses": _limited_non_negative(value.get("maxPasses"), 3),
         **({"maxTurns": max_turns} if type(max_turns) is int and 6 <= max_turns <= ABSOLUTE_MAX_TURNS else {}),
+        **({"maxRetries": value["maxRetries"]}
+           if type(value.get("maxRetries")) is int and 0 <= value["maxRetries"] <= 5 else {}),
+        **({"retryWaitSeconds": value["retryWaitSeconds"]}
+           if type(value.get("retryWaitSeconds")) is int and 0 <= value["retryWaitSeconds"] <= 60 else {}),
         **{key: _non_negative(value[key]) for key in ("localGitFileCount", "restoredFileCount", "missingFileCount")
            if key in value},
         **_safe_group_pass_metrics(value, ("plannedAtMs",)),

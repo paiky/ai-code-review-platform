@@ -344,6 +344,9 @@ def _run_job(
     try:
         worktree = _resolve_worktree(workspace_root, str(job.get("worktree") or ""))
         runtime = job.get("runtime") if isinstance(job.get("runtime"), dict) else {}
+        review_input = job.get("input") if isinstance(job.get("input"), dict) else {}
+        retry_settings = review_input.get("groupedReview")
+        retry_settings = retry_settings if isinstance(retry_settings, dict) else {}
         runtime_type = str(runtime.get("runtimeType") or DEFAULT_RUNTIME).upper()
         runner_type = str(runtime.get("runnerType") or "").upper()
         if runner_type == ANTHROPIC_MESSAGES_RUNNER:
@@ -357,6 +360,8 @@ def _run_job(
                 _anthropic_runner_config_from_budgets(
                     job.get("budgets"),
                     model=str(runtime.get("model") or "synthetic-anthropic-model"),
+                    max_retries=retry_settings.get("maxRetries"),
+                    retry_wait_seconds=retry_settings.get("retryWaitSeconds"),
                 ),
             ).run(
                 job.get("input") or {},
@@ -376,6 +381,8 @@ def _run_job(
                 _chat_runner_config_from_budgets(
                     job.get("budgets"),
                     model=str(runtime.get("model") or "synthetic-chat-model"),
+                    max_retries=retry_settings.get("maxRetries"),
+                    retry_wait_seconds=retry_settings.get("retryWaitSeconds"),
                 ),
             )
             summary = _run_openai_review(
@@ -395,6 +402,8 @@ def _run_job(
                     job.get("budgets"),
                     model=str(runtime.get("model") or "gpt-5.6-sol"),
                     reasoning_effort=str(runtime.get("reasoningEffort") or "high"),
+                    max_retries=retry_settings.get("maxRetries"),
+                    retry_wait_seconds=retry_settings.get("retryWaitSeconds"),
                 ),
             )
             summary = _run_openai_review(
@@ -800,11 +809,15 @@ def _responses_runner_config_from_budgets(
     *,
     model: str,
     reasoning_effort: str,
+    max_retries: int | None = None,
+    retry_wait_seconds: int | None = None,
 ) -> ResponsesRunnerConfig:
     return ResponsesRunnerConfig.from_budgets(
         validate_agent_budgets(value),
         model=model,
         reasoning_effort=reasoning_effort,
+        max_retries=max_retries,
+        retry_wait_seconds=retry_wait_seconds,
     )
 
 
@@ -812,10 +825,14 @@ def _chat_runner_config_from_budgets(
     value: Any,
     *,
     model: str,
+    max_retries: int | None = None,
+    retry_wait_seconds: int | None = None,
 ) -> ChatCompletionsRunnerConfig:
     return ChatCompletionsRunnerConfig.from_budgets(
         validate_agent_budgets(value),
         model=model,
+        max_retries=max_retries,
+        retry_wait_seconds=retry_wait_seconds,
     )
 
 
@@ -823,10 +840,14 @@ def _anthropic_runner_config_from_budgets(
     value: Any,
     *,
     model: str,
+    max_retries: int | None = None,
+    retry_wait_seconds: int | None = None,
 ) -> AnthropicMessagesRunnerConfig:
     return AnthropicMessagesRunnerConfig.from_budgets(
         validate_agent_budgets(value),
         model=model,
+        max_retries=max_retries,
+        retry_wait_seconds=retry_wait_seconds,
     )
 
 
