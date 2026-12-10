@@ -642,9 +642,13 @@ def trigger_auto_review(
         auto_fix = db.get(AutoFixSettings, 1) if schema_ready(db) else None
         if auto_fix and auto_fix.enabled and project_auto_fix_enabled(db, project.id):
             base_request.pop("severityPolicy")
-    input_snapshot = _review_input_snapshot(task, profile, base_request) if trusted_auto_fix_ingress else None
-    if input_snapshot is not None:
-        input_snapshot["trustedIngress"] = trusted_auto_fix_ingress
+    input_snapshot = (
+        _review_input_snapshot(task, profile, base_request)
+        if task.trigger_type == "GITLAB_MR_WEBHOOK" or trusted_auto_fix_ingress
+        else None
+    )
+    if input_snapshot is not None and trusted_auto_fix_ingress:
+        input_snapshot["trustedIngress"] = True
     delete_progress(db, task.id)
     task.review_status = "REVIEWING"
     task.updated_at = datetime.now()
