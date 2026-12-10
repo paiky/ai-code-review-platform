@@ -10423,7 +10423,7 @@ function HelpPage() {
             </Space>
             <Paragraph className="help-paragraph-gap">Secret Token 保持为空即可。</Paragraph>
             <HelpImage
-              src="https://seeworld-internal-gn.oss-cn-beijing.aliyuncs.com/images/temp/deadbf05a7ea499198d905a5f4c0cb74.png"
+              src="/help-gitlab-webhook.png"
               alt="GitLab Webhook 配置示例"
             />
             <Paragraph>保存后可以点击 GitLab 的测试按钮确认平台是否能收到请求。</Paragraph>
@@ -10448,7 +10448,7 @@ function HelpPage() {
               创建完成后，钉钉会生成机器人 Webhook URL。拿到 URL 后，只在平台“设置”页中配置。
             </Paragraph>
             <HelpImage
-              src="https://seeworld-internal-gn.oss-cn-beijing.aliyuncs.com/images/temp/image-20260527110201878.png"
+              src="/help-dingtalk-robot.png"
               alt="钉钉机器人关键词配置示例"
             />
           </div>
