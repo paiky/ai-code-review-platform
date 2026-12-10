@@ -415,32 +415,6 @@ body {
   min-width: 220px;
 }
 
-.rule-gap-table .ant-table-thead > tr > th {
-  text-align: center !important;
-  vertical-align: middle;
-  white-space: nowrap;
-}
-
-.rule-gap-table .ant-table-cell {
-  min-width: 0;
-}
-
-.rule-gap-cell-text {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: bottom;
-  white-space: nowrap;
-}
-
-.rule-gap-type-tag {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: bottom;
-}
-
 .ant-pagination {
   align-items: center;
 }
@@ -2716,18 +2690,6 @@ body {
   word-break: break-word;
 }
 
-.high-accuracy-context-card .ant-card-head-title {
-  min-width: 0;
-}
-
-.high-accuracy-context-card .ant-descriptions-item-label {
-  white-space: nowrap;
-}
-
-.high-accuracy-context-card .ant-descriptions-item-content {
-  min-width: 0;
-}
-
 .prompt-field {
   margin-top: 8px;
 }
@@ -3941,63 +3903,6 @@ body {
   color: #953800;
 }
 
-.focus-indicator-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.focus-indicator {
-  min-height: 136px;
-  padding: 12px;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  background: #fafafa;
-  min-width: 0;
-}
-
-.focus-indicator.is-matched {
-  border-color: #91caff;
-  background: #f0f7ff;
-}
-
-.focus-indicator-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.focus-indicator-reason {
-  display: block;
-  min-height: 44px;
-  margin-bottom: 8px;
-  line-height: 1.45;
-}
-
-.focus-indicator .ant-tag {
-  max-width: 100%;
-  display: inline-block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
-}
-
-.focus-indicator .ant-space {
-  max-width: 100%;
-}
-
-.focus-indicator .ant-space-item {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.focus-indicator .path-tag {
-  max-width: 100%;
-}
-
 .reminder-item-content {
   width: 100%;
 }
@@ -4372,10 +4277,6 @@ body {
 
   .app-header-action-label {
     display: none;
-  }
-
-  .focus-indicator-grid {
-    grid-template-columns: 1fr;
   }
 
   .help-hero {

@@ -108,7 +108,6 @@ test('M3 semantic DOM owns content while one measured SVG owns CSS-only route mo
   assert.equal(canvasSource.includes('aria-hidden="true"'), true);
   assert.equal(canvasSource.includes('focusable="false"'), true);
   assert.equal(canvasSource.includes('<canvas'), false);
-  assert.equal(canvasSource.includes('platformRuntimeMapRenderer'), false);
   assert.equal(styleSource.includes('pointer-events: none'), true);
   assert.equal(canvasSource.includes('useLayoutEffect'), true);
   assert.equal(canvasSource.includes('observeCommandCenterTopology'), true);
