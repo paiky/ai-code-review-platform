@@ -10464,6 +10464,10 @@ function HelpPage() {
               平台收到 GitLab Webhook 后会按 GitLab 项目 ID 自动创建项目记录。打开项目配置并找到对应项目，选择 AI Review Profile，
               按需开启记忆库、MR 自动 Review 和 Push 自动 Review，并关联需要接收通知的钉钉机器人。
             </Paragraph>
+            <HelpImage
+              src="/help-project-configuration.png"
+              alt="设置中的项目配置页面示例"
+            />
             <Paragraph>
               钉钉机器人可在“钉钉机器人库”中新增、启用和测试。保存项目配置后，平台按项目的触发开关执行审查，完成后通知已关联的钉钉群。
             </Paragraph>
