@@ -50,6 +50,8 @@ from app.review_memory.schemas import (
     MemorySharedQuery,
     MemoryCaseConfirmation,
     MemoryFeedbackDetail,
+    AssessmentStatus,
+    AssessmentSupplement,
     MemoryFeedbackPage,
     MemoryFeedbackQuery,
     MemoryFeedbackManagementQuery,
@@ -59,6 +61,7 @@ from app.review_memory.schemas import (
     SourceState,
     MemorySettings,
     MemorySettingsUpdate,
+    ProjectStyleEntry,
     MemoryRunSummary,
 )
 
@@ -70,6 +73,12 @@ management_router = APIRouter(prefix="/api/review-memory/sources", tags=["review
 feedback_management_router = APIRouter(prefix="/api/review-memory/feedbacks", tags=["review-memory"])
 run_router = APIRouter(prefix="/api/agent-review/runs", tags=["review-memory"])
 DetailResponse = MemoryApiResponse[MemorySourceDetail]
+
+
+@router.get("/style", response_model=MemoryApiResponse[list[ProjectStyleEntry]])
+def project_review_style(project_id: int, db: Session = Depends(get_db)):
+    from app.review_memory.retrieval import project_style
+    return ok(project_style(db, project_id))
 
 
 @library_router.get("/capabilities", response_model=MemoryApiResponse[MemoryCapabilities])
@@ -124,6 +133,18 @@ def list_memory_feedbacks(
 @router.get("/feedbacks/{feedback_id}", response_model=MemoryApiResponse[MemoryFeedbackDetail])
 def get_memory_feedback(project_id: int, feedback_id: int, db: Session = Depends(get_db)) -> dict:
     return ok(memory_feedback.get_feedback_detail(db, project_id, feedback_id))
+
+
+@router.post("/feedbacks/{feedback_id}/assess", response_model=MemoryApiResponse[AssessmentStatus])
+def assess_feedback(project_id: int, feedback_id: int, db: Session = Depends(get_db)):
+    from app.review_memory.assessment import expedite
+    return ok(expedite(db, project_id, feedback_id))
+
+
+@router.post("/feedbacks/{feedback_id}/reassess", response_model=MemoryApiResponse[AssessmentStatus])
+def reassess_feedback(project_id: int, feedback_id: int, request: AssessmentSupplement, db: Session = Depends(get_db)):
+    from app.review_memory.assessment import expedite
+    return ok(expedite(db, project_id, feedback_id, request))
 
 
 @router.post(

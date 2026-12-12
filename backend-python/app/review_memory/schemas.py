@@ -425,7 +425,32 @@ class MemoryFeedbackQuery(MemorySchema):
     page_size: int = Field(default=20, alias="pageSize", ge=1, le=100)
 
 
+class AssessmentSupplement(MemorySchema):
+    expected_feedback_digest: str = Field(alias="expectedFeedbackDigest", pattern=r"^[a-f0-9]{64}$")
+    supplement: str = Field(min_length=1, max_length=4000, pattern=r"\S")
+
+
+class AssessmentEvent(MemorySchema):
+    stage: str
+    at: str
+    attempt: int
+    workerId: str | None = None
+    error: str | None = None
+
+
+class AssessmentStatus(MemorySchema):
+    events: list[AssessmentEvent] = Field(default_factory=list)
+    state: str
+    availableAt: str | None = None
+    workerId: str | None = None
+    claimedAt: str | None = None
+    attempt: int = 0
+    result: dict[str, str] | None = None
+    error: str | None = None
+
+
 class MemoryFeedbackSummary(MemorySchema):
+    assessment: AssessmentStatus | None = None
     id: int
     project_id: int = Field(alias="projectId")
     task_id: int = Field(alias="taskId")
@@ -452,6 +477,16 @@ class MemoryFeedbackDetail(MemoryFeedbackSummary):
     finding_available: bool = Field(alias="findingAvailable")
 
 
+class ProjectStyleEntry(MemorySchema):
+    source_id: int = Field(alias="sourceId")
+    feedback_id: int = Field(alias="feedbackId")
+    task_id: int = Field(alias="taskId")
+    title: str
+    content: str
+    entry_paths: list[str] = Field(alias="entryPaths")
+    binding_paths: list[str] = Field(alias="bindingPaths")
+
+
 class MemoryFeedbackPage(MemorySchema):
     items: list[MemoryFeedbackSummary]
     total: int
@@ -471,8 +506,9 @@ class MemoryFeedbackManagementQuery(MemorySchema):
 
 
 class MemoryFeedbackManagementItem(MemorySchema):
+    assessment: AssessmentStatus | None = None
     id: int
-    feedback_type: Literal["FALSE_POSITIVE", "LEVEL_TOO_HIGH"] = Field(alias="feedbackType")
+    feedback_type: Literal["FALSE_POSITIVE", "LEVEL_TOO_HIGH", "DUPLICATE", "USEFUL"] = Field(alias="feedbackType")
     marking_source: Literal["CODEX", "MANUAL"] = Field(alias="markingSource")
     project_id: int = Field(alias="projectId")
     task_id: int = Field(alias="taskId")

@@ -87,13 +87,16 @@ def source_for_feedback(db: Session, feedback_id: int, *, lock: bool = False):
     return db.scalar(query)
 
 
-def finding_available(db: Session, feedback: ReviewItemFeedback) -> bool:
+def finding_available(db: Session, feedback: ReviewItemFeedback, *, learning=None) -> bool:
     task = db.get(ReviewTask, feedback.task_id)
     if task is None or task.project_id != feedback.project_id:
         return False
     target = _ai_targets(db, task).get(feedback.item_fingerprint)
     return bool(
         target
+        and (not learning or not learning.execution_id or (
+            target.get("executionId") == learning.execution_id and target.get("headSha") == learning.head_sha
+        ))
         and target.get("reviewKey") == feedback.review_key
         and target.get("findingIndex") == feedback.finding_index
         and canonical(target.get("snapshot"))
@@ -136,6 +139,7 @@ def writeback_summary(job: ReviewMemoryWriteback) -> MemoryWritebackSummary:
 
 
 def _summary(db: Session, record: ReviewItemFeedback) -> MemoryFeedbackSummary:
+    from app.review_memory.assessment import Learning, public_state, ready
     source = source_for_feedback(db, record.id)
     job = db.scalar(
         select(ReviewMemoryWriteback)
@@ -144,6 +148,7 @@ def _summary(db: Session, record: ReviewItemFeedback) -> MemoryFeedbackSummary:
         .limit(1)
     )
     return MemoryFeedbackSummary(
+        assessment=public_state(db.get(Learning, record.id)) if ready(db) else None,
         id=record.id,
         project_id=record.project_id,
         task_id=record.task_id,

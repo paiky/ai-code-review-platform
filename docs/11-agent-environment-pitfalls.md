@@ -282,6 +282,10 @@ docker version
   例如组前计划曾为调用脱敏函数而导入 `app.code_quality.repository`，导致 Worker 构建失败。后端与 Worker
   共用的脱敏函数位于 `app.code_quality.redaction`，两个轻量镜像都按文件复制它。修复后从仓库根目录执行
   `docker build --progress=plain -f deploy/agent-review-worker.Dockerfile .` 复验导入步骤。
+- 误报评估连续出现「已领取 → 领取超时」，连「等待模型响应」都没有时，检查领取时刻的 Worker 日志。
+  曾因领取后才导入 `app.review_memory.assessment`，轻量镜像启动和心跳正常，处理评估时却报
+  `ModuleNotFoundError: No module named 'app.review_memory'`。结果校验类型放在已打包的 `app.agent_review.schemas`，
+  评估依赖在 Worker 入口导入，让镜像构建时的导入检查覆盖该路径。更新所有 Worker 后再对失败记录点「立即评估」。
 - 非 root Squid 容器若启动后立即退出，先检查是否仍尝试写默认 PID 文件；只读代理镜像可配置 `pid_filename none`，并关闭 cache/access log，再用 `squid -k parse -f /etc/squid/squid.conf` 验证。仅设置 `read_only` 不能限制外网，必须结合 internal network 与域名白名单代理或等效防火墙。
 - Docker 前端镜像构建使用 `npm ci`，要求 `frontend/package.json` 和 `frontend/package-lock.json` 同步。不要使用 `latest` 或浮动顶层依赖；更新依赖后同步 lock。
 - 如果本机 npm 与 Dockerfile 的 Node / npm 版本差异导致 lock 不一致，用与 Dockerfile 一致的 Node 镜像更新 lock。

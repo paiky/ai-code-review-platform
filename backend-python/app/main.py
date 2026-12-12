@@ -54,19 +54,42 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         log.warning("Code quality startup recovery skipped: %s", exception)
     recovery_task = asyncio.create_task(_agent_recovery_loop())
     memory_task = asyncio.create_task(_memory_writeback_loop())
+    assessment_task = asyncio.create_task(_daily_assessment_loop())
     auto_fix_task = asyncio.create_task(_auto_fix_loop())
     try:
         yield
     finally:
         recovery_task.cancel()
         memory_task.cancel()
+        assessment_task.cancel()
         auto_fix_task.cancel()
         with suppress(asyncio.CancelledError):
             await recovery_task
         with suppress(asyncio.CancelledError):
             await memory_task
         with suppress(asyncio.CancelledError):
+            await assessment_task
+        with suppress(asyncio.CancelledError):
             await auto_fix_task
+
+
+async def _daily_assessment_loop() -> None:
+    from datetime import timedelta
+    from app.core.json_utils import utc_now
+    from app.review_memory.assessment import release_daily
+    from app.review_memory.branch_feedback import next_daily_assessment
+
+    while True:
+        try:
+            # Also release overdue records after downtime. Future records retain their cutoff.
+            await asyncio.to_thread(release_daily)
+            now = utc_now()
+            await asyncio.sleep((next_daily_assessment(now + timedelta(microseconds=1)) - now).total_seconds())
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            log.warning("Daily feedback assessment scan unavailable")
+            await asyncio.sleep(60)
 
 
 async def _memory_writeback_loop() -> None:
@@ -84,6 +107,7 @@ async def _memory_writeback_loop() -> None:
 
 async def _agent_recovery_loop() -> None:
     from app.agent_review.service import recover_unavailable_agent_jobs
+    from app.review_memory.assessment import expire_queued
 
     while True:
         try:
@@ -92,6 +116,10 @@ async def _agent_recovery_loop() -> None:
             return
         except Exception as exception:
             log.warning("Agent Review recovery sweep skipped: %s", exception)
+        try:
+            await asyncio.to_thread(expire_queued)
+        except Exception:
+            log.warning("Feedback assessment queue expiry sweep unavailable")
         await asyncio.sleep(15)
 
 

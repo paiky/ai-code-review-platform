@@ -133,7 +133,15 @@ def _applicable(row, paths: list[str], skips: Counter) -> bool:
     if not _matching_paths(row, paths):
         skips["PATH_SCOPE"] += 1
         return False
-    if source.origin == "FEEDBACK" and not (
+    if source.origin == "FEEDBACK" and not _valid_feedback(row):
+        skips["FEEDBACK_STALE"] += 1
+        return False
+    return True
+
+
+def _valid_feedback(row):
+    source, _, binding, feedback = row
+    return (
         feedback is not None
         and feedback.project_id == source.project_id
         and binding.project_id == source.project_id
@@ -142,10 +150,20 @@ def _applicable(row, paths: list[str], skips: Counter) -> bool:
         and feedback.feedback_type == "FALSE_POSITIVE"
         and feedback.status == "VALID"
         and source.feedback_digest == feedback_digest(feedback)
-    ):
-        skips["FEEDBACK_STALE"] += 1
-        return False
-    return True
+    )
+
+
+def project_style(db, project_id):
+    if not read_settings(db, project_id).enabled:
+        return []
+    entries = []
+    for row in db.execute(_query(project_id).where(ReviewMemorySource.origin == "FEEDBACK")):
+        source, entry, binding, feedback = row
+        if _valid_feedback(row):
+            entries.append(dict(sourceId=source.id, feedbackId=feedback.id, taskId=feedback.task_id,
+                                title=entry.heading or source.title, content=entry.content,
+                                entryPaths=_labels(entry.path_globs_json), bindingPaths=_labels(binding.path_globs_json)))
+    return entries
 
 
 def _entry(row) -> MemoryEntryDraft:

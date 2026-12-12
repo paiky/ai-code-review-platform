@@ -9,6 +9,7 @@ from app.project_integration.schemas import TargetType
 from app.review_feedback.models import ReviewItemFeedback as Feedback
 from app.review_feedback.repository import resolve_marking_source
 from app.review_memory.management import _reader
+from app.review_memory.assessment import Learning, public_state, ready
 from app.review_memory.models import ReviewMemorySource as Source, ReviewMemoryWriteback as Writeback
 from app.review_memory.schemas import (
     MemoryFeedbackManagementItem,
@@ -20,7 +21,7 @@ from app.review_record.models import ReviewTask
 
 def list_feedbacks(db: Session, query: MemoryFeedbackManagementQuery) -> MemoryFeedbackManagementPage:
     query = MemoryFeedbackManagementQuery.model_validate(query.model_dump())
-    conditions = [Feedback.source_type == "AI_FINDING", Feedback.feedback_type.in_(("FALSE_POSITIVE", "LEVEL_TOO_HIGH"))]
+    conditions = [Feedback.source_type == "AI_FINDING", Feedback.feedback_type.in_(("FALSE_POSITIVE", "LEVEL_TOO_HIGH", "DUPLICATE", "USEFUL"))]
     if query.project_id is not None:
         conditions.append(Feedback.project_id == query.project_id)
     if query.target_type is not None:
@@ -51,6 +52,9 @@ def list_feedbacks(db: Session, query: MemoryFeedbackManagementQuery) -> MemoryF
         ).mappings().all()
         ids = [row["id"] for row in rows]
         sources, jobs = {}, {}
+        assessments = {r.feedback_id: public_state(r) for r in reader.scalars(
+            select(Learning).where(Learning.feedback_id.in_(ids))
+        )} if ids and ready(reader) else {}
         if ids:
             sources = {row.source_feedback_id: row for row in reader.execute(
                 select(Source.source_feedback_id, Source.id, Source.version, Source.state)
@@ -72,6 +76,7 @@ def list_feedbacks(db: Session, query: MemoryFeedbackManagementQuery) -> MemoryF
                 values["target_type"] = None
             items.append(MemoryFeedbackManagementItem(
                 **values,
+                assessment=assessments.get(row["id"]),
                 memory_source_id=source.id if source else None,
                 source_version=source.version if source else None,
                 source_state=source.state if source else None,

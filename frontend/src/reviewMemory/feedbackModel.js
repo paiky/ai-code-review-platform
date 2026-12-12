@@ -27,6 +27,37 @@ export const CASE_FIELDS = [
   ['exceptions', '例外/失效条件']
 ];
 export const isWritebackPending = (state) => ['PENDING', 'RUNNING', 'RETRY_WAIT'].includes(state);
+export const assessmentLabels = {
+  QUEUE_TIMEOUT: '等待领取超时',
+  SCHEDULED: '待定时评估', QUEUED: '待 worker 领取', CLAIMED: 'worker 已领取', RUNNING: '评估中',
+  MODEL_REQUEST: '等待模型响应', VALIDATING: '正在校验结果', RETRY_WAIT: '等待重试', LEASE_EXPIRED: '领取超时',
+  FAILED: '评估失败', CANDIDATE: '评估完成，已生成候选案例', NO_CANDIDATE: '未生成候选', SKIPPED: '已跳过'
+};
+export const assessmentTime = value => value ? new Date(value).toLocaleString('zh-CN', {
+  timeZone: 'Asia/Shanghai', hour12: false
+}) : '';
+
+const noCandidateLabels = {
+  INSUFFICIENT_EVIDENCE: '证据不足', ONE_OFF: '一次性例外', ALREADY_COVERED: '已有案例覆盖'
+};
+
+export function assessmentProgress(info, published, now = Date.now()) {
+  const cause = noCandidateLabels[info.result?.noCandidateReason];
+  if (info.state === 'NO_CANDIDATE' && cause) return `未生成候选 · ${cause}`;
+  const last = info.events?.at(-1);
+  if (info.state === 'FAILED' && last?.stage === 'QUEUE_TIMEOUT') return assessmentLabels.QUEUE_TIMEOUT;
+  const available = Date.parse(info.availableAt);
+  if (info.state === 'SCHEDULED') return `待定时评估 · ${assessmentTime(info.availableAt)}`;
+  if (info.state === 'QUEUED' && info.attempt && available > now) return `等待重试 · ${assessmentTime(info.availableAt)}`;
+  if (info.state === 'CANDIDATE') return published ? '已确认' : '评估完成 · 待人工确认';
+  const running = info.state === 'RUNNING';
+  const label = assessmentLabels[running ? last?.stage || 'RUNNING' : info.state] || info.state;
+  if (!running && info.state !== 'QUEUED') return label;
+  const since = running ? Date.parse(last?.at || info.claimedAt) : available;
+  const seconds = Math.max(0, Math.floor((now - since) / 1000));
+  const elapsed = Number.isFinite(seconds) ? ` · ${seconds} 秒` : '';
+  return label + elapsed + (running && info.attempt ? ` · 第 ${info.attempt} 次` : '');
+}
 export const WRITEBACK_LABELS = {
   PENDING: '已受理，等待回写', RUNNING: '回写处理中', RETRY_WAIT: '等待自动重试',
   SUCCEEDED: '回写已成功', FAILED: '回写失败', CANCELLED_STALE_SOURCE: '确认已失效'
@@ -41,6 +72,13 @@ export function memoryFeedbackState(row) {
   if (row.writebackState === 'CANCELLED_STALE_SOURCE') return '已失效 / 停用';
   if (row.status === 'CONVERTED') return '已转为旧项目策略';
   return '尚未沉淀';
+}
+
+export function candidateStatus(row) {
+  const memory = memoryFeedbackState(row);
+  if (memory !== '尚未沉淀') return memory === '已沉淀' ? '已发布' : memory;
+  if (row.findingAvailable === false || !['PENDING', 'VALID'].includes(row.status)) return '当前不可确认';
+  return '待人工确认';
 }
 
 export function caseDraft(detail, source) {
@@ -60,6 +98,8 @@ export function caseDraft(detail, source) {
       const section = sections[index];
       draft[key] = section ? entry.content.slice(section.index + section[0].length, sections[index + 1]?.index).trim() : '';
     }
+  } else if (detail.assessment?.state === 'CANDIDATE') {
+    for (const [key] of CASE_FIELDS) draft[key] = detail.assessment.result?.[key] || '';
   }
   return draft;
 }

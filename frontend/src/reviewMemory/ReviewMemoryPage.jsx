@@ -36,6 +36,7 @@ import MemoryUploadPanel from './MemoryUploadPanel.jsx';
 import MemoryAssociationDrawer from './MemoryAssociationDrawer.jsx';
 import MemoryFeedbackDrawer from './MemoryFeedbackDrawer.jsx';
 import MemoryFeedbackList from './MemoryFeedbackList.jsx';
+import ProjectReviewStyle from './ProjectReviewStyle.jsx';
 import MemoryProjectBindings from './MemoryProjectBindings.jsx';
 import MemorySourceProjectsDrawer from './MemorySourceProjectsDrawer.jsx';
 import './reviewMemory.css';
@@ -49,7 +50,7 @@ export default function ReviewMemoryPage() {
   const navigate = useNavigate();
   const [messageApi, contextHolder] = message.useMessage();
   const params = new URLSearchParams(location.search);
-  const activeTab = ['upload', 'cases', 'projects'].includes(params.get('tab')) ? params.get('tab') : 'library';
+  const activeTab = ['upload', 'cases', 'projects', 'style'].includes(params.get('tab')) ? params.get('tab') : 'library';
   const isProjects = activeTab === 'projects';
   const isCases = activeTab === 'cases';
   const isLibrary = activeTab === 'library' || isCases;
@@ -515,7 +516,7 @@ export default function ReviewMemoryPage() {
         <Title level={4}>项目记忆库</Title>
       </header>
       <Tabs aria-label="项目记忆库页签" activeKey={activeTab}
-        items={[{ key: 'upload', label: '上传资料' }, { key: 'library', label: '记忆资料' }, { key: 'cases', label: '案例与打标' }, { key: 'projects', label: '项目关联' }]}
+        items={[{ key: 'upload', label: '上传资料' }, { key: 'library', label: '记忆资料' }, { key: 'cases', label: '案例与打标' }, { key: 'style', label: '项目审查风格' }, { key: 'projects', label: '项目关联' }]}
         onChange={(tab) => updateQuery({ tab })} />
       <TabContent
         className={plainContent ? 'settings-content' : 'settings-inner-card'}
@@ -527,9 +528,10 @@ export default function ReviewMemoryPage() {
           action={<Button onClick={() => setCapabilityRetry((value) => value + 1)}>重新检查资料库</Button>} />}
         {projectError && <Alert type="error" title={`项目加载失败：${projectError}`}
           action={<Button onClick={() => setProjectRetry((value) => value + 1)}>重试</Button>} />}
-        {isProjects && projectPicker}
+        {(isProjects || activeTab === 'style') && projectPicker}
         {(isProjects || feedbackView) && rawProjectId && !projectId && <Alert type="warning" title="项目参数无效，请重新选择项目。" />}
-        {isUploadTab ? <MemoryUploadPanel key={uploadReset}
+        {activeTab === 'style' ? <ProjectReviewStyle key={`${projectId}-${refresh}`} projectId={projectId}
+          onOpen={(feedbackId) => openDrawer({ mode: 'feedback', projectId, feedbackId })} /> : isUploadTab ? <MemoryUploadPanel key={uploadReset}
           libraryReady={capabilities?.schemaReady === true}
           onDirtyChange={handleUploadDirty} onBusyChange={handleUploadBusy} onSaved={handleSaved}
           onPreview={(source) => openDrawer({ mode: 'view', sourceId: source.id, library: true })} /> : isProjects ? (

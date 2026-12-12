@@ -7,6 +7,23 @@ from app.core.database import Base
 ID_TYPE = BigInteger().with_variant(Integer, "sqlite")
 
 
+class FeedbackLearning(Base):
+    __tablename__ = "review_feedback_learnings"
+
+    feedback_id: Mapped[int] = mapped_column(ID_TYPE, primary_key=True, autoincrement=False)
+    project_id: Mapped[int] = mapped_column(BigInteger)
+    execution_id: Mapped[str | None] = mapped_column(String(128))
+    base_sha: Mapped[str | None] = mapped_column(String(64))
+    head_sha: Mapped[str | None] = mapped_column(String(64))
+    source_repo: Mapped[str | None] = mapped_column(String(128))
+    source_branch: Mapped[str | None] = mapped_column(String(255))
+    target_branch: Mapped[str | None] = mapped_column(String(255))
+    revision: Mapped[str] = mapped_column(String(32))
+    state: Mapped[str] = mapped_column(String(32))
+    available_at: Mapped[object | None] = mapped_column(DateTime)
+    assessment_json: Mapped[str | None] = mapped_column(Text)
+
+
 class ReviewItemFeedback(Base):
     __tablename__ = "review_item_feedbacks"
     __table_args__ = (

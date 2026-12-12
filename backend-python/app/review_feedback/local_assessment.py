@@ -130,7 +130,7 @@ def assessment_feedback(task_id: int, body: AssessmentFeedback, db: Session = De
     # SQLite ignores FOR UPDATE. Reserve its write transaction before reading the version.
     if db.get_bind().dialect.name == "sqlite":
         db.execute(text("BEGIN IMMEDIATE"))
-    task, _, index, finding = _resolve(db, task_id, body, write=True)
+    task, version, index, finding = _resolve(db, task_id, body, write=True)
     record = db.scalar(select(ReviewItemFeedback).where(
         ReviewItemFeedback.task_id == task_id, ReviewItemFeedback.source_type == "AI_FINDING",
         ReviewItemFeedback.item_fingerprint == body.itemFingerprint,
@@ -145,6 +145,8 @@ def assessment_feedback(task_id: int, body: AssessmentFeedback, db: Session = De
             missing_context_types=[], suggest_as_project_rule=False, operator_name="本地 Agent",
             operator_username=None, marking_source="CODEX", item_snapshot_json=json.dumps(finding, ensure_ascii=False),
         )
+        from app.review_memory.branch_feedback import record_revision
+        record_revision(db, task, record, version)
     receipt = Receipt(id=record.id, status=record.status, feedbackType=record.feedback_type, created=created,
                       reasonText=record.reason_text, executionId=body.executionId)
     if record.feedback_type != body.feedbackType:

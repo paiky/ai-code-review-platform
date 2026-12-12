@@ -116,9 +116,14 @@ def create_or_update_feedback(db: Session, task_id: int, request: dict[str, Any]
         if reason_type == "CONTEXT_MISSING"
         else []
     )
-    target = _ai_targets(db, task).get(item_fingerprint)
+    target = _ai_targets(db, task, lock=True).get(item_fingerprint)
     if target is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Feedback target not found: {item_fingerprint}", 404)
+    if request.get("executionId") and (
+        request["executionId"] != target["executionId"] or request.get("headSha") != target["headSha"]
+        or request.get("reviewKey") != target["reviewKey"] or request.get("findingIndex") != target["findingIndex"]
+    ):
+        raise AppError("ASSESSMENT_VERSION_CHANGED", "审查版本已变化，请刷新任务详情", 409)
     snapshot_json = json.dumps(target.get("snapshot") or {}, ensure_ascii=False)
     record = upsert_feedback(
         db,
@@ -135,6 +140,11 @@ def create_or_update_feedback(db: Session, task_id: int, request: dict[str, Any]
         operator_username=_clean_text(request.get("operatorUsername"), 128),
         item_snapshot_json=snapshot_json,
     )
+    from app.review_memory.branch_feedback import record_revision
+
+    if request.get("reactivate") is True and record.status == "IGNORED":
+        record.status = "PENDING"
+    record_revision(db, task, record, target if request.get("executionId") else {})
     db.commit()
     return feedback_to_response(record)
 
@@ -201,12 +211,13 @@ def update_feedback_status_response(db: Session, feedback_id: int, request: dict
     return feedback_to_response(updated)
 
 
-def _ai_targets(db: Session, task: ReviewTask) -> dict[str, dict[str, Any]]:
-    records = db.scalars(
+def _ai_targets(db: Session, task: ReviewTask, *, lock: bool = False) -> dict[str, dict[str, Any]]:
+    query = (
         select(CodeQualityReviewResult)
         .where(CodeQualityReviewResult.task_id == task.id)
         .order_by(CodeQualityReviewResult.sort_order.asc(), CodeQualityReviewResult.id.asc())
-    ).all()
+    )
+    records = db.scalars(query.with_for_update() if lock else query).all()
     targets = {}
     for result in records:
         findings = read_json(result.findings_json, [])
@@ -216,7 +227,11 @@ def _ai_targets(db: Session, task: ReviewTask) -> dict[str, dict[str, Any]]:
             if not isinstance(finding, dict):
                 continue
             key = ai_finding_fingerprint(result, finding, index)
+            version = read_json(result.review_snapshot_json, {}) or {}
             targets[key] = {
+                "executionId": version.get("executionId"),
+                "headSha": version.get("headSha"),
+                "baseSha": version.get("baseSha"),
                 "reviewKey": result.review_key,
                 "findingIndex": index,
                 "riskType": finding.get("category"),

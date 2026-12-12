@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Header
 from sqlalchemy.orm import Session
 
 from app.agent_review import service
+from app.review_memory import assessment
 from app.agent_review.schemas import (
     CreateAgentRuntimeRequest,
     TestAgentRuntimeRequest,
@@ -97,6 +98,23 @@ async def worker_heartbeat(request: dict, db: Session = Depends(get_db)) -> dict
 @router.post("/jobs/claim", dependencies=[Depends(require_worker_token)])
 async def claim(request: dict, db: Session = Depends(get_db)) -> dict:
     return ok(service.claim_job(db, request))
+
+
+@router.post("/feedback-assessments/claim", dependencies=[Depends(require_worker_token)])
+def claim_assessment(request: assessment.ClaimRequest, db: Session = Depends(get_db)):
+    return ok(assessment.claim(db, request.workerId))
+
+
+@router.post("/feedback-assessments/{feedback_id}/progress", dependencies=[Depends(require_worker_token)])
+def assessment_progress(feedback_id: int, request: assessment.Progress, db: Session = Depends(get_db)):
+    assessment.progress(db, feedback_id, request)
+    return ok(None)
+
+
+@router.post("/feedback-assessments/{feedback_id}/complete", dependencies=[Depends(require_worker_token)])
+def complete_assessment(feedback_id: int, request: assessment.Completion, db: Session = Depends(get_db)):
+    assessment.complete(db, feedback_id, request)
+    return ok(None)
 
 
 @router.post("/configuration-test/complete", dependencies=[Depends(require_worker_token)])

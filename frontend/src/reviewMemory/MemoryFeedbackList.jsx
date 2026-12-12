@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Dropdown, Input, Modal, Pagination, Select, Space, Table, Tag, Typography } from 'antd';
 import { EllipsisOutlined } from '@ant-design/icons';
-import { listGlobalMemoryFeedbacks, listMemoryFeedbacks, withdrawFeedback } from './api.js';
-import { FEEDBACK_STATUS_OPTIONS, isWritebackPending, memoryFeedbackState } from './feedbackModel.js';
+import { assessFeedback, listGlobalMemoryFeedbacks, listMemoryFeedbacks, withdrawFeedback } from './api.js';
+import { assessmentProgress, candidateStatus, FEEDBACK_STATUS_OPTIONS, isWritebackPending, memoryFeedbackState } from './feedbackModel.js';
 import { labelFor } from './model.js';
+import AssessmentDrawer from './AssessmentDrawer.jsx';
 
 export default function MemoryFeedbackList({ projectId, refresh, onOpen, globalView = false,
   projectOptions = [], projectLoading, onProjectSearch, projectLabel = (id) => `项目 #${id}` }) {
@@ -14,19 +15,71 @@ export default function MemoryFeedbackList({ projectId, refresh, onOpen, globalV
   const [error, setError] = useState(null);
   const [retry, setRetry] = useState(0);
   const [withdrawing, setWithdrawing] = useState(null);
+  const [assessmentRow, setAssessmentRow] = useState(null);
+  const updateAssessment = (id, fields) => setPage(current => ({ ...current,
+    items: current.items.map(item => item.id === id ? { ...item, ...fields } : item) }));
+  const assessmentDrawer = assessmentRow && <AssessmentDrawer key={assessmentRow.id} row={assessmentRow}
+    onReassessed={fields => updateAssessment(assessmentRow.id, fields)}
+    onOrganize={() => {
+      setAssessmentRow(null);
+      onOpen(assessmentRow.id, assessmentRow.projectId);
+    }}
+    onClose={() => setAssessmentRow(null)} />;
+  const [submitting, setSubmitting] = useState(null);
+  const loadPage = useCallback((signal) => globalView ? listGlobalMemoryFeedbacks(filters, signal)
+    : listMemoryFeedbacks(projectId, { status: filters.status, pageNo: filters.pageNo, pageSize: filters.pageSize }, signal),
+  [projectId, globalView, filters]);
   useEffect(() => {
     const controller = new AbortController();
     setPage({ items: [], total: 0 }); setLoading(true); setError(null);
-    const request = globalView ? listGlobalMemoryFeedbacks(filters, controller.signal)
-      : listMemoryFeedbacks(projectId, { status: filters.status, pageNo: filters.pageNo, pageSize: filters.pageSize }, controller.signal);
-    request
+    loadPage(controller.signal)
       .then((data) => { if (!controller.signal.aborted) setPage(data); })
       .catch((err) => { if (!controller.signal.aborted) setError(err.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [projectId, globalView, filters, refresh, retry]);
+  }, [loadPage, refresh, retry]);
+  useEffect(() => {
+    if (loading || submitting !== null) return undefined;
+    const pending = page.items.filter(row => ['PENDING', 'VALID'].includes(row.status)
+      && ['SCHEDULED', 'QUEUED', 'RUNNING'].includes(row.assessment?.state)
+      && !['PUBLISHED', 'DELETED'].includes(row.sourceState));
+    if (!pending.length) return undefined;
+    const controller = new AbortController();
+    const active = pending.some(row => row.assessment.state !== 'SCHEDULED');
+    const timer = window.setTimeout(async () => {
+      try {
+        const data = await loadPage(controller.signal);
+        if (!controller.signal.aborted) setPage(data);
+      } catch (err) {
+        if (!controller.signal.aborted) setError(err.message);
+      }
+    }, active ? 4000 : 60000);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [page, loading, submitting, loadPage]);
   const filter = (patch) => setFilters((current) => ({ ...current, ...patch, pageNo: 1 }));
   const reload = () => setRetry((value) => value + 1);
+  const evaluate = async (row) => {
+    setSubmitting(row.id);
+    setError(null);
+    try {
+      const assessment = await assessFeedback(row.projectId, row.id);
+      updateAssessment(row.id, { assessment });
+    } catch (err) { setError(err.message); }
+    finally { setSubmitting(null); }
+  };
+  const assessmentAction = (row) => {
+    if (row.feedbackType !== 'FALSE_POSITIVE' || !['PENDING', 'VALID'].includes(row.status)) return null;
+    const state = row.assessment?.state;
+    const canTrigger = !['PUBLISHED', 'DELETED'].includes(row.sourceState) && !isWritebackPending(row.writebackState)
+      && (!state || ['FAILED', 'SCHEDULED'].includes(state));
+    return <Space size={4} wrap>
+      {state && <Button type="link" size="small" onClick={() => setAssessmentRow(row)}>
+        {state === 'CANDIDATE' ? `评估完成 · ${candidateStatus(row)}` : assessmentProgress(row.assessment)}
+      </Button>}
+      {canTrigger && <Button size="small" type="link" disabled={submitting !== null} loading={submitting === row.id}
+        onClick={() => evaluate(row)}>立即评估</Button>}
+    </Space>;
+  };
   const withdraw = (row) => Modal.confirm({
     title: '撤回此误报标记？',
     content: `反馈 #${row.id} 将变为已撤回 / 忽略，同源案例会停用，在途旧回写会取消；不修改原 AI 结论或历史审查背景。`,
@@ -49,6 +102,7 @@ export default function MemoryFeedbackList({ projectId, refresh, onOpen, globalV
 
   if (globalView) return (
     <>
+      {assessmentDrawer}
       <form className="memory-marking-query" onSubmit={event => {
         event.preventDefault();
         filter({ ...draft, keyword: draft.keyword.trim() });
@@ -78,9 +132,10 @@ export default function MemoryFeedbackList({ projectId, refresh, onOpen, globalV
                 {row.createdAt && <Typography.Text type="secondary">{row.createdAt.replace('T', ' ')}</Typography.Text>}
               </div>
             </div> },
-          { title: '反馈类型', dataIndex: 'feedbackType', render: value => value === 'LEVEL_TOO_HIGH'
-            ? <Tag color="blue">等级过高</Tag> : <Tag>误报</Tag> },
-          { title: '打标来源', dataIndex: 'markingSource', render: value => ({ CODEX: 'Codex 评估', MANUAL: '手动打标' })[value] || '未记录' },
+          { title: '反馈类型', dataIndex: 'feedbackType', render: value =>
+            <Tag>{{ LEVEL_TOO_HIGH: '评级过高', FALSE_POSITIVE: '误报', USEFUL: '有帮助', DUPLICATE: '重复' }[value] || value}</Tag> },
+          { title: '案例整理方式', render: (_, row) => row.assessment?.state === 'CANDIDATE' ? '定时任务生成' : row.memorySourceId ? '人工整理' : '—' },
+          { title: '模型评估', render: (_, row) => assessmentAction(row) },
           { title: '反馈状态', render: (_, row) => {
             const state = labelFor(FEEDBACK_STATUS_OPTIONS, row.status);
             const memory = memoryFeedbackState(row);
@@ -89,7 +144,7 @@ export default function MemoryFeedbackList({ projectId, refresh, onOpen, globalV
             </Space>;
           } },
           { title: '操作', width: 155, render: (_, row) => {
-            const falsePositive = row.feedbackType !== 'LEVEL_TOO_HIGH';
+            const falsePositive = row.feedbackType === 'FALSE_POSITIVE';
             const canOrganize = falsePositive && ['PENDING', 'VALID'].includes(row.status) && !row.memorySourceId && !isWritebackPending(row.writebackState);
             return <Space size={4}>
               <Button type="link" size="small" onClick={() => onOpen(row.id, row.projectId)}>
@@ -111,6 +166,7 @@ export default function MemoryFeedbackList({ projectId, refresh, onOpen, globalV
 
   return (
     <>
+      {assessmentDrawer}
       <Typography.Text strong>本项目人工误报反馈</Typography.Text>
       <Typography.Paragraph type="secondary">保存误报标记不会自动加入记忆库；已沉淀、已撤回及失败记录均保留。</Typography.Paragraph>
       <div className="memory-toolbar memory-top-space">
@@ -125,6 +181,7 @@ export default function MemoryFeedbackList({ projectId, refresh, onOpen, globalV
           { title: '人工说明 / 证据', dataIndex: 'reasonText', width: 260, render: (value) => <div className="memory-feedback-summary">{value || '尚未填写，整理案例时需补充证据'}</div> },
           { title: '反馈状态', dataIndex: 'status', width: 150, render: (value) => <Tag>{labelFor(FEEDBACK_STATUS_OPTIONS, value)}</Tag> },
           { title: '记忆状态', width: 170, render: (_, row) => <Tag>{memoryFeedbackState(row)}</Tag> },
+          { title: '模型评估', render: (_, row) => assessmentAction(row) },
           { title: '操作', width: 220, render: (_, row) => <Space wrap>
             <Button onClick={() => onOpen(row.id, row.projectId)}>{row.memorySourceId ? '查看案例 / 反馈' : '整理 / 查看反馈'}</Button>
             <a href={`/tasks/${row.taskId}`} target="_blank" rel="noreferrer">任务 #{row.taskId}</a>

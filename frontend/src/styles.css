@@ -1244,6 +1244,15 @@ body {
   gap: 8px;
 }
 
+.review-finding-actions .ant-btn.finding-feedback-vote {
+  background-color: #fff;
+}
+
+.review-finding-actions .ant-btn.finding-feedback-vote[aria-pressed="true"] {
+  background-color: #389e0d;
+  border-color: #389e0d;
+}
+
 .review-finding-actions > .ant-tag {
   margin: 0;
 }

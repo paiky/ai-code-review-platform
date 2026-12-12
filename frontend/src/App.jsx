@@ -5456,7 +5456,7 @@ function CodeQualityReviewView({
                     {feedback && <section className="finding-feedback-result" aria-label="反馈结果">
                       <div><Space wrap><Text strong>反馈结果</Text><Tag>{reviewFeedbackTypeLabel(feedback.feedbackType)}</Tag>
                         {feedback.status && <Text type="secondary">{FEEDBACK_STATUS_OPTIONS.find(item => item.value === feedback.status)?.label || feedback.status}</Text>}</Space>
-                        <Text type="secondary">打标来源 · {({ CODEX: 'Codex 评估', MANUAL: '手动打标' })[feedback.markingSource] || '未记录'} · 反馈 #{feedback.id}</Text>
+                        <Text type="secondary">反馈 #{feedback.id}</Text>
                       </div>
                       {feedback.reasonText && <p>{feedback.reasonText}</p>}
                     </section>}
@@ -5518,6 +5518,8 @@ function CodeQualityReviewView({
                             compact
                             payload={{
                               reviewKey: review?.reviewKey,
+                              executionId: review.reviewSnapshot?.executionId,
+                              headSha: review.reviewSnapshot?.headSha,
                               findingIndex: index,
                               riskType: finding.category,
                               riskTitle: finding.title,
@@ -5547,7 +5549,7 @@ function CodeQualityReviewView({
                             {fixPreviewActionText(fixPreviewStatus)}
                           </Button>
                           <FalsePositiveControl
-                            key={finding.fingerprint || `${review.reviewKey}-${index}`}
+                            key={`${review.reviewSnapshot?.executionId || review.reviewKey}-${finding.fingerprint || index}`}
                             projectId={projectId}
                             taskId={taskId}
                             review={{ ...review, targetType }}

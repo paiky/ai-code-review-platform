@@ -32,6 +32,7 @@ from app.agent_review.schemas import (
     LOCAL_GIT_REVIEW_RUNNER_VERSION,
     PARTIAL_DIFF_REVIEW_CAPABILITY,
     PARTIAL_DIFF_REVIEW_RUNNER_VERSION,
+    AssessmentResult,
     ContextReviewSettings,
     GroupedReviewSettings,
 )
@@ -51,6 +52,7 @@ from app.agent_review_spike.chat_completions_runner import (
     OpenAIChatCompletionsAgentRunner,
 )
 from app.agent_review_spike.conversation_capture import AgentReviewProgress
+from app.agent_review_spike.feedback_assessment import evaluate
 from app.agent_review_spike.grouped import EFFORT_PASSES, GroupedRunner, run_grouped_review
 from app.agent_review_spike.responses_runner import (
     OpenAIResponsesAgentRunner,
@@ -295,6 +297,28 @@ def _worker_loop(
                 if drain.is_requested():
                     return 0
                 continue
+            if not drain.is_requested():
+                prefix = "/internal/agent-review/feedback-assessments"
+                assessment = _post(backend_url, token, prefix + "/claim", {"workerId": worker_id}).get("data")
+                if assessment:
+                    activity.begin({})
+                    try:
+                        ref = dict(workerId=worker_id, revision=assessment["revision"], lease=assessment["lease"])
+                        path = f"{prefix}/{assessment['feedbackId']}"
+                        def report(stage):
+                            try:
+                                _post(backend_url, token, path + "/progress", dict(ref, stage=stage))
+                            except (OSError, ValueError):
+                                pass  # Progress delivery is best-effort; completion still owns the result.
+
+                        try:
+                            result = AssessmentResult.model_validate(evaluate(assessment, report)).model_dump()
+                        except Exception:
+                            result = None
+                        _post(backend_url, token, path + "/complete", dict(ref, result=result))
+                    finally:
+                        activity.idle()
+                    continue
         except (OSError, ValueError, HTTPError, URLError):
             pass
         if drain.wait(poll_seconds):

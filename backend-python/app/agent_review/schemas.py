@@ -48,6 +48,17 @@ GROUPED_RUNNER_CAPABILITIES = {
 }
 
 
+class AssessmentResult(BaseModel):
+    decision: Literal["CANDIDATE", "NO_CANDIDATE"]
+    reason: str = Field(min_length=1, max_length=1000)
+    noCandidateReason: Literal["INSUFFICIENT_EVIDENCE", "ONE_OFF", "ALREADY_COVERED"] | None = None
+    applicability: str = Field(default="", max_length=500)
+    misjudgmentCause: str = Field(default="", max_length=500)
+    correctApproach: str = Field(default="", max_length=500)
+    requiredEvidence: str = Field(default="", max_length=500)
+    exceptions: str = Field(default="", max_length=500)
+
+
 class GroupedReviewSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 

@@ -86,11 +86,22 @@ export function saveFindingFeedback(taskId, payload) {
   });
 }
 
+export function assessFeedback(projectId, feedbackId) {
+  return request(`${root(projectId)}/feedbacks/${feedbackId}/assess`, { method: 'POST' });
+}
+
+export function reassessFeedback(projectId, feedbackId, expectedFeedbackDigest, supplement) {
+  return request(`${root(projectId)}/feedbacks/${feedbackId}/reassess`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedFeedbackDigest, supplement })
+  });
+}
+
 export function withdrawFeedback(feedbackId) {
   return request(`/api/risk-feedback/${feedbackId}/status`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status: 'IGNORED', adminComment: '人工撤回误报标记' })
+    body: JSON.stringify({ status: 'IGNORED', adminComment: '撤回反馈' })
   });
 }
 

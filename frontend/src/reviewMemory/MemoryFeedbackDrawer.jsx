@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Descriptions, Drawer, Form, Input, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Checkbox, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Space, Tag, Typography } from 'antd';
+import { CandidateFields } from './AssessmentDrawer.jsx';
 import { fetchApi } from '../api.js';
 import { getMemoryFeedback, getSource, getWriteback, mutateSource } from './api.js';
 import { bytes, labelFor, STATE_LABELS } from './model.js';
 import MemoryEntryFields from './MemoryEntryFields.jsx';
 import {
-  CASE_FIELDS, caseContent, caseDraft, caseValidation, feedbackError, FEEDBACK_STATUS_OPTIONS,
+  assessmentLabels, assessmentProgress, assessmentTime, candidateStatus, CASE_FIELDS, caseContent, caseDraft, caseValidation, feedbackError, FEEDBACK_STATUS_OPTIONS,
   isWritebackPending, MISSING_CONTEXT_TYPE_OPTIONS, REVIEW_FEEDBACK_REASON_OPTIONS, WRITEBACK_LABELS
 } from './feedbackModel.js';
 import './reviewMemory.css';
@@ -19,6 +20,7 @@ export default function MemoryFeedbackDrawer({
   const [source, setSource] = useState(null);
   const [legacyPolicies, setLegacyPolicies] = useState([]);
   const [draft, setDraft] = useState(null);
+  const [preview, setPreview] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -31,6 +33,7 @@ export default function MemoryFeedbackDrawer({
   const [pollCycle, setPollCycle] = useState(0);
   const [pollStopped, setPollStopped] = useState(false);
   const [pollError, setPollError] = useState(null);
+  const [progressError, setProgressError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const draftRef = useRef(null);
   const hydratePendingCase = useRef(false);
@@ -82,6 +85,32 @@ export default function MemoryFeedbackDrawer({
   }, [projectId, feedbackId, refresh]);
 
   const jobId = job?.id;
+  const stage = detail?.assessment?.state;
+  const digest = detail?.feedbackDigest;
+  useEffect(() => {
+    if (loading || !['SCHEDULED', 'QUEUED', 'RUNNING'].includes(stage)) return undefined;
+    const controller = new AbortController();
+    const interval = stage === 'SCHEDULED' ? 30000 : 3000;
+    let timer;
+    const poll = async () => {
+      try {
+        const data = await getMemoryFeedback(projectId, feedbackId, controller.signal);
+        if (controller.signal.aborted) return;
+        if (data.feedbackDigest !== digest) {
+          setProgressError('原反馈已变化，请刷新版本后查看。');
+          return;
+        }
+        setDetail(current => ({ ...current, assessment: data.assessment }));
+        setProgressError('');
+        if (data.assessment?.state === 'CANDIDATE' && !dirty && !source && !busy) setDraft(caseDraft(data, null));
+      } catch (err) {
+        if (!controller.signal.aborted) setProgressError('进度刷新失败，稍后重试');
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, interval);
+    };
+    timer = window.setTimeout(poll, interval);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [projectId, feedbackId, stage, digest, dirty, busy, source, loading]);
   const pending = isWritebackPending(job?.state);
   useEffect(() => {
     if (!jobId || !pending) return undefined;
@@ -168,20 +197,34 @@ export default function MemoryFeedbackDrawer({
   const blocked = !detail?.findingAvailable || detail?.feedbackType !== 'FALSE_POSITIVE'
     || !['PENDING', 'VALID'].includes(detail?.status) || source?.state === 'DELETED';
   const snapshot = detail?.itemSnapshot || {};
+  const candidate = stage === 'CANDIDATE' && !source && !blocked && !pending && !!detail.assessment.result;
+  const cannotSubmit = loading || !draft || conflict || (needsCompare && !compared) || pending;
   return (
     <Drawer
-      open title={detail?.feedbackType === 'LEVEL_TOO_HIGH' ? '等级过高反馈' : '误报反馈与踩坑案例'} size="min(860px, 100vw)" className="memory-source-drawer memory-feedback-drawer"
+      open title={detail?.feedbackType === 'FALSE_POSITIVE' ? '误报反馈与踩坑案例' : 'Finding 反馈'} size="min(860px, 100vw)" className="memory-source-drawer memory-feedback-drawer"
       styles={{ wrapper: { maxWidth: '100vw', minWidth: 0 } }}
       onClose={onClose} mask={{ closable: !busy }} keyboard={!busy}
       footer={
         <Space wrap>
           <Button disabled={busy} onClick={onClose}>关闭</Button>
           {(conflict || needsCompare || error) && <Button disabled={busy || loading} onClick={() => setRefresh((value) => value + 1)}>刷新版本并对照（保留输入）</Button>}
-          {detail && !blocked && <Button type="primary" loading={busy} disabled={loading || !draft || conflict || (needsCompare && !compared) || pending}
-            onClick={submit}>{source ? '确认并更新记忆' : '确认并加入记忆'}</Button>}
+          {candidate && <Popconfirm title="恢复模型原文？" description="当前修改的标题和五项案例内容将被替换。"
+            onConfirm={() => {
+              const original = caseDraft(detail, null);
+              change({ ...draft, title: original.title, ...Object.fromEntries(CASE_FIELDS.map(([key]) => [key, original[key]])) });
+            }}><Button disabled={cannotSubmit || busy || !dirty}>恢复模型原文</Button></Popconfirm>}
+          {detail && !blocked && <Button type="primary" loading={busy} disabled={cannotSubmit}
+            onClick={() => candidate ? setPreview(true) : submit()}>{candidate ? '预览确认内容' : source ? '确认并更新记忆' : '确认并加入记忆'}</Button>}
         </Space>
       }
     >
+      {candidate && draft && <Modal open={preview} title="确认预览" width={680} cancelText="返回编辑" okText="确认并加入记忆"
+        okButtonProps={{ disabled: cannotSubmit || busy || !!caseValidation(draft) }} onCancel={() => setPreview(false)}
+        onOk={() => { setPreview(false); submit(); }}>
+        <Typography.Title level={5}>{draft.title}</Typography.Title>
+        <CandidateFields value={draft} />
+        {caseValidation(draft) && <Alert type="warning" title={caseValidation(draft)} />}
+      </Modal>}
       {loading && <Paragraph role="status">正在加载反馈与案例…</Paragraph>}
       {detail && <section className="memory-feedback-risk">
         <Typography.Title level={4}>{snapshot.title || detail.riskTitle || '未命名风险'}</Typography.Title>
@@ -195,6 +238,16 @@ export default function MemoryFeedbackDrawer({
         </details>}
       </section>}
       {error && <Alert type="error" showIcon title={error} />}
+      {detail?.assessment && <section>
+        <Text strong>评估进度 · {stage === 'CANDIDATE' ? `评估完成 · ${candidateStatus(detail)}` : assessmentProgress(detail.assessment)}</Text>
+        {progressError && <Alert type="warning" title={progressError} action={<Button onClick={() => setRefresh(value => value + 1)}>刷新版本</Button>} />}
+        {stage !== 'CANDIDATE' && !!detail.assessment.events?.length && <ol>{detail.assessment.events.map((event, index) =>
+          <li key={index}>{assessmentTime(event.at)} · {event.attempt > 0 && `第 ${event.attempt} 次 · `}
+            {assessmentLabels[event.stage] || event.stage}{event.workerId && ` · ${event.workerId}`}{event.error && ` · ${event.error}`}</li>)}</ol>}
+        {stage !== 'CANDIDATE' && detail.assessment.workerId && <Paragraph>领取 worker · {detail.assessment.workerId} · {detail.assessment.claimedAt} · 第 {detail.assessment.attempt} 次</Paragraph>}
+        {detail.assessment.result && <Paragraph>评估依据 · {detail.assessment.result.reason}</Paragraph>}
+        {detail.assessment.error && <Paragraph>评估异常 · {detail.assessment.error}</Paragraph>}
+      </section>}
       {conflict && <Alert type="warning" title="当前输入已保留。请刷新最新反馈和案例，核对差异后重新确认。" />}
       {job && (job.state === 'SUCCEEDED' || pending ? (
         <Space wrap role="status" className="memory-top-space">
@@ -216,7 +269,7 @@ export default function MemoryFeedbackDrawer({
             <Text>此反馈已转为旧项目策略，不重复生成记忆案例。</Text>
             {legacyPolicies.length > 0 && <><br />{legacyPolicies.map((item) => `#${item.id} ${item.title}`).join('、')}</>}
           </Paragraph>}
-          {blocked && detail.feedbackType !== 'LEVEL_TOO_HIGH' && detail.status !== 'CONVERTED' && <Alert type="warning" title="当前反馈不能确认案例"
+          {blocked && detail.feedbackType === 'FALSE_POSITIVE' && detail.status !== 'CONVERTED' && <Alert type="warning" title="当前反馈不能确认案例"
             description={!detail.findingAvailable ? '原 finding 已不存在或发生变化。' : source?.state === 'DELETED' ? '来源已删除，不能重新确认恢复。' : '仅待分析或有效的误报反馈可确认；已撤回或信息不足的反馈不能直接发布。'} />}
           {!blocked && needsCompare && <Checkbox className="memory-top-space" checked={compared} disabled={loading || busy || pending}
             onChange={(event) => setCompared(event.target.checked)}>
@@ -232,7 +285,7 @@ export default function MemoryFeedbackDrawer({
                   onChange={(event) => change({ ...draft, misjudgmentCause: event.target.value })} />
               </Form.Item>
             </Form>
-            <details className="memory-usage-notes">
+            <details className="memory-usage-notes" open={candidate}>
               <summary>高级设置与补充信息</summary>
               <Form layout="vertical" disabled={busy || loading || pending} className="memory-top-space">
                 <Form.Item label="案例标题" validateStatus={validationAttempted && !draft.title.trim() ? 'error' : undefined}
@@ -253,7 +306,7 @@ export default function MemoryFeedbackDrawer({
             </Paragraph>
           </>}
           {blocked && (draft?.misjudgmentCause || detail.reasonText) && <>
-            <Text strong>{detail.feedbackType === 'LEVEL_TOO_HIGH' ? '评级过高原因' : '误判原因'}</Text>
+            <Text strong>{detail.feedbackType === 'FALSE_POSITIVE' ? '误判原因' : '反馈说明'}</Text>
             <Paragraph className="memory-top-space">{draft?.misjudgmentCause || detail.reasonText}</Paragraph>
           </>}
           <details className="memory-usage-notes" open={needsCompare || undefined}>
