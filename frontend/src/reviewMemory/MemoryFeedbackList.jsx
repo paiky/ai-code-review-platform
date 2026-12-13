@@ -6,6 +6,11 @@ import { assessmentProgress, candidateStatus, FEEDBACK_STATUS_OPTIONS, isWriteba
 import { labelFor } from './model.js';
 import AssessmentDrawer from './AssessmentDrawer.jsx';
 
+const assessmentSummary = {
+  SCHEDULED: '待评估', QUEUED: '排队中', RUNNING: '评估中', CANDIDATE: '已生成候选',
+  NO_CANDIDATE: '未生成候选', SKIPPED: '已跳过', FAILED: '评估失败'
+};
+
 export default function MemoryFeedbackList({ projectId, refresh, onOpen, globalView = false,
   projectOptions = [], projectLoading, onProjectSearch, projectLabel = (id) => `项目 #${id}` }) {
   const [draft, setDraft] = useState({ projectId: projectId || '', keyword: '', status: '' });
@@ -74,7 +79,8 @@ export default function MemoryFeedbackList({ projectId, refresh, onOpen, globalV
       && (!state || ['FAILED', 'SCHEDULED'].includes(state));
     return <Space size={4} wrap>
       {state && <Button type="link" size="small" onClick={() => setAssessmentRow(row)}>
-        {state === 'CANDIDATE' ? `评估完成 · ${candidateStatus(row)}` : assessmentProgress(row.assessment)}
+        {globalView ? assessmentSummary[state] || state
+          : state === 'CANDIDATE' ? `评估完成 · ${candidateStatus(row)}` : assessmentProgress(row.assessment)}
       </Button>}
       {canTrigger && <Button size="small" type="link" disabled={submitting !== null} loading={submitting === row.id}
         onClick={() => evaluate(row)}>立即评估</Button>}
@@ -121,20 +127,15 @@ export default function MemoryFeedbackList({ projectId, refresh, onOpen, globalV
       {loadError}
       <Table rowKey="id" size="small" loading={loading} dataSource={page.items} pagination={false}
         scroll={{ x: 950 }} locale={{ emptyText }} columns={[
-          { title: '原审查结论 / 反馈原因', dataIndex: 'riskTitle', width: '36%', render: (value, row) =>
-            <div className="memory-feedback-content"><Typography.Text strong>{value || '未命名问题'}</Typography.Text>
-              {row.reasonText && <Typography.Text type="secondary" className="memory-feedback-preview">{row.reasonText}</Typography.Text>}
-            </div> },
+          { title: '原审查结论', dataIndex: 'riskTitle', width: '36%', render: (value) =>
+            <Typography.Text strong>{value || '未命名问题'}</Typography.Text> },
           { title: '项目 / 任务', dataIndex: 'projectId', width: '23%', render: (id, row) =>
-            <div className="memory-feedback-content">{projectLabel(String(id))}
-              <div className="memory-feedback-meta"><a href={`/tasks/${row.taskId}`} target="_blank" rel="noreferrer">任务 #{row.taskId}</a>
-                <Typography.Text type="secondary">反馈 #{row.id}</Typography.Text>
-                {row.createdAt && <Typography.Text type="secondary">{row.createdAt.replace('T', ' ')}</Typography.Text>}
-              </div>
-            </div> },
+            <Space wrap>{projectLabel(String(id))}
+              <a href={`/tasks/${row.taskId}`} target="_blank" rel="noreferrer">任务 #{row.taskId}</a>
+            </Space> },
           { title: '反馈类型', dataIndex: 'feedbackType', render: value =>
             <Tag>{{ LEVEL_TOO_HIGH: '评级过高', FALSE_POSITIVE: '误报', USEFUL: '有帮助', DUPLICATE: '重复' }[value] || value}</Tag> },
-          { title: '案例整理方式', render: (_, row) => row.assessment?.state === 'CANDIDATE' ? '定时任务生成' : row.memorySourceId ? '人工整理' : '—' },
+          { title: '案例整理方式', render: (_, row) => row.assessment?.state === 'CANDIDATE' ? '模型生成' : row.memorySourceId ? '人工整理' : '未整理' },
           { title: '模型评估', render: (_, row) => assessmentAction(row) },
           { title: '反馈状态', render: (_, row) => {
             const state = labelFor(FEEDBACK_STATUS_OPTIONS, row.status);

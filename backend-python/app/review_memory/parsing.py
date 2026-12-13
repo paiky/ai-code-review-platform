@@ -1,11 +1,9 @@
-"""Bounded text import. Uploaded instructions are data, never executable skills."""
+"""Bounded document import. Uploaded instructions are data, never executable code."""
 
 from dataclasses import dataclass
 
 from markdown_it import MarkdownIt
 from pydantic import ValidationError
-import yaml
-from yaml.tokens import AliasToken, AnchorToken
 
 from app.core.errors import AppError
 from app.review_memory.document_parser import (
@@ -42,62 +40,6 @@ class ParsedMemory:
 def upload_byte_limit(filename: str | None) -> int:
     extension = (filename or "").rsplit(".", 1)[-1].lower()
     return MAX_DOCUMENT_BYTES if extension in {"docx", "pdf"} else MAX_UPLOAD_BYTES
-
-
-class _SkillLoader(yaml.SafeLoader):
-    def __init__(self, stream: str):
-        super().__init__(stream)
-        self._depth = 0
-
-    def compose_node(self, parent, index):
-        self._depth += 1
-        try:
-            if self._depth > 16:
-                raise yaml.YAMLError("front matter nesting exceeds 16 levels")
-            return super().compose_node(parent, index)
-        finally:
-            self._depth -= 1
-
-    def construct_mapping(self, node, deep=False):
-        mapping = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            if not isinstance(key, str) or key in mapping:
-                raise yaml.YAMLError("front matter keys must be unique strings")
-            mapping[key] = self.construct_object(value_node, deep=deep)
-        return mapping
-
-
-def _front_matter(text: str) -> tuple[str, dict, list[str]]:
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
-        return text, {}, []
-    end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
-    if end is None:
-        raise AppError("MEMORY_SKILL_YAML_INVALID", "Skill front matter is not closed", 400)
-    header = "".join(lines[1:end])
-    if len(header.encode("utf-8")) > 8192:
-        raise AppError("MEMORY_SKILL_YAML_TOO_LARGE", "Skill front matter exceeds 8 KiB", 413)
-    try:
-        if any(isinstance(token, (AliasToken, AnchorToken)) for token in yaml.scan(header)):
-            raise yaml.YAMLError("anchors and aliases are not supported")
-        data = yaml.load(header, Loader=_SkillLoader)
-        if not isinstance(data, dict):
-            raise yaml.YAMLError("front matter must be a mapping")
-        for key, limit in (("name", 255), ("description", 4000)):
-            if key in data and (
-                not isinstance(data[key], str) or not data[key].strip() or len(data[key]) > limit
-            ):
-                raise yaml.YAMLError("invalid name or description")
-    except (yaml.YAMLError, TypeError, ValueError, RecursionError) as exception:
-        raise AppError(
-            "MEMORY_SKILL_YAML_INVALID", "Skill front matter is invalid or unsupported", 400
-        ) from exception
-    ignored = sorted(key for key in data if key not in {"name", "description"})
-    warnings = ["Skill 仅导入审查文本；脚本、工具权限与其它声明不执行。"]
-    if ignored:
-        warnings.append("未启用 front matter 字段：" + ", ".join(ignored)[:1000])
-    return "".join(lines[end + 1 :]), data, warnings
 
 
 def _markdown_sections(text: str, fallback: str) -> list[tuple[str, str]]:
@@ -161,11 +103,9 @@ def parse_upload(
     ):
         raise AppError(
             "MEMORY_FORMAT_UNSUPPORTED",
-            "Supported formats: UTF-8 MD/TXT, DOCX, text PDF; Skill requires MD",
+            "Supported formats: UTF-8 MD/TXT, DOCX, text PDF",
             415,
         )
-    if metadata.kind == MemoryKind.SKILL and extension != "md":
-        raise AppError("MEMORY_FORMAT_UNSUPPORTED", "Skill must be a Markdown document", 415)
     document = None
     if extension in {"docx", "pdf"}:
         document = extract_document(content, extension)
@@ -178,16 +118,11 @@ def parse_upload(
     if any(ord(char) < 32 and char not in "\n\t" for char in text):
         raise AppError("MEMORY_TEXT_INVALID", "File contains binary control characters", 400)
     warnings = list(document["warnings"]) if document else []
-    info = {}
-    if metadata.kind == MemoryKind.SKILL:
-        text, info, warnings = _front_matter(text)
-        if not warnings:
-            warnings.append("Skill 仅导入审查文本；脚本和工具声明不执行。")
     if len(text.encode("utf-8")) > MAX_SOURCE_CONTENT_BYTES:
         raise AppError("MEMORY_SOURCE_TOO_LARGE", "Extracted text exceeds 256 KiB", 413)
     if not text.strip():
         raise AppError("MEMORY_TEXT_INVALID", "Document has no review text", 400)
-    title = metadata.title or info.get("name") or filename
+    title = metadata.title or filename
     if metadata.kind in {MemoryKind.PITFALL, MemoryKind.INCIDENT}:
         sections = [(title, text)]
     elif document:
@@ -220,9 +155,7 @@ def parse_upload(
         draft = MemorySourceDraft(
             kind=metadata.kind,
             title=title,
-            description=metadata.description
-            if metadata.description is not None
-            else info.get("description"),
+            description=metadata.description,
             entries=entries,
         )
     except ValidationError as exception:

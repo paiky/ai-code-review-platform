@@ -162,7 +162,7 @@ def create_manual_draft(
         raise AppError("MEMORY_TARGET_RETIRED", "新章节请使用项目关联与路径范围", 409)
     if project_id is None:
         require_library_schema(db)
-        if draft.kind not in {MemoryKind.STANDARD, MemoryKind.ARCHITECTURE, MemoryKind.SKILL}:
+        if draft.kind not in {MemoryKind.STANDARD, MemoryKind.ARCHITECTURE}:
             raise AppError("MEMORY_SHARING_INVALID", "Cases require a real project", 409)
     source = ReviewMemorySource(
         project_id=project_id,
@@ -237,7 +237,7 @@ def _is_shared(source: ReviewMemorySource) -> bool:
         source.visibility == SourceVisibility.SHARED
         and source.state == SourceState.PUBLISHED
         and source.deleted_at is None
-        and source.kind in {MemoryKind.STANDARD, MemoryKind.ARCHITECTURE, MemoryKind.SKILL}
+        and source.kind in {MemoryKind.STANDARD, MemoryKind.ARCHITECTURE}
         and source.origin != MemoryOrigin.FEEDBACK
         and (source.replacement_of_id is None or source.confirmed_at is not None)
     )
@@ -551,7 +551,7 @@ def _require_library_source(source: ReviewMemorySource) -> None:
     if source.project_id is not None:
         raise AppError("RESOURCE_NOT_FOUND", "Library asset not found", 404)
     if (
-        source.kind not in {MemoryKind.STANDARD, MemoryKind.ARCHITECTURE, MemoryKind.SKILL}
+        source.kind not in {MemoryKind.STANDARD, MemoryKind.ARCHITECTURE}
         or source.origin == MemoryOrigin.FEEDBACK
     ):
         raise AppError("MEMORY_SHARING_INVALID", "Cases require a real project", 409)
@@ -668,7 +668,7 @@ def update_source(
         if project_id is None and request.visibility != SourceVisibility.SHARED:
             raise AppError("MEMORY_SHARING_INVALID", "Library assets must remain shared", 409)
         if request.visibility == SourceVisibility.SHARED and (
-            source.kind not in {MemoryKind.STANDARD, MemoryKind.ARCHITECTURE, MemoryKind.SKILL}
+            source.kind not in {MemoryKind.STANDARD, MemoryKind.ARCHITECTURE}
             or source.origin == MemoryOrigin.FEEDBACK
         ):
             raise AppError(

@@ -6,7 +6,7 @@ import { allowsCore, blankEntry, DOCUMENT_ERRORS, KIND_OPTIONS, labelFor, upload
 import MemoryEntryFields from './MemoryEntryFields.jsx';
 
 const { Paragraph, Text, Title } = Typography;
-const kinds = KIND_OPTIONS.filter((item) => ['STANDARD', 'SKILL', 'ARCHITECTURE'].includes(item.value));
+const kinds = KIND_OPTIONS.filter((item) => ['STANDARD', 'ARCHITECTURE'].includes(item.value));
 const states = { pending: '待上传', uploading: '上传与解析中', succeeded: '已上传（生成草稿）', failed: '上传失败', unknown: '结果待确认' };
 
 export default function MemoryUploadPanel({
@@ -79,7 +79,7 @@ export default function MemoryUploadPanel({
     try {
       for (const row of batch) {
         if (stop.current || !mounted.current) break;
-        const problem = uploadProblem(row.file, row.metadata.kind);
+        const problem = uploadProblem(row.file);
         if (problem) { changeRow(row.id, { status: 'failed', error: problem }); continue; }
         changeRow(row.id, { status: 'uploading', error: null, submitted: row.metadata });
         controller.current = new AbortController();
@@ -118,7 +118,7 @@ export default function MemoryUploadPanel({
           <Text type="secondary">最多 20 个文件、合计 50 MiB，逐份上传并生成草稿</Text>
         </Upload.Dragger>
         <div className="memory-upload-footer">
-          <Text type="secondary">MD / TXT ≤ 1 MiB · DOCX / PDF ≤ 5 MiB<br />Skill 仅支持 Markdown；PDF 最多 100 页，不支持扫描件 OCR。</Text>
+          <Text type="secondary">MD / TXT ≤ 1 MiB · DOCX / PDF ≤ 5 MiB<br />PDF 最多 100 页，不支持扫描件 OCR。</Text>
           <Space wrap>
             <Button aria-label="开始上传" type="primary" disabled={busy || !libraryReady} onClick={() => submit()}>开始上传</Button>
             {busy && <Button aria-label="停止后续上传" disabled={stopping} onClick={() => { stop.current = true; setStopping(true); }}>停止后续上传</Button>}
@@ -164,7 +164,7 @@ export default function MemoryUploadPanel({
           { title: '状态 / 错误', width: 300, render: (_, row) => <>
             <Tag color={row.status === 'succeeded' ? 'green' : ['unknown', 'failed'].includes(row.status) ? 'orange' : 'default'}>{states[row.status]}</Tag>
             {row.error && <div className="memory-feedback-summary">{row.error}</div>}
-            {row.status === 'pending' && <Text type="danger">{uploadProblem(row.file, row.kind || metadata.kind)}</Text>}
+            {row.status === 'pending' && <Text type="danger">{uploadProblem(row.file)}</Text>}
             {row.status === 'unknown' && <div>请先到记忆资料核对是否已生成草稿，不能仅凭同名认定结果。本项不直接重试。</div>}
             {row.source && <div>草稿 #{row.source.id}</div>}
           </> },

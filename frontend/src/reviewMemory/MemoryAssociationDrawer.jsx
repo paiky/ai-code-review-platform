@@ -310,7 +310,7 @@ export default function MemoryAssociationDrawer({
                 allowClear
                 placeholder="全部共享类型"
                 options={KIND_OPTIONS.filter((item) =>
-                  catalog === 'owned' || ['STANDARD', 'ARCHITECTURE', 'SKILL'].includes(item.value)
+                  catalog === 'owned' || ['STANDARD', 'ARCHITECTURE'].includes(item.value)
                 )}
                 onChange={(kind) => setFilters((v) => ({ ...v, kind: kind || '', pageNo: 1 }))}
               />

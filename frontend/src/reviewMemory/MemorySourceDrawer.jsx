@@ -264,11 +264,11 @@ export default function MemorySourceDrawer({
         return;
       }
     } else if (!file) {
-      setError(new Error('请选择一个 MD／TXT／DOCX／PDF 文件，Skill 仅支持 Markdown。'));
+      setError(new Error('请选择一个 MD／TXT／DOCX／PDF 文件。'));
       return;
     }
     if (creation === 'upload') {
-      const problem = uploadProblem(file, metadata.kind);
+      const problem = uploadProblem(file);
       if (problem) {
         setError(new Error(problem));
         return;
@@ -572,12 +572,12 @@ export default function MemorySourceDrawer({
                   aria-label="资料类型"
                   disabled={Boolean(replacement) || Boolean(busy)}
                   options={KIND_OPTIONS.filter((item) => replacement ? item.value === replacement.kind : initial.library
-                    ? ['STANDARD', 'ARCHITECTURE', 'SKILL'].includes(item.value)
+                    ? ['STANDARD', 'ARCHITECTURE'].includes(item.value)
                     : ['PITFALL', 'INCIDENT'].includes(item.value))}
                   value={metadata.kind}
                   onChange={(kind) => {
                     setMetadata((current) => ({ ...current, kind }));
-                    const problem = file && uploadProblem(file, kind);
+                    const problem = file && uploadProblem(file);
                     setError(problem ? new Error(problem) : null);
                     setCreationEntry((current) => ({
                       ...current,
@@ -594,7 +594,7 @@ export default function MemorySourceDrawer({
                   maxLength={255}
                   value={metadata.title}
                   placeholder={
-                    creation === 'upload' ? '留空采用 Skill 名称或文件名' : '例如：订单服务缓存约定'
+                    creation === 'upload' ? '留空采用文件名' : '例如：订单服务缓存约定'
                   }
                   onChange={(event) => {
                     setMetadata((current) => ({
@@ -623,14 +623,10 @@ export default function MemorySourceDrawer({
                 <Form.Item
                   label="原文件"
                   required
-                  extra={
-                    metadata.kind === 'SKILL'
-                      ? '仅支持 UTF-8 Markdown（.md），单文件不超过 1 MiB。'
-                      : '每次选择一个文件：UTF-8 .md / .txt 不超过 1 MiB；.docx / 文本 .pdf 不超过 5 MiB。PDF 最多 100 页，不支持扫描件 OCR、旧 .doc、图片或压缩包。'
-                  }
+                  extra="每次选择一个文件：UTF-8 .md / .txt 不超过 1 MiB；.docx / 文本 .pdf 不超过 5 MiB。PDF 最多 100 页，不支持扫描件 OCR、旧 .doc、图片或压缩包。"
                 >
                   <Upload
-                    accept={metadata.kind === 'SKILL' ? '.md' : '.md,.txt,.docx,.pdf'}
+                    accept=".md,.txt,.docx,.pdf"
                     maxCount={1}
                     fileList={
                       file
@@ -645,7 +641,7 @@ export default function MemorySourceDrawer({
                         : []
                     }
                     beforeUpload={(next) => {
-                      const problem = uploadProblem(next, metadata.kind);
+                      const problem = uploadProblem(next);
                       if (problem) {
                         setError(new Error(problem));
                         return Upload.LIST_IGNORE;
@@ -667,14 +663,11 @@ export default function MemorySourceDrawer({
                     </Button>
                   </Upload>
                   <Paragraph type="secondary" className="memory-top-space">
-                    上传后请对照原件核对章节、适用条件和解析诊断，再选择章节发布；超长章节需人工拆分。多份规范、Skill 和案例可分别添加，按项目范围共同使用。
+                    上传后请对照原件核对章节、适用条件和解析诊断，再选择章节发布；超长章节需人工拆分。多份团队规范、架构约定和案例可分别添加，按项目范围共同使用。
                   </Paragraph>
                 </Form.Item>
               )}
             </Form>
-            {metadata.kind === 'SKILL' && (
-              <Paragraph type="secondary">Skill 仅导入审查文本；脚本、工具声明和权限均不执行。</Paragraph>
-            )}
             <MemoryEntryFields
               value={creationEntry}
               onChange={(next) => {
@@ -882,7 +875,7 @@ export default function MemorySourceDrawer({
                     }
                   />
                 </Form.Item>
-                {source.projectId != null && ['STANDARD', 'ARCHITECTURE', 'SKILL'].includes(source.kind) && (
+                {source.projectId != null && ['STANDARD', 'ARCHITECTURE'].includes(source.kind) && (
                   <Form.Item
                     label="共享范围"
                     extra="仅已发布共享资料进入共享目录；存在其他 ACTIVE 引用时不能改回私有。"

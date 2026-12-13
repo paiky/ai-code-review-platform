@@ -185,29 +185,6 @@ body {
   min-width: 0;
 }
 
-.settings-page-heading {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding-block: 16px 8px;
-}
-
-.settings-page-heading .ant-typography {
-  margin: 0;
-}
-
-.settings-page-heading .settings-card-icon {
-  flex-basis: 34px;
-  width: 34px;
-  height: 34px;
-  border: 1px solid #cfe4f3;
-  border-radius: 6px;
-  color: #1769aa;
-  background: #eaf4fb;
-  font-size: 14px;
-}
-
 .settings-card-header {
   display: flex;
   align-items: flex-start;

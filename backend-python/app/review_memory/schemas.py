@@ -17,7 +17,6 @@ MAX_CORE_BYTES = 8000
 
 class MemoryKind(StrEnum):
     STANDARD = "STANDARD"
-    SKILL = "SKILL"
     PITFALL = "PITFALL"
     ARCHITECTURE = "ARCHITECTURE"
     INCIDENT = "INCIDENT"
@@ -106,7 +105,8 @@ class MemorySelectedSummary(MemorySchema):
     source_version: int = Field(alias="sourceVersion", gt=0)
     entry_version: int = Field(alias="entryVersion", gt=0)
     binding_version: int = Field(alias="bindingVersion", gt=0)
-    kind: MemoryKind
+    # Pre-V78 review snapshots retain their original kind.
+    kind: MemoryKind | Literal["SKILL"]
     load_mode: LoadMode = Field(alias="loadMode")
     content_hash: str = Field(alias="contentHash", pattern=r"^[a-f0-9]{64}$")
     title: str = Field(max_length=160)
@@ -319,7 +319,7 @@ class MemorySourceImpact(MemorySchema):
 
 
 class MemorySharedQuery(MemorySchema):
-    kind: Literal["STANDARD", "ARCHITECTURE", "SKILL"] | None = None
+    kind: Literal["STANDARD", "ARCHITECTURE"] | None = None
     keyword: str | None = Field(default=None, max_length=128)
     page_no: int = Field(default=1, alias="pageNo", ge=1)
     page_size: int = Field(default=20, alias="pageSize", ge=1, le=100)

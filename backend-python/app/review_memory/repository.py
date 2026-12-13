@@ -40,7 +40,7 @@ def shared_source_conditions() -> list:
         ReviewMemorySource.visibility == SourceVisibility.SHARED,
         ReviewMemorySource.state == SourceState.PUBLISHED,
         ReviewMemorySource.deleted_at.is_(None),
-        ReviewMemorySource.kind.in_(("STANDARD", "ARCHITECTURE", "SKILL")),
+        ReviewMemorySource.kind.in_(("STANDARD", "ARCHITECTURE")),
         ReviewMemorySource.origin != "FEEDBACK",
         or_(
             ReviewMemorySource.replacement_of_id.is_(None),
@@ -198,7 +198,7 @@ def list_library_sources(
     if filters.category is not None:
         conditions.append(
             ReviewMemorySource.kind.in_(
-                ("STANDARD", "SKILL", "ARCHITECTURE")
+                ("STANDARD", "ARCHITECTURE")
                 if filters.category == "DOCUMENT"
                 else ("PITFALL", "INCIDENT")
             )

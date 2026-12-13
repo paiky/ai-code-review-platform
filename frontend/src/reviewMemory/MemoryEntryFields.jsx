@@ -78,7 +78,7 @@ export default function MemoryEntryFields({
         extra={
           allowsCore(kind)
             ? '核心约定须通过服务端的项目总预算校验。'
-            : 'Skill 和案例只允许按需加载。'
+            : '案例只允许按需加载。'
         }
       >
         <Select

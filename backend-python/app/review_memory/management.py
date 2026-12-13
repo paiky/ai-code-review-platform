@@ -26,7 +26,7 @@ def get_source(db: Session, source_id: int):
         raise AppError("RESOURCE_NOT_FOUND", "Memory source not found", 404)
     if source.project_id is not None:
         return get_project_source(db, source.project_id, source_id)
-    if source.kind not in {"STANDARD", "ARCHITECTURE", "SKILL"} or source.origin == "FEEDBACK":
+    if source.kind not in {"STANDARD", "ARCHITECTURE"} or source.origin == "FEEDBACK":
         raise AppError("MEMORY_DATA_INVALID", "Project cases require a real project", 409)
     return _source_detail(db, source, None, management=True)
 

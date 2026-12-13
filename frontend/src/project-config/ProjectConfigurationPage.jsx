@@ -11,7 +11,6 @@ import {
 } from 'antd';
 import {
   CloseOutlined,
-  FolderOpenOutlined,
   RobotOutlined,
   SearchOutlined
 } from '@ant-design/icons';
@@ -24,7 +23,7 @@ import ProjectConfigurationTable from './ProjectConfigurationTable.jsx';
 import WebhookLibrary from './WebhookLibrary.jsx';
 import './projectConfiguration.css';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 export default function ProjectConfigurationPage({ onDirtyChange }) {
   const [activeTab, setActiveTab] = useState('projects');
   const [filters, setFilters] = useState({ ...EMPTY_PROJECT_FILTERS });
@@ -179,11 +178,6 @@ export default function ProjectConfigurationPage({ onDirtyChange }) {
 
   return (
     <div className="project-config-page">
-      <header className="settings-page-heading">
-        <span className="settings-card-icon" aria-hidden="true"><FolderOpenOutlined /></span>
-        <Title level={4}>项目配置</Title>
-      </header>
-
       <Tabs
         activeKey={activeTab}
         onChange={changeTab}

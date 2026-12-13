@@ -330,7 +330,7 @@ UPLOAD_BODY = {
                         "file": {
                             "type": "string",
                             "format": "binary",
-                            "description": "MD/TXT/SKILL.md <= 1 MiB; DOCX/text PDF <= 5 MiB",
+                            "description": "MD/TXT <= 1 MiB; DOCX/text PDF <= 5 MiB",
                         },
                         "metadata": {
                             "type": "string",

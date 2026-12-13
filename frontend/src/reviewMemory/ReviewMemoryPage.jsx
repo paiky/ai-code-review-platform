@@ -9,15 +9,17 @@ import {
   Input,
   message,
   Modal,
+  Popover,
   Select,
   Space,
   Spin,
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography
 } from 'antd';
-import { BookOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons';
+import { DownOutlined, FilterOutlined, InfoCircleOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
 import { fetchApi } from '../api.js';
 import { registerSettingsNavigationGuard } from '../settingsNavigation.js';
 import { getMemoryCapabilities, getMemorySettings, listLibrarySources } from './api.js';
@@ -42,7 +44,7 @@ import MemorySourceProjectsDrawer from './MemorySourceProjectsDrawer.jsx';
 import './reviewMemory.css';
 
 const { Title, Paragraph, Text } = Typography;
-const DOCUMENT_KINDS = ['STANDARD', 'SKILL', 'ARCHITECTURE'];
+const DOCUMENT_KINDS = ['STANDARD', 'ARCHITECTURE'];
 const CASE_KINDS = ['PITFALL', 'INCIDENT'];
 
 export default function ReviewMemoryPage() {
@@ -68,6 +70,7 @@ export default function ReviewMemoryPage() {
   const [projectRetry, setProjectRetry] = useState(0);
   const [caseTab, setCaseTab] = useState('feedbacks');
   const [caseFiltersOpen, setCaseFiltersOpen] = useState(false);
+  const [advancedDraft, setAdvancedDraft] = useState(null);
   const [projectFeedbackOpen, setProjectFeedbackOpen] = useState(false);
   const feedbackView = isCases && caseTab === 'feedbacks';
   const showList = isLibrary && !feedbackView;
@@ -306,12 +309,13 @@ export default function ReviewMemoryPage() {
   }));
   if (projectId && !currentProject)
     projectOptions.unshift({ value: projectId, label: projectName });
-  const updateQuery = (patch) => requestLeave(() => {
+  const updateQuery = (patch, filterPatch = {}) => requestLeave(() => {
     const query = new URLSearchParams(location.search);
     Object.entries(patch).forEach(([key, value]) => value ? query.set(key, value) : query.delete(key));
     query.delete('sourceId');
     navigate({ pathname: location.pathname, search: query.toString(), hash: location.hash });
-    changeFilter(patch.tab ? { kind: '', keyword: '' } : {});
+    changeFilter(patch.tab ? { kind: '', keyword: '' } : filterPatch);
+    setAdvancedDraft(null);
     if (patch.tab) setSearch('');
   });
   const openDrawer = (initial) => {
@@ -347,8 +351,9 @@ export default function ReviewMemoryPage() {
       render: (value) => labelFor(KIND_OPTIONS, value)
     },
     {
-      title: '历史端标签',
-      width: isCases ? 135 : 96,
+      title: isCases ? '历史端标签' : <>历史端标签 <Tooltip title="历史端标签包含草稿和停用章节。审查按项目已关联的章节和路径选择资料。">
+        <InfoCircleOutlined tabIndex={0} aria-label="历史端标签说明" /></Tooltip></>,
+      width: isCases ? 135 : 116,
       render: (_, record) => <>
         {!record.hasEntries ? '未设置' : <>
           {record.hasUnrestrictedTarget && <Tag>未标注</Tag>}
@@ -414,51 +419,68 @@ export default function ReviewMemoryPage() {
   </div>;
   const changeCaseTab = (next) => requestLeave(() => setCaseTab(next));
   const selectedKind = kindOptions.includes(filters.kind) ? filters.kind : undefined;
-  const sourceSearch = <Input.Search aria-label={isCases ? '搜索案例' : '搜索资料'} value={search} maxLength={128}
-    placeholder={isCases ? '搜索案例标题或正文' : '搜索标题或正文'} allowClear onChange={(event) => setSearch(event.target.value)}
+  const sourceSearch = <Input.Search aria-label="搜索案例" value={search} maxLength={128}
+    placeholder="搜索案例标题或正文" allowClear onChange={(event) => setSearch(event.target.value)}
     onSearch={(keyword) => changeFilter({ keyword: keyword.trim() })} />;
-  const issueTypeFilter = <Select aria-label="问题类型筛选" allowClear value={filters.issueType || undefined} placeholder="全部问题"
-    options={ISSUE_OPTIONS} onChange={(issueType) => changeFilter({ issueType: issueType || '' })} />;
+  const advanced = { ownerProjectId, usingProjectId, issueType: filters.issueType };
+  const advancedCount = Object.values(advanced).filter(Boolean).length;
+  const displayed = isCases ? advanced : advancedDraft || advanced;
+  const changeAdvanced = (key, value) => {
+    if (!isCases) setAdvancedDraft(current => ({ ...current, [key]: value || '' }));
+    else if (key === 'issueType') changeFilter({ issueType: value || '' });
+    else updateQuery({ [key]: value });
+  };
+  const applyAdvanced = ({ ownerProjectId, usingProjectId, issueType }) => {
+    updateQuery({ ownerProjectId, usingProjectId }, { issueType: issueType || '', keyword: search.trim() });
+  };
+  const resetLibrary = () => {
+    setSearch('');
+    updateQuery({ ownerProjectId: '', usingProjectId: '' }, { targetType: '', kind: '', state: '', issueType: '', keyword: '' });
+  };
+  const searchLibrary = () => changeFilter({ keyword: search.trim() });
   const sourceFilters = <>
-    <label><Text strong>历史端标签</Text><Select aria-label="历史端标签筛选" allowClear
-      value={filters.targetType || undefined} placeholder="全部标签" options={TARGET_TYPE_OPTIONS}
+    <label>{isCases && <Text strong>历史端标签</Text>}<Select aria-label="历史端标签筛选" allowClear
+      value={filters.targetType || undefined} placeholder={isCases ? '全部标签' : '历史端标签'} options={TARGET_TYPE_OPTIONS}
       onChange={(targetType) => changeFilter({ targetType: targetType || '' })} /></label>
-    <label><Text strong>{isCases ? '案例类型' : '资料类型'}</Text><Select aria-label={isCases ? '案例类型筛选' : '资料类型筛选'} allowClear
-      value={selectedKind} placeholder="全部类型"
+    <label>{isCases && <Text strong>案例类型</Text>}<Select aria-label={isCases ? '案例类型筛选' : '资料类型筛选'} allowClear
+      value={selectedKind} placeholder={isCases ? '全部类型' : '资料类型'}
       options={KIND_OPTIONS.filter((item) => kindOptions.includes(item.value))}
       onChange={(kind) => changeFilter({ kind: kind || '' })} /></label>
-    <label><Text strong>发布状态</Text><Select aria-label="资料状态筛选" allowClear value={filters.state || undefined}
-      placeholder="全部状态" options={STATE_OPTIONS} onChange={(state) => changeFilter({ state: state || '' })} /></label>
+    <label>{isCases && <Text strong>发布状态</Text>}<Select aria-label="资料状态筛选" allowClear value={filters.state || undefined}
+      placeholder={isCases ? '全部状态' : '发布状态'} options={STATE_OPTIONS} onChange={(state) => changeFilter({ state: state || '' })} /></label>
   </>;
   const advancedSourceFilters = <>
-    {[['ownerProjectId', '归属项目筛选', ownerProjectId], ['usingProjectId', '使用项目筛选', usingProjectId]].map(([key, label, value]) => (
-      <label className={isCases ? undefined : 'memory-project-select'} key={key}><Text strong>{label}</Text>
-        <Select aria-label={label} allowClear showSearch={{ filterOption: false, onSearch: setProjectSearch }}
+    {[['ownerProjectId', '归属项目', displayed.ownerProjectId], ['usingProjectId', '使用项目', displayed.usingProjectId]].map(([key, label, value]) => (
+      <label key={key}><Text strong>{label}{isCases && '筛选'}
+        {!isCases && key === 'usingProjectId' && <Tooltip title="使用项目按已添加关系筛选，不代表本次审查加载。"><InfoCircleOutlined tabIndex={0} aria-label="使用项目说明" /></Tooltip>}
+      </Text>
+        <Select aria-label={`${label}筛选`} allowClear showSearch={{ filterOption: false, onSearch: setProjectSearch }}
           value={value || undefined} loading={projectLoading}
           options={value && !projectOptions.some((item) => item.value === value) ? [{ value, label: projectLabel(value) }, ...projectOptions] : projectOptions}
-          placeholder="全部项目" onChange={(next) => updateQuery({ [key]: next })} />
+          placeholder="全部项目" onChange={(next) => changeAdvanced(key, next)} />
       </label>
     ))}
-    <label><Text strong>问题类型</Text>{issueTypeFilter}</label>
-    <Text type="secondary">使用项目按已添加关系筛选，不代表本次审查加载。</Text>
+    <label><Text strong>问题类型</Text><Select aria-label="问题类型筛选" allowClear value={displayed.issueType || undefined}
+      placeholder="全部问题" options={ISSUE_OPTIONS} onChange={(value) => changeAdvanced('issueType', value)} /></label>
+    {isCases && <Text type="secondary">使用项目按已添加关系筛选，不代表本次审查加载。</Text>}
   </>;
-  const sourceActions = <Space wrap>
-    <Button icon={<ReloadOutlined />} aria-label={isCases ? '刷新案例' : '刷新'} title={isCases ? '刷新案例' : undefined}
-      loading={loading} onClick={() => setRefresh((value) => value + 1)}>{!isCases && '刷新'}</Button>
-    {!isCases && <Button aria-label="上传资料" icon={<UploadOutlined />} onClick={() => updateQuery({ tab: 'upload' })}>上传资料</Button>}
+  const sourceActions = <Space wrap={isCases}>
+    {isCases ? <Button icon={<ReloadOutlined />} aria-label="刷新案例" title="刷新案例" loading={loading}
+      onClick={() => setRefresh((value) => value + 1)} />
+      : <Button icon={<SearchOutlined />} loading={loading} onClick={searchLibrary}>搜索</Button>}
     <Button type="primary" icon={<PlusOutlined />}
       onClick={() => openDrawer({ mode: 'manual', kind: filters.kind || (isCases ? 'PITFALL' : 'STANDARD'), library: !isCases })}>
       {isCases ? '新建案例' : '新建条目'}
     </Button>
   </Space>;
-  const caseFilterCount = [filters.targetType, selectedKind, filters.state, ownerProjectId, usingProjectId, filters.issueType].filter(Boolean).length;
+  const filterCount = [filters.targetType, selectedKind, filters.state].filter(Boolean).length + advancedCount;
   const sourceList = <>
     {isCases ? <>
       <div className="memory-case-toolbar">
         <div className="memory-case-controls">
           {sourceSearch}
           <Button icon={<FilterOutlined />} aria-expanded={caseFiltersOpen} aria-controls="memory-saved-case-filters"
-            onClick={() => setCaseFiltersOpen((open) => !open)}>筛选{caseFilterCount ? `（${caseFilterCount}）` : ''}</Button>
+            onClick={() => setCaseFiltersOpen((open) => !open)}>筛选{filterCount ? `（${filterCount}）` : ''}</Button>
         </div>
         {sourceActions}
       </div>
@@ -468,33 +490,43 @@ export default function ReviewMemoryPage() {
       </div>
     </> : <>
       <section className="memory-library-filters" aria-label="资料筛选">
-        <div className="memory-simple-filters">
-          <label><Text strong>关键词</Text>{sourceSearch}</label>
+        <div className="memory-library-toolbar">
+          <Input aria-label="搜索资料" placeholder="搜索标题或正文" value={search} allowClear maxLength={128}
+            prefix={<SearchOutlined />} onChange={event => setSearch(event.target.value)} onPressEnter={searchLibrary}
+            onClear={() => changeFilter({ keyword: '' })} />
           {sourceFilters}
+          <Popover trigger="click" placement="bottomRight" title="更多筛选" open={!!advancedDraft}
+            onOpenChange={open => setAdvancedDraft(open ? advanced : null)}
+            content={<div className="memory-advanced-fields" onKeyDown={event => {
+              if (event.key === 'Escape') setAdvancedDraft(null);
+            }}>
+              {advancedSourceFilters}
+              <div className="memory-filter-actions">
+                <Button type="link" onClick={() => setAdvancedDraft({})}>清空条件</Button>
+                <Button onClick={() => setAdvancedDraft(null)}>取消</Button>
+                <Button type="primary" onClick={() => applyAdvanced(displayed)}>应用</Button>
+              </div>
+            </div>}>
+            <Button icon={<FilterOutlined />} aria-expanded={!!advancedDraft} type={advancedCount ? 'primary' : 'default'} ghost={!!advancedCount}>
+              更多筛选{advancedCount ? ` (${advancedCount})` : ''}<DownOutlined />
+            </Button>
+          </Popover>
+          <Button type="link" icon={<UndoOutlined />} disabled={!filterCount && !search && !filters.keyword} onClick={resetLibrary}>重置</Button>
+          {sourceActions}
         </div>
-        <details className="memory-more-filters" open>
-          <summary>更多筛选（项目 / 问题类型）{(ownerProjectId || usingProjectId || filters.issueType) &&
-            ` · 已选 ${[ownerProjectId, usingProjectId, filters.issueType].filter(Boolean).length} 项`}</summary>
-          <div className="memory-advanced-fields">{advancedSourceFilters}</div>
-        </details>
       </section>
-      <div className="memory-toolbar memory-list-actions memory-top-space">
-        <Title level={4}>记忆资料列表</Title>
-        {sourceActions}
-      </div>
-      <Paragraph type="secondary">历史端标签包含草稿和停用章节。审查按项目已关联的章节和路径选择资料。</Paragraph>
     </>}
     {error && <Alert type="error" showIcon title="资料加载失败" description={error}
       action={<Button onClick={() => setRefresh((value) => value + 1)}>重试</Button>} />}
     {isCases && page.total === 0 ? <Spin spinning={loading}>
       <div className="memory-case-results" aria-busy={loading}>
         {!loading && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={error ? '加载失败，请重试' : caseFilterCount || filters.keyword ? '没有符合筛选条件的案例' : '暂无已沉淀案例'}>
-          {!error && !caseFilterCount && !filters.keyword && <Button type="link" onClick={() => changeCaseTab('feedbacks')}>去整理误报</Button>}
+          description={error ? '加载失败，请重试' : filterCount || filters.keyword ? '没有符合筛选条件的案例' : '暂无已沉淀案例'}>
+          {!error && !filterCount && !filters.keyword && <Button type="link" onClick={() => changeCaseTab('feedbacks')}>去整理误报</Button>}
         </Empty>}
       </div>
     </Spin> : <Table className={isCases ? undefined : 'memory-library-table'} size={isCases ? undefined : 'middle'}
-      rowKey="id" dataSource={page.items} columns={columns} loading={loading} scroll={{ x: isCases ? 1100 : 927 }}
+      rowKey="id" dataSource={page.items} columns={columns} loading={loading} scroll={{ x: isCases ? 1100 : 947 }}
       locale={{ emptyText: error ? '加载失败，请重试' : '暂无符合条件的资料，可以上传或新建' }}
       pagination={{ current: filters.pageNo, pageSize: filters.pageSize, total: page.total,
         hideOnSinglePage: isCases && page.total <= 20, showSizeChanger: !isCases || page.total > 20,
@@ -511,10 +543,6 @@ export default function ReviewMemoryPage() {
   return (
     <section className="settings-route-panel memory-page" aria-label="项目记忆库" data-settings-section="review-memory">
       {contextHolder}
-      <header className="settings-page-heading">
-        <span className="settings-card-icon" aria-hidden="true"><BookOutlined /></span>
-        <Title level={4}>项目记忆库</Title>
-      </header>
       <Tabs aria-label="项目记忆库页签" activeKey={activeTab}
         items={[{ key: 'upload', label: '上传资料' }, { key: 'library', label: '记忆资料' }, { key: 'cases', label: '案例与打标' }, { key: 'style', label: '项目审查风格' }, { key: 'projects', label: '项目关联' }]}
         onChange={(tab) => updateQuery({ tab })} />
@@ -597,7 +625,7 @@ export default function ReviewMemoryPage() {
       </TabContent>
       {drawer?.mode === 'feedback' ? (
         <MemoryFeedbackDrawer key={`${drawer.projectId || projectId}-${drawer.key}`} projectId={drawer.projectId || projectId}
-          feedbackId={drawer.feedbackId} onClose={() => requestLeave(() => {})}
+          feedbackId={drawer.feedbackId} projectLabel={projectLabel} onClose={() => requestLeave(() => {})}
           onDirtyChange={handleDirty} onBusyChange={handleBusy} onSaved={handleSaved} />
       ) : drawer?.mode === 'projects' ? (
         <MemorySourceProjectsDrawer key={drawer.key} initial={drawer}

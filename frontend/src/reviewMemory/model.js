@@ -2,9 +2,8 @@ import { TARGET_TYPE_OPTIONS } from '../project-config/projectConfigurationModel
 
 export { TARGET_TYPE_OPTIONS };
 export const KIND_OPTIONS = [
-  { value: 'STANDARD', label: '代码规范' },
+  { value: 'STANDARD', label: '团队规范' },
   { value: 'ARCHITECTURE', label: '架构约定' },
-  { value: 'SKILL', label: '审查 Skill' },
   { value: 'PITFALL', label: '踩坑案例' },
   { value: 'INCIDENT', label: '事故模式' }
 ];
@@ -118,9 +117,8 @@ export function sourceUseProblem(source, projectId, hasActiveEntries) {
   return null;
 }
 
-export function uploadProblem(file, kind) {
+export function uploadProblem(file) {
   const extension = file.name.split('.').at(-1).toLowerCase();
-  if (kind === 'SKILL' && extension !== 'md') return 'Skill 仅支持 Markdown（.md）文件。';
   if (!['md', 'txt', 'docx', 'pdf'].includes(extension)) {
     return '请选择 .md / .txt / .docx / .pdf 文件；不支持旧 .doc、图片或压缩包。';
   }

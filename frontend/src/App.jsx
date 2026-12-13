@@ -41,7 +41,6 @@ import {
   Typography
 } from 'antd';
 import {
-  ApiOutlined,
   ApartmentOutlined,
   ArrowLeftOutlined,
   BellOutlined,
@@ -59,7 +58,6 @@ import {
   EyeOutlined,
   FileTextOutlined,
   FileSearchOutlined,
-  GlobalOutlined,
   MenuFoldOutlined,
   MenuOutlined,
   MenuUnfoldOutlined,
@@ -8274,25 +8272,13 @@ function TemplateConfig() {
           aria-label={activeSettingsSection?.label || '设置'}
           data-settings-section={activeSettingsSection?.key || ''}
         >
-          {activeSettingsSection?.key === 'global-settings' && (
-            <header className="settings-page-heading">
-              <span className="settings-card-icon" aria-hidden="true"><GlobalOutlined /></span>
-              <Title level={4}>全局设置</Title>
-            </header>
-          )}
           {activeSettingsSection?.key === 'ai-review-settings' && (
-            <>
-              <header className="settings-page-heading">
-                <span className="settings-card-icon" aria-hidden="true"><ApiOutlined /></span>
-                <Title level={4}>AI Review 配置</Title>
-              </header>
-              <Tabs
-                aria-label="AI Review 配置页签"
-                activeKey={activeSettingsSection.tabKey}
-                items={aiReviewTabItems}
-                onChange={changeAiReviewSettingsTab}
-              />
-            </>
+            <Tabs
+              aria-label="AI Review 配置页签"
+              activeKey={activeSettingsSection.tabKey}
+              items={aiReviewTabItems}
+              onChange={changeAiReviewSettingsTab}
+            />
           )}
           {activeSettingsItem?.children || <Empty description="设置模块不存在" />}
         </section>
