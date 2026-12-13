@@ -17,7 +17,7 @@ from app.change_analysis.service import AGGREGATE_TYPES
 from app.core.errors import AppError
 from app.project_integration.schemas import TargetType
 from app.review_feedback.models import ReviewItemFeedback
-from app.review_memory.feedback import feedback_digest
+from app.review_memory.feedback import valid_case_feedback
 from app.review_memory.models import (
     ReviewMemoryEntry,
     ReviewMemoryProjectSource,
@@ -141,16 +141,7 @@ def _applicable(row, paths: list[str], skips: Counter) -> bool:
 
 def _valid_feedback(row):
     source, _, binding, feedback = row
-    return (
-        feedback is not None
-        and feedback.project_id == source.project_id
-        and binding.project_id == source.project_id
-        and source.visibility == "PROJECT"
-        and feedback.source_type == "AI_FINDING"
-        and feedback.feedback_type == "FALSE_POSITIVE"
-        and feedback.status == "VALID"
-        and source.feedback_digest == feedback_digest(feedback)
-    )
+    return valid_case_feedback(source, binding.project_id, feedback)
 
 
 def project_style(db, project_id):

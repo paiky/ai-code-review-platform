@@ -34,6 +34,14 @@ export function listSourceProjects(sourceId, filters, signal) {
   return request(`/api/review-memory/sources/${sourceId}/projects?${new URLSearchParams(filters)}`, { signal });
 }
 
+export function listMemoryProjects(filters, signal) {
+  const query = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== '' && value != null) query.set(key, String(value));
+  });
+  return request(`/api/review-memory/projects?${query}`, { signal });
+}
+
 export function listProjectBindings(projectId, filters, signal) {
   return request(`${root(projectId)}/bindings?${new URLSearchParams(filters)}`, { signal });
 }

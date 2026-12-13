@@ -4,6 +4,7 @@ import {
   Button,
   Checkbox,
   Drawer,
+  Dropdown,
   Empty,
   Form,
   Input,
@@ -11,12 +12,11 @@ import {
   Select,
   Space,
   Spin,
-  Steps,
   Tag,
   Typography,
   Upload
 } from 'antd';
-import { DownloadOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
+import { DownOutlined, EditOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
 import { formatDateTime } from '../dateTime.js';
 import MemoryEntryFields from './MemoryEntryFields.jsx';
 import { downloadOriginal, getSource, getSourceImpact, mutateSource, uploadSource } from './api.js';
@@ -26,6 +26,7 @@ import {
   bytes,
   entryDraft,
   bindingEntryLabel,
+  ISSUE_OPTIONS,
   KIND_OPTIONS,
   labelFor,
   ORIGIN_LABELS,
@@ -80,6 +81,8 @@ export default function MemorySourceDrawer({
   const [latest, setLatest] = useState(null);
   const [replacement, setReplacement] = useState(null);
   const [publishPreview, setPublishPreview] = useState(null);
+  const [publishedNow, setPublishedNow] = useState(0);
+  const [projectCount, setProjectCount] = useState(initial.activeBindingCount);
   const [operatorName, setOperatorName] = useState('');
   const [impactView, setImpactView] = useState(null);
   const uploadController = useRef(null);
@@ -89,6 +92,14 @@ export default function MemorySourceDrawer({
     ? touched
     : Boolean(editor && JSON.stringify(editor.value) !== editor.baseline);
   const readOnly = !source?.canManage;
+  const publishedCount = source?.state === 'PUBLISHED'
+    ? source.entries.filter((item) => item.state === 'ACTIVE').length : 0;
+  const hasDrafts = source?.entries.some((item) => item.state === 'DRAFT');
+  const disabledSource = source?.state === 'DISABLED';
+  const showPublish = !readOnly && (disabledSource || hasDrafts || selected.length > 0);
+  const publishLabel = disabledSource ? '重新发布' : source?.state === 'PUBLISHED' ? '发布变更' : '确认发布';
+  const caseSource = ['PITFALL', 'INCIDENT'].includes(source?.kind);
+  const projectAction = !ownerOptions || caseSource ? '项目使用范围' : projectCount === 0 ? '关联项目' : '管理使用项目';
 
   useEffect(() => {
     if (source) onLoaded?.(source);
@@ -111,16 +122,24 @@ export default function MemorySourceDrawer({
   }, [onDirtyChange, onBusyChange]);
 
   function adopt(next) {
+    const uncheckedDrafts = new Set(source?.entries
+      .filter((item) => item.state === 'DRAFT' && !selected.includes(item.id))
+      .map((item) => item.id));
     setSource(next);
+    setPublishedNow(0);
+    if (source && next.id !== source.id) setProjectCount(undefined);
     setCreation(null);
     setTouched(false);
     setEditor(null);
+    const preferred = ['PITFALL', 'INCIDENT'].includes(next.kind) && next.binding?.state === 'ACTIVE'
+      ? next.entries.find((item) => item.state === 'ACTIVE' && (next.binding.entryIds == null
+        ? !next.binding.targetType && !item.targetType : next.binding.entryIds.includes(item.id))) : null;
     setActiveId((current) =>
-      next.entries.some((item) => item.id === current) ? current : next.entries[0]?.id
+      next.entries.some((item) => item.id === current) ? current : preferred?.id ?? next.entries[0]?.id
     );
-    setSelected(
+    setSelected(!next.canManage || next.state === 'DISABLED' ? [] :
       next.entries
-        .filter((item) => item.state === 'DRAFT' && !publicationError(item))
+        .filter((item) => item.state === 'DRAFT' && !uncheckedDrafts.has(item.id) && !publicationError(item))
         .map((item) => item.id)
     );
     setLatest(null);
@@ -189,16 +208,15 @@ export default function MemorySourceDrawer({
     }
   }
 
-  function impactContent(impact) {
+  function impactContent(impact, editingPublished = false) {
     return (
       <>
         <Paragraph>
-          影响的 ACTIVE 关联项目（{impact.projectIds.length} 个）：
-          {impact.projectIds.map(projectLabel).join('、') || '无'}。
+          {impact.projectIds.length
+            ? `影响 ${impact.projectIds.length} 个已关联项目：${impact.projectIds.map(projectLabel).join('、')}。历史任务不变。`
+            : '当前没有已关联项目。'}
         </Paragraph>
-        <Paragraph>
-          保存已发布章节会将其转为草稿，以上项目均暂时无法使用该章节。共享修改对所有使用项目生效，历史任务不变。
-        </Paragraph>
+        {editingPublished && <Paragraph>保存后本章节将转为草稿，重新发布前所有项目均无法使用该章节。</Paragraph>}
       </>
     );
   }
@@ -223,7 +241,7 @@ export default function MemorySourceDrawer({
       (await new Promise((resolve) =>
         Modal.confirm({
           title: '确认修改资料及其项目影响',
-          content: impactContent(impact),
+          content: impactContent(impact, payload?.entry && method === 'PUT' && active?.state === 'ACTIVE'),
           okText: '确认影响并继续',
           cancelText: '取消',
           onOk: () => {
@@ -405,7 +423,12 @@ export default function MemorySourceDrawer({
         ...(operatorName.trim() ? { operatorName: operatorName.trim() } : {})
       })
     );
-    if (result) setPublishPreview(null);
+    if (result) {
+      setPublishedNow(publishPreview.entries.length);
+      setProjectCount(publishPreview.impact.projectIds.length);
+      setSelected([]);
+      setPublishPreview(null);
+    }
   }
 
   async function compareLatest() {
@@ -414,6 +437,56 @@ export default function MemorySourceDrawer({
     });
     if (result) setLatest(result);
   }
+
+  function startReplacement() {
+    guardLocal(() => {
+      setReplacement(source);
+      setMetadata({ kind: source.kind, title: source.title, description: source.description || '' });
+      setCreationEntry(blankEntry(source.kind));
+      setFile(null);
+      setTouched(false);
+      setEditor(null);
+      setCreation('upload');
+    });
+  }
+
+  async function previewImpact() {
+    const impact = await perform(() => getSourceImpact(projectId, source.id), { adoptResult: false });
+    if (impact) {
+      setImpactView(impact);
+      setProjectCount(impact.projectIds.length);
+    }
+  }
+
+  const actions = [
+    !readOnly && { key: 'edit', label: '编辑资料信息', onClick: () => beginEdit('meta') },
+    source?.canDownloadOriginal && {
+      key: 'download', label: '下载原件',
+      onClick: () => perform(() => downloadOriginal(projectId, source, initial.library), { adoptResult: false })
+    },
+    !readOnly && { key: 'replace', label: '替换文件', onClick: startReplacement },
+    !readOnly && { key: 'impact', label: '查看影响项目', onClick: previewImpact },
+    source && !publishedCount && {
+      key: 'projects', label: ownerOptions && !caseSource ? '管理使用项目' : '项目使用范围', onClick: () => onManageBinding(source)
+    },
+    !readOnly && { type: 'divider' },
+    !readOnly && source.state === 'PUBLISHED' && {
+      key: 'disable', label: '停用资料',
+      onClick: () => confirmAction(
+        '停用资料并影响全部使用项目？',
+        () => changeSource(`sources/${source.id}/state`, 'PUT', { state: 'DISABLED', expectedVersion: source.version }),
+        '所有使用项目均无法在后续审查中检索这份资料；历史任务不变。'
+      )
+    },
+    !readOnly && {
+      key: 'delete', label: '删除资料', danger: true,
+      onClick: () => confirmAction(
+        '删除资料并影响全部使用项目？',
+        () => changeSource(`sources/${source.id}?expectedVersion=${source.version}`, 'DELETE'),
+        '影响全部使用项目，资料仅保留用于追溯，当前没有恢复入口。'
+      )
+    }
+  ].filter(Boolean);
 
   const footer = creation ? (
     <Space wrap>
@@ -428,38 +501,48 @@ export default function MemorySourceDrawer({
         {creation === 'upload' ? '上传并预览草稿' : '保存草稿并预览'}
       </Button>
     </Space>
-  ) : (
-    <Space wrap>
-      <Button onClick={onClose}>关闭</Button>
-      {!readOnly && source && (
-        <>
-          <Text type="secondary">已选 {selected.length} 章</Text>
-          <Button
-            aria-label="发布所选章节"
-            type="primary"
-            disabled={dirty || !selected.length || Boolean(busy)}
-            loading={Boolean(busy)}
-            onClick={preparePublish}
-          >
-            发布所选章节
-          </Button>
-        </>
-      )}
+  ) : editor ? (
+    <Space>
+      <Button disabled={Boolean(busy)} onClick={() => guardLocal(() => setEditor(null))}>取消编辑</Button>
+      <Button type="primary" loading={Boolean(busy)} onClick={saveEditor}>
+        {editor.type === 'meta' ? '保存资料信息' : '保存章节草稿'}
+      </Button>
     </Space>
+  ) : (
+    <div className="memory-detail-footer">
+      <Text type="secondary">
+        {showPublish && selected.length > 0 ? `已选 ${selected.length} 章，核对内容后发布`
+          : publishedCount > 0 && ownerOptions && projectCount === 0 && !publishedNow ? '关联项目后，资料才可用于审查。'
+          : showPublish ? '请选择要发布的章节' : null}
+      </Text>
+      <Space wrap>
+        <Button onClick={onClose}>关闭</Button>
+        {publishedCount > 0 && (
+          <Button type={selected.length || readOnly ? 'default' : 'primary'} disabled={Boolean(busy)}
+            onClick={() => onManageBinding(source)}>{projectAction}</Button>
+        )}
+        {showPublish && (!publishedCount || selected.length > 0) && (
+          <Button type="primary" disabled={!selected.length || Boolean(busy)} onClick={preparePublish}>
+            {publishLabel}
+          </Button>
+        )}
+      </Space>
+    </div>
   );
 
   return (
     <Drawer
       open
-      title={
-        creation
-          ? replacement
-            ? '替换资料 · 先保存新草稿'
-            : creation === 'upload'
-              ? '上传资料'
-              : '新建资料'
-          : '资料详情'
-      }
+      title={creation
+        ? replacement ? '替换资料 · 先保存新草稿' : creation === 'upload' ? '上传资料' : initial.library ? '新建资料' : '新建案例'
+        : source ? <div className="memory-detail-title">
+          <span title={source.title}>{source.title}</span><Tag color={stateColor(source.state)}>{STATE_LABELS[source.state]}</Tag>
+        </div> : '资料详情'}
+      extra={!creation && !editor && actions.length > 0 && (
+        <Dropdown menu={{ items: actions }} trigger={['click']} disabled={Boolean(busy)}>
+          <Button aria-label="更多操作">更多操作 <DownOutlined /></Button>
+        </Dropdown>
+      )}
       size={creation ? 960 : 'min(1160px, 100vw)'}
       className={creation ? 'memory-source-drawer' : 'memory-source-drawer memory-detail-drawer'}
       onClose={onClose}
@@ -467,11 +550,6 @@ export default function MemorySourceDrawer({
       mask={{ closable: !busy }}
       keyboard={!busy}
     >
-      <Steps
-        size="small"
-        current={creation ? 0 : 1}
-        items={[{ title: '选择资料 / 录入' }, { title: '预览并确认发布' }]}
-      />
       {creation && <Paragraph type="secondary" className="memory-top-space">
         {initial.library && projectId == null ? '公共资料，无归属项目' : ownerOptions ? `归属项目：${projectId ? projectLabel(projectId) : '待选择'}` : `查看项目：${projectName}`} · 保存草稿或发布资料均不会立即触发审查。
       </Paragraph>}
@@ -527,6 +605,9 @@ export default function MemorySourceDrawer({
                     cancelText: '继续对比',
                     onOk: () => {
                       setSource(latest);
+                      setSelected([]);
+                      setPublishedNow(0);
+                      setProjectCount(undefined);
                       setLatest(null);
                       setError(null);
                     }
@@ -682,149 +763,44 @@ export default function MemorySourceDrawer({
         ) : source ? (
           <>
             <section className="memory-detail-summary" aria-label="资料信息">
-              <div className="memory-detail-header">
-                <Space wrap>
-                  <Title level={4}>{source.title}</Title>
-                  <Tag color={stateColor(source.state)}>{STATE_LABELS[source.state]}</Tag>
-                </Space>
-                <Space wrap size={[6, 6]}>
-                  {source.canDownloadOriginal && (
-                    <Button
-                      aria-label="下载原件"
-                      icon={<DownloadOutlined />}
-                      disabled={Boolean(busy)}
-                      onClick={() =>
-                        perform(() => downloadOriginal(projectId, source, initial.library), {
-                          adoptResult: false
-                        })
-                      }
-                    >
-                      下载原件
-                    </Button>
-                  )}
-                  {!readOnly && (
-                    <>
-                      <Button disabled={Boolean(busy)} onClick={() => beginEdit('meta')}>
-                        编辑资料信息
-                      </Button>
-                      <Button
-                        disabled={Boolean(busy)}
-                        onClick={() =>
-                          guardLocal(() => {
-                            setReplacement(source);
-                            setMetadata({
-                              kind: source.kind,
-                              title: source.title,
-                              description: source.description || ''
-                            });
-                            setCreationEntry(blankEntry(source.kind));
-                            setFile(null);
-                            setTouched(false);
-                            setEditor(null);
-                            setCreation('upload');
-                          })
-                        }
-                      >
-                        替换文件
-                      </Button>
-                      {source.state === 'PUBLISHED' && (
-                        <Button
-                          disabled={Boolean(busy)}
-                          onClick={() =>
-                            confirmAction(
-                              '停用资料并影响全部使用项目？',
-                              () =>
-                                changeSource(`sources/${source.id}/state`, 'PUT', {
-                                  state: 'DISABLED',
-                                  expectedVersion: source.version
-                                }),
-                              '所有使用项目均无法在后续审查中检索这份资料；历史任务不变。'
-                            )
-                          }
-                        >
-                          停用资料
-                        </Button>
-                      )}
-                      <Button
-                        danger
-                        disabled={Boolean(busy)}
-                        onClick={() =>
-                          confirmAction(
-                            '删除资料并影响全部使用项目？',
-                            () =>
-                              changeSource(
-                                `sources/${source.id}?expectedVersion=${source.version}`,
-                                'DELETE'
-                              ),
-                            '影响全部使用项目，资料仅保留用于追溯，当前没有恢复入口。'
-                          )
-                        }
-                      >
-                        删除资料
-                      </Button>
-                    </>
-                  )}
-                </Space>
-              </div>
-              <Paragraph type="secondary">
-                {labelFor(KIND_OPTIONS, source.kind)} · {source.visibility === 'SHARED' ? '共享资料' : '项目私有'} · 来源 v{source.version} · {ORIGIN_LABELS[source.origin]} · {source.parserVersion || '手工录入'}
-                {source.originalFilename && source.originalFilename !== source.title && <> · 原件：{source.originalFilename}</>}
-              </Paragraph>
-              <Paragraph type="secondary">
-                {source.description || '未填写简介'} ·{' '}
-                {source.projectId == null ? '公共资料；使用项目请在“管理使用项目”查看' : `归属项目：${projectLabel(source.projectId)}`} {source.projectId != null && <>· {ownerOptions ? '归属项目关联' : '本项目关联'}：
-                {source.binding?.state === 'ACTIVE' ? '已关联' : '已解除 / 未关联'} · 范围：
-                {bindingEntryLabel(source.binding)}{' '}
-                / {source.binding?.pathGlobs?.join('、') || '所有路径'}</>}
-              </Paragraph>
-              <Space wrap className="memory-detail-project-actions">
-                <Button disabled={Boolean(busy)} onClick={() => onManageBinding(source)}>
-                  {ownerOptions ? '管理使用项目' : '项目使用范围'}
-                </Button>
-                {!readOnly && (
-                  <Button
-                    disabled={Boolean(busy)}
-                    onClick={async () => {
-                      const impact = await perform(() => getSourceImpact(projectId, source.id), {
-                        adoptResult: false
-                      });
-                      if (impact) setImpactView(impact);
-                    }}
-                  >
-                    查看影响项目
-                  </Button>
-                )}
-              </Space>
-              {impactView && (
-                <Alert
-                  className="memory-top-space"
-                  type="info"
-                  title={`来源 v${impactView.sourceVersion} 的影响预览`}
-                  description={impactContent(impactView)}
-                />
-              )}
-              {source.hasOriginal && !source.canDownloadOriginal && (
-                <Paragraph type="secondary">原件包含未发布章节，当前不可下载。</Paragraph>
-              )}
-              {readOnly && (
-                <Paragraph type="secondary">
-                  {
-                    source.origin === 'FEEDBACK'
-                      ? '反馈来源只读，通过来源反馈的专用确认流程维护。'
-                      : source.state === 'DELETED'
-                        ? '资料已删除，只保留追溯信息。'
-                        : '引用资料只读，请从记忆资料页进入维护。'
-                  }
+              <details>
+                <summary>
+                  {labelFor(KIND_OPTIONS, source.kind)} · 共 {source.entries.length} 章，已发布 {publishedCount} 章
+                  {projectCount != null && <> · 已关联 {projectCount} 个项目</>}
+                  <span>资料信息 <DownOutlined /></span>
+                </summary>
+                <Paragraph>{source.title}</Paragraph>
+                {source.description && <Paragraph>{source.description}</Paragraph>}
+                <Paragraph>
+                  {source.projectId == null ? '公共资料' : `归属项目：${projectLabel(source.projectId)}`} · {source.visibility === 'SHARED' ? '共享资料' : '项目私有'} · {ORIGIN_LABELS[source.origin]} · 来源 v{source.version}
+                  {source.parserVersion && <> · {source.parserVersion}</>}
+                  {source.originalFilename && source.originalFilename !== source.title && <> · 原件：{source.originalFilename}</>}
                 </Paragraph>
-              )}
-              {source.state === 'DISABLED' && (
-                <Alert type="warning" title="当前资料已停用。重新发布只恢复本次明确勾选的章节。" />
-              )}
+                {source.projectId != null && <Paragraph>
+                  {ownerOptions ? '归属项目关联' : '本项目关联'}：{source.binding?.state === 'ACTIVE' ? '已关联' : '已解除 / 未关联'} · 范围：
+                  {bindingEntryLabel(source.binding)} / {source.binding?.pathGlobs?.join('、') || '所有路径'}
+                </Paragraph>}
+                <Paragraph>发布确认：{source.confirmedAt
+                  ? <>{source.confirmedBy || '未记录身份'} · <time>{formatDateTime(source.confirmedAt)}</time></>
+                  : '尚未发布确认'}</Paragraph>
+                {source.hasOriginal && !source.canDownloadOriginal && <Paragraph>原件包含未发布章节，当前不可下载。</Paragraph>}
+                {!!source.legacyPolicyIds?.length && <Paragraph>同源旧策略：{source.legacyPolicyIds.map(id => `#${id}`).join('、')}</Paragraph>}
+              </details>
+              {source.sourceFeedbackId && <Button type="link" onClick={() => onViewFeedback?.(source.sourceFeedbackId)}>
+                查看来源反馈 #{source.sourceFeedbackId}
+              </Button>}
+              {readOnly && <Text type="secondary">
+                {source.origin === 'FEEDBACK' ? '反馈来源只读，通过来源反馈的专用确认流程维护。'
+                  : source.state === 'DELETED' ? '资料已删除，只保留追溯信息。'
+                  : '引用资料只读，请从记忆资料页进入维护。'}
+              </Text>}
+              {disabledSource && <Alert type="warning" title="当前资料已停用。重新发布只恢复本次明确勾选的章节。" />}
+              {publishedNow > 0 && !editor && <Alert type="success" showIcon
+                title={`已发布 ${publishedNow} 章${hasDrafts ? '，其余草稿可稍后发布' : ''}。${projectCount === 0 && ownerOptions ? '下一步：选择使用项目，并确认项目记忆已开启。' : ''}`} />}
+              {impactView && <Alert type="info" closable onClose={() => setImpactView(null)}
+                title={`来源 v${impactView.sourceVersion} 的影响预览`} description={impactContent(impactView)} />}
               {Boolean(source.parseWarnings?.length) && (
-                <details
-                  className="memory-parse-diagnostics memory-top-space"
-                  open={source.parserVersion === 'docx-pdf-v1'}
-                >
+                <details className="memory-parse-diagnostics" open={source.parserVersion === 'docx-pdf-v1'}>
                   <summary>查看解析诊断（{source.parseWarnings.length} 条）</summary>
                   <Paragraph type="secondary">请对照原件确认提取完整性，诊断不代表内容已经发布。</Paragraph>
                   <div className="memory-parse-diagnostics-list">
@@ -834,13 +810,6 @@ export default function MemorySourceDrawer({
                   </div>
                 </details>
               )}
-              <Paragraph type="secondary">发布确认：{source.confirmedAt
-                ? <>{source.confirmedBy || '未记录身份'} · <time>{formatDateTime(source.confirmedAt)}</time></>
-                : '尚未发布确认'}</Paragraph>
-              {source.sourceFeedbackId && <Button type="link" onClick={() => onViewFeedback?.(source.sourceFeedbackId)}>
-                查看来源反馈 #{source.sourceFeedbackId}
-              </Button>}
-              {!!source.legacyPolicyIds?.length && <Paragraph type="secondary">同源旧策略：{source.legacyPolicyIds.map(id => `#${id}`).join('、')}</Paragraph>}
             </section>
             {editor?.type === 'meta' ? (
               <Form layout="vertical">
@@ -897,32 +866,26 @@ export default function MemorySourceDrawer({
                     />
                   </Form.Item>
                 )}
-                <Button
-                  aria-label="保存资料信息"
-                  type="primary"
-                  loading={Boolean(busy)}
-                  onClick={saveEditor}
-                >
-                  保存资料信息
-                </Button>
-                <Button onClick={() => guardLocal(() => setEditor(null))}>取消编辑</Button>
               </Form>
             ) : (
               <div className="memory-chapter-layout">
                 <aside className="memory-chapters" aria-label="章节">
-                  <div className="memory-chapter-heading"><Title level={5}>章节</Title>
-                    <Text type="secondary">{source.entries.filter(item => item.state === 'ACTIVE').length} / {source.entries.length} 已发布</Text>
+                  <div className="memory-chapter-heading">
+                    <Title level={5}>章节目录</Title>
+                    {!readOnly && <Button type="link" size="small" icon={<PlusOutlined />}
+                      disabled={Boolean(busy) || source.entries.length >= 200}
+                      onClick={() => beginEdit('add')}>新增 / 拆分章节</Button>}
                   </div>
                   {source.entries.map((item) => (
                     <div
                       className={`memory-chapter ${activeId === item.id ? 'is-active' : ''}`}
                       key={item.id}
                     >
-                      {!readOnly && (
+                      {!readOnly && (disabledSource || item.state !== 'ACTIVE') && (
                         <Checkbox
                           aria-label={`发布章节：${item.heading}`}
                           checked={selected.includes(item.id)}
-                          disabled={Boolean(busy) || Boolean(publicationError(item))}
+                          disabled={Boolean(busy || editor || publicationError(item))}
                           onChange={(event) =>
                             setSelected((current) =>
                               event.target.checked
@@ -945,27 +908,13 @@ export default function MemorySourceDrawer({
                         }
                       >
                         <strong>{item.heading}</strong>
-                        <span>
-                          <Tag color={stateColor(item.state)}>{STATE_LABELS[item.state]}</Tag>
-                          {bytes(item.content)} 字节
-                        </span>
-                        {publicationError(item) && (
-                          <Text type="danger">{publicationError(item)}</Text>
+                        {(item.state !== 'ACTIVE' || disabledSource || hasDrafts) && (
+                          <Text type="secondary">{disabledSource && item.state === 'ACTIVE' ? '已停用' : STATE_LABELS[item.state]}</Text>
                         )}
+                        {publicationError(item) && <Text type="danger">{publicationError(item)}</Text>}
                       </button>
                     </div>
                   ))}
-                  {!readOnly && (
-                    <Button
-                      aria-label="新增 / 拆分章节"
-                      className="memory-top-space"
-                      icon={<PlusOutlined />}
-                      disabled={Boolean(busy) || source.entries.length >= 200}
-                      onClick={() => beginEdit('add')}
-                    >
-                      新增 / 拆分章节
-                    </Button>
-                  )}
                 </aside>
                 <section className="memory-chapter-body" aria-label="章节内容预览">
                   {editor && ['entry', 'add'].includes(editor.type) ? (
@@ -983,35 +932,32 @@ export default function MemorySourceDrawer({
                         disabled={Boolean(busy)}
                         onChange={(value) => setEditor((current) => ({ ...current, value }))}
                       />
-                      <Space wrap>
-                        <Button
-                          aria-label="保存章节草稿"
-                          type="primary"
-                          loading={Boolean(busy)}
-                          onClick={saveEditor}
-                        >
-                          保存章节草稿
-                        </Button>
-                        <Button
-                          disabled={Boolean(busy)}
-                          onClick={() => guardLocal(() => setEditor(null))}
-                        >
-                          取消编辑
-                        </Button>
-                      </Space>
                     </>
                   ) : active ? (
                     <>
-                      <Title level={5}>{active.heading}</Title>
-                      <Text type="secondary">{active.targetType && <>历史端标签：{labelFor(TARGET_TYPE_OPTIONS, active.targetType)} · </>}
-                        {active.issueType || '不限问题'} · {active.loadMode === 'CORE' ? '核心约定' : '按需背景'} · 章节 v{active.version}</Text>
+                      <div className="memory-chapter-heading">
+                        <Title level={5}>{active.heading}</Title>
+                        {!readOnly && <Space size={4}>
+                          <Button size="small" type="link" icon={<EditOutlined />} disabled={Boolean(busy)}
+                            onClick={() => beginEdit('entry')}>编辑章节</Button>
+                          {active.state !== 'DISABLED' && (
+                            <Button size="small" type="text" disabled={Boolean(busy)}
+                              onClick={() => confirmAction('停用本章节？', () =>
+                                changeSource(`sources/${source.id}/entries/${active.id}`, 'PUT', {
+                                  state: 'DISABLED', expectedSourceVersion: source.version, expectedVersion: active.version
+                                })
+                              )}>停用章节</Button>
+                          )}
+                        </Space>}
+                      </div>
                       <Paragraph type="secondary" className="memory-chapter-properties">
-                        <span>路径：{active.pathGlobs.join('、') || '整个项目'}</span>
-                        <span>关键词：{active.keywords.join('、') || '无'}</span>
+                        {active.loadMode === 'CORE' ? '核心约定' : '按需背景'} · {caseSource && '章节路径：'}{active.pathGlobs.join('、') || '所有路径'}
+                        {caseSource && source.binding && <> · 项目路径：{source.binding.pathGlobs.join('、') || '所有路径'}</>}
+                        {active.issueType && <> · {labelFor(ISSUE_OPTIONS, active.issueType)}</>}
+                        {active.targetType && <> · 历史端标签：{labelFor(TARGET_TYPE_OPTIONS, active.targetType)}</>}
                       </Paragraph>
-                      {publicationError(active) && (
-                        <Alert type="error" title={publicationError(active)} />
-                      )}
+                      {publicationError(active) ? <Alert type="error" title={publicationError(active)} />
+                        : bytes(active.content) >= 3600 && <Alert type="warning" title={`正文已用 ${bytes(active.content)} / 4000 字节，接近发布上限。`} />}
                       {/\.(md|markdown)$/i.test(source.originalFilename || source.title) || source.mediaType === 'text/markdown' || !source.originalFilename
                         ? <article className="memory-chapter-markdown">
                           <Suspense fallback={<Spin size="small" />}>
@@ -1019,29 +965,6 @@ export default function MemorySourceDrawer({
                           </Suspense>
                         </article>
                         : <pre className="memory-chapter-text">{active.content}</pre>}
-                      {!readOnly && (
-                        <Space wrap>
-                          <Button disabled={Boolean(busy)} onClick={() => beginEdit('entry')}>
-                            编辑章节
-                          </Button>
-                          {active.state !== 'DISABLED' && (
-                            <Button
-                              disabled={Boolean(busy)}
-                              onClick={() =>
-                                confirmAction('停用本章节？', () =>
-                                  changeSource(`sources/${source.id}/entries/${active.id}`, 'PUT', {
-                                    state: 'DISABLED',
-                                    expectedSourceVersion: source.version,
-                                    expectedVersion: active.version
-                                  })
-                                )
-                              }
-                            >
-                              停用章节
-                            </Button>
-                          )}
-                        </Space>
-                      )}
                     </>
                   ) : (
                     <Empty description="暂无章节，可新增草稿" />
@@ -1070,15 +993,12 @@ export default function MemorySourceDrawer({
       >
         {publishPreview && (
           <>
-            <Paragraph>
-              项目：{projectName} · {publishPreview.entries.length} 章 · 选中正文{' '}
-              {publishPreview.entries.reduce((total, item) => total + bytes(item.content), 0)} UTF-8
-              字节
-            </Paragraph>
-            <Paragraph type="secondary">
-              正文大小不等于项目 CORE 总占用，最终预算由服务端校验；用于后续 Agent Review 仍需满足项目开关、范围和预算。
-            </Paragraph>
+            <Paragraph>将发布「{source.title}」的 {publishPreview.entries.length} 个章节。</Paragraph>
             {impactContent(publishPreview.impact)}
+            <Paragraph type="secondary">
+              {publishPreview.impact.projectIds.length === 0 && '发布后还需关联项目。'}
+              发布不会自动开启项目记忆。审查时仍需匹配范围并满足项目预算。
+            </Paragraph>
             {publishPreview.entries.map((item) => (
               <Paragraph key={item.id}>
                 {item.heading} ·{' '}

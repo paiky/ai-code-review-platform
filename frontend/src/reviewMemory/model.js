@@ -141,5 +141,6 @@ export const DOCUMENT_ERRORS = {
 };
 
 export function bindingEntryLabel(binding) {
-  return Array.isArray(binding?.entryIds) ? `已选 ${binding.entryIds.length} 个章节` : '全部章节';
+  if (!binding) return '未设置';
+  return Array.isArray(binding.entryIds) ? `已选 ${binding.entryIds.length} 个章节` : '沿用原关联范围';
 }

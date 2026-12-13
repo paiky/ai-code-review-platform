@@ -263,6 +263,8 @@ class MemoryEntryResponse(MemoryEntryDraft):
 
 class MemoryLibraryQuery(MemorySchema):
     asset_scope: Literal["LIBRARY", "PROJECT"] | None = Field(default=None, alias="assetScope")
+    case_effective: bool | None = Field(default=None, alias="caseEffective")
+    case_origin: MemoryOrigin | None = Field(default=None, alias="caseOrigin")
     owner_project_id: int | None = Field(default=None, alias="ownerProjectId", gt=0)
     using_project_id: int | None = Field(default=None, alias="usingProjectId", gt=0)
     category: Literal["DOCUMENT", "CASE"] | None = None
@@ -275,6 +277,12 @@ class MemoryLibraryQuery(MemorySchema):
     page_size: int = Field(default=20, alias="pageSize", ge=1, le=100)
 
     _keyword = field_validator("keyword")(MemorySourceQuery.normalize_keyword.__func__)
+
+    @model_validator(mode="after")
+    def validate_case_filters(self) -> "MemoryLibraryQuery":
+        if self.category != "CASE" and (self.case_effective is not None or self.case_origin is not None):
+            raise ValueError("caseEffective and caseOrigin require category=CASE")
+        return self
 
 
 class MemoryBindingQuery(MemorySchema):
@@ -291,6 +299,43 @@ class MemoryBindingSummary(MemorySchema):
     version: int
     target_type: TargetType | None = Field(alias="targetType")
     path_globs: list[str] = Field(default_factory=list, alias="pathGlobs")
+
+
+class MemoryProjectsQuery(MemorySchema):
+    keyword: str | None = Field(default=None, max_length=128)
+    memory_enabled: bool | None = Field(default=None, alias="memoryEnabled")
+    has_bindings: bool | None = Field(default=None, alias="hasBindings")
+    source_id: int | None = Field(default=None, alias="sourceId", gt=0)
+    relation: Literal["ACTIVE", "DISABLED", "UNBOUND"] | None = None
+    page_no: int = Field(default=1, alias="pageNo", ge=1)
+    page_size: int = Field(default=20, alias="pageSize", ge=1, le=100)
+
+    _keyword = field_validator("keyword")(MemorySourceQuery.normalize_keyword.__func__)
+
+    @model_validator(mode="after")
+    def validate_relation(self) -> "MemoryProjectsQuery":
+        if self.relation is not None and self.source_id is None:
+            raise ValueError("relation requires sourceId")
+        return self
+
+
+class MemoryProjectRow(MemorySchema):
+    project_id: int = Field(alias="projectId")
+    project_name: str = Field(alias="projectName")
+    project_status: str = Field(alias="projectStatus")
+    memory_enabled: bool | None = Field(alias="memoryEnabled")
+    active_binding_count: int = Field(alias="activeBindingCount", ge=0)
+    standard_count: int = Field(alias="standardCount", ge=0)
+    architecture_count: int = Field(alias="architectureCount", ge=0)
+    case_count: int = Field(alias="caseCount", ge=0)
+    binding: MemoryBindingSummary | None
+
+
+class MemoryProjectsPage(MemorySchema):
+    items: list[MemoryProjectRow]
+    total: int
+    page_no: int = Field(alias="pageNo")
+    page_size: int = Field(alias="pageSize")
 
 
 class MemoryBindingUpdate(MemorySchema):
@@ -367,7 +412,18 @@ class MemorySourcePage(MemorySchema):
     page_size: int = Field(alias="pageSize")
 
 
+class MemoryCaseUsage(MemorySchema):
+    project_name: str | None = Field(alias="projectName")
+    task_id: int | None = Field(alias="taskId")
+    binding_paths: list[str] = Field(alias="bindingPaths")
+    status: Literal[
+        "EFFECTIVE", "PROJECT_MISSING", "DELETED", "DRAFT", "FEEDBACK_STALE", "DISABLED",
+        "SETTINGS_PENDING", "MEMORY_DISABLED", "UNBOUND", "REMOVED", "NO_ENTRIES",
+    ]
+
+
 class MemoryLibrarySource(MemorySourceSummary):
+    case_usage: MemoryCaseUsage | None = Field(default=None, alias="caseUsage")
     active_binding_count: int = Field(alias="activeBindingCount", ge=0)
     using_project_ids: list[int] = Field(alias="usingProjectIds", max_length=3)
     using_projects_truncated: bool = Field(alias="usingProjectsTruncated")

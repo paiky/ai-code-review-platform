@@ -46,6 +46,8 @@ from app.review_memory.schemas import (
     MemoryLibraryPage,
     MemorySourceProjectsPage,
     MemoryProjectBindingsPage,
+    MemoryProjectsPage,
+    MemoryProjectsQuery,
     MemorySourceUpdate,
     MemorySharedQuery,
     MemoryCaseConfirmation,
@@ -208,6 +210,13 @@ def list_sources(
     db: Session = Depends(memory_db),
 ) -> dict:
     return ok(service.list_project_sources(db, project_id, query))
+
+
+@library_router.get("/projects", response_model=MemoryApiResponse[MemoryProjectsPage])
+def list_memory_projects(
+    query: Annotated[MemoryProjectsQuery, Query()], db: Session = Depends(memory_db)
+) -> dict:
+    return ok(management.list_memory_projects(db, query))
 
 
 @management_router.get("", response_model=MemoryApiResponse[MemoryLibraryPage])

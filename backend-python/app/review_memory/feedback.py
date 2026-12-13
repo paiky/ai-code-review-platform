@@ -64,6 +64,21 @@ def feedback_digest(record: ReviewItemFeedback) -> str:
     ).hexdigest()
 
 
+def valid_case_feedback(
+    source: ReviewMemorySource, project_id: int, feedback: ReviewItemFeedback | None
+) -> bool:
+    return (
+        feedback is not None
+        and feedback.project_id == source.project_id
+        and project_id == source.project_id
+        and source.visibility == "PROJECT"
+        and feedback.source_type == "AI_FINDING"
+        and feedback.feedback_type == "FALSE_POSITIVE"
+        and feedback.status == "VALID"
+        and source.feedback_digest == feedback_digest(feedback)
+    )
+
+
 def lock_feedback(db: Session, project_id: int, feedback_id: int) -> ReviewItemFeedback:
     record = db.scalar(
         select(ReviewItemFeedback)

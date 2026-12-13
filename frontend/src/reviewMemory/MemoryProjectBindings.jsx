@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Modal, Segmented, Space, Table, Typography } from 'antd';
 import { listProjectBindings, mutateSource } from './api.js';
-import { KIND_OPTIONS, labelFor, STATE_LABELS, bindingEntryLabel, sourceUseProblem } from './model.js';
+import { KIND_OPTIONS, labelFor, bindingEntryLabel, sourceUseProblem } from './model.js';
 
 const { Text } = Typography;
 
-export default function MemoryProjectBindings({ projectId, memoryEnabled, refresh, projectLabel, onOpen, onAdd, onBusyChange }) {
+export default function MemoryProjectBindings({ projectId, memoryEnabled, refresh, projectLabel, onOpen, onAdd, onSaved, onBusyChange }) {
   const [filters, setFilters] = useState({ state: 'ACTIVE', pageNo: 1, pageSize: 20 });
   const [page, setPage] = useState({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
@@ -31,7 +31,7 @@ export default function MemoryProjectBindings({ projectId, memoryEnabled, refres
             expectedBindingVersion: row.binding.version,
             state: 'DISABLED', targetType: row.binding.targetType, pathGlobs: row.binding.pathGlobs
           });
-          setRetry((value) => value + 1);
+          onSaved();
         } catch (err) {
           setError(err.status === 409 ? `关联或资料已变化，请刷新后核对再操作：${err.message}` : err.message);
         } finally {
@@ -46,7 +46,10 @@ export default function MemoryProjectBindings({ projectId, memoryEnabled, refres
     setLoading(true);
     setError(null);
     listProjectBindings(projectId, filters, controller.signal).then((data) => {
-      if (!controller.signal.aborted) setPage(data);
+      if (controller.signal.aborted) return;
+      const last = Math.max(1, Math.ceil(data.total / filters.pageSize));
+      if (filters.pageNo > last) setFilters((current) => ({ ...current, pageNo: last }));
+      else setPage(data);
     }).catch((err) => {
       if (!controller.signal.aborted) setError(err.message);
     }).finally(() => {
@@ -56,50 +59,48 @@ export default function MemoryProjectBindings({ projectId, memoryEnabled, refres
   }, [projectId, filters, refresh, retry]);
 
   return <>
-    <div className="memory-toolbar memory-top-space">
-      <Select aria-label="资料关系状态" value={filters.state}
-        options={[{ value: 'ACTIVE', label: '已添加资料' }, { value: 'DISABLED', label: '已移除资料' }]}
+    {memoryEnabled === false && <div className="memory-project-context">关联仍会保留，请在「项目配置」中开启记忆库。</div>}
+    <div className="memory-project-toolbar">
+      <Segmented aria-label="资料关系状态" value={filters.state} disabled={removing}
+        options={[{ value: 'ACTIVE', label: '已关联' }, { value: 'DISABLED', label: '已移除' }]}
         onChange={(state) => setFilters((v) => ({ ...v, state, pageNo: 1 }))} />
-      <Button loading={loading} disabled={removing} onClick={() => setRetry((v) => v + 1)}>刷新关联</Button>
-      <Button type="primary" disabled={removing} onClick={onAdd}>添加记忆资料</Button>
+      <Button type="primary" className="memory-project-add" disabled={removing} onClick={onAdd}>添加记忆资料</Button>
     </div>
     {error && <Alert type="error" title="项目关联操作未完成" description={error}
-      action={<Button onClick={() => setRetry((v) => v + 1)}>重试</Button>} />}
-    <Table rowKey="sourceId" loading={loading} dataSource={page.items} scroll={{ x: 1100 }}
-      columns={[
-        { title: '资料 / 来源', width: 250, render: (_, row) => <>
+      action={<Button onClick={() => setRetry((v) => v + 1)}>重新读取</Button>} />}
+    <Table rowKey="sourceId" className="memory-library-table memory-project-table" size="middle"
+      loading={loading} dataSource={page.items} scroll={{ x: 794 }} columns={[
+        { title: '资料名称', render: (_, row) => <>
           <Text strong>{row.source?.title || `缺失资料 #${row.sourceId}`}</Text>
-          {row.source && <div>{row.source.projectId == null ? '公共资料' : projectLabel(row.source.projectId)} · {labelFor(KIND_OPTIONS, row.source.kind)}</div>}
-          {row.source?.origin === 'FEEDBACK' && <div>本项目案例 · 人工确认后自动关联</div>}
+          {row.source && <div className="memory-scope-path">{row.source.origin === 'FEEDBACK' ? '本项目案例 · 确认后自动关联'
+            : row.source.projectId == null ? '公共资料' : projectLabel(row.source.projectId)}</div>}
         </> },
-        { title: '资料状态 / 关系', width: 170, render: (_, row) => <>
-          <Tag>{row.source ? STATE_LABELS[row.source.state] : '资料缺失'}</Tag>
-          <Tag>{row.binding.state === 'ACTIVE' ? '已添加' : '已移除'}</Tag>
-        </> },
-        { title: '该项目适用范围', width: 200, render: (_, row) => <>
+        { title: '类型', width: 104, render: (_, row) => row.source ? labelFor(KIND_OPTIONS, row.source.kind) : '—' },
+        { title: '使用范围', width: 166, render: (_, row) => <>
           {bindingEntryLabel(row.binding)}
-          <div>{row.binding.pathGlobs.join('、') || '所有路径'}</div>
+          <div className="memory-scope-path">{row.binding.pathGlobs.join('、') || '所有路径'}</div>
         </> },
-        { title: '审查背景状态', width: 250, render: (_, row) => {
+        { title: '使用条件', width: 157, render: (_, row) => {
+          if (row.binding.state !== 'ACTIVE') return '已移除';
           const problem = sourceUseProblem(row.source, projectId, row.hasActiveEntries);
-          return <>
-            {problem && <div>{problem}</div>}
-            {memoryEnabled !== true && <div>{memoryEnabled === false ? '项目记忆关闭' : '项目记忆状态待确认'}</div>}
-            {!problem && memoryEnabled === true && row.binding.state === 'ACTIVE' && <Text>按本次变更匹配</Text>}
-            {row.binding.state !== 'ACTIVE' && <div>已移除，不参与后续检索</div>}
-          </>;
+          if (problem) return <Text type="warning">{problem}</Text>;
+          if (row.binding.entryIds?.length === 0) return <Text type="warning">未选择章节</Text>;
+          return memoryEnabled == null ? '记忆状态待确认' : memoryEnabled ? '按变更匹配' : '项目记忆已关闭';
         } },
-        { title: '操作', width: 230, render: (_, row) => <Space wrap>
-          <Button disabled={removing || !row.canReadSource || row.sourceMissing} onClick={() => onOpen({ mode: 'view', sourceId: row.sourceId })}>查看资料</Button>
-          {row.binding.state === 'ACTIVE' && <Button danger disabled={removing || row.sourceMissing} onClick={() => remove(row)}>移除</Button>}
-          <Button type="link" disabled={removing || row.sourceMissing} onClick={() => onOpen({ mode: 'binding', source: row.source })}>
-            {row.binding.state === 'ACTIVE' ? '调整范围' : '查看 / 恢复'}
+        { title: '操作', width: 212, fixed: 'end', render: (_, row) => <Space size={0} wrap>
+          <Button size="small" type="link" disabled={removing || !row.canReadSource || row.sourceMissing}
+            onClick={() => onOpen({ mode: 'view', sourceId: row.sourceId })}>查看资料</Button>
+          <Button size="small" type="link" disabled={removing || row.sourceMissing}
+            onClick={() => onOpen({ mode: 'binding', source: row.source })}>
+            {row.binding.state === 'ACTIVE' ? '调整范围' : '恢复关联'}
           </Button>
+          {row.binding.state === 'ACTIVE' && <Button size="small" type="link" danger
+            disabled={removing || row.sourceMissing} onClick={() => remove(row)}>移除</Button>}
         </Space> }
       ]}
-      locale={{ emptyText: error ? '加载失败，请重试' : '暂无该状态的资料，可添加记忆资料' }}
+      locale={{ emptyText: error ? '加载失败，请重试' : filters.state === 'ACTIVE' ? '暂未关联资料，点击「添加记忆资料」开始' : '暂无已移除的资料' }}
       pagination={{ current: filters.pageNo, pageSize: filters.pageSize, total: page.total, showSizeChanger: true,
-        pageSizeOptions: [20, 50, 100], showTotal: (total) => `共 ${total} 份资料`,
+        hideOnSinglePage: page.total <= 20, pageSizeOptions: [20, 50, 100], showTotal: (total) => `共 ${total} 份资料`,
         onChange: (pageNo, pageSize) => setFilters((v) => ({ ...v, pageNo, pageSize })) }} />
   </>;
 }

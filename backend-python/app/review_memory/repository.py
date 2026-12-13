@@ -1,7 +1,7 @@
-from sqlalchemy import and_, exists, func, or_, select
-from sqlalchemy.orm import Session, undefer
+from sqlalchemy import and_, case, exists, func, literal, or_, select
+from sqlalchemy.orm import Session, selectinload, undefer
 
-from app.project_integration.models import Project
+from app.project_integration.models import Project, ProjectReviewSettings
 from app.project_review_policy.models import ProjectReviewPolicy
 from app.review_feedback.models import ReviewItemFeedback
 from app.review_memory.models import (
@@ -17,6 +17,7 @@ from app.review_memory.schemas import (
     LoadMode,
     MemoryBindingQuery,
     MemoryLibraryQuery,
+    MemoryProjectsQuery,
     MemorySourceQuery,
     SourceState,
     SourceVisibility,
@@ -184,9 +185,7 @@ def list_sources(
     return list(rows), total
 
 
-def list_library_sources(
-    db: Session, filters: MemoryLibraryQuery
-) -> tuple[list[ReviewMemorySource], int]:
+def _library_conditions(filters: MemoryLibraryQuery) -> list:
     conditions = [
         ReviewMemorySource.state == filters.state
         if filters.state is not None
@@ -205,6 +204,8 @@ def list_library_sources(
         )
     if filters.owner_project_id is not None:
         conditions.append(ReviewMemorySource.project_id == filters.owner_project_id)
+    if filters.case_origin is not None:
+        conditions.append(ReviewMemorySource.origin == filters.case_origin)
     if filters.using_project_id is not None:
         conditions.append(
             exists(
@@ -212,7 +213,7 @@ def list_library_sources(
                     ReviewMemoryProjectSource.source_id == ReviewMemorySource.id,
                     ReviewMemoryProjectSource.project_id == filters.using_project_id,
                     ReviewMemoryProjectSource.state == BindingState.ACTIVE,
-                )
+                ).correlate(ReviewMemorySource)
             )
         )
     if filters.kind is not None:
@@ -239,6 +240,13 @@ def list_library_sources(
                 ),
             )
         )
+    return conditions
+
+
+def list_library_sources(
+    db: Session, filters: MemoryLibraryQuery
+) -> tuple[list[ReviewMemorySource], int]:
+    conditions = _library_conditions(filters)
     total = db.scalar(select(func.count()).select_from(ReviewMemorySource).where(*conditions)) or 0
     rows = db.scalars(
         select(ReviewMemorySource)
@@ -248,6 +256,47 @@ def list_library_sources(
         .limit(filters.page_size)
     )
     return list(rows), total
+
+
+def library_case_rows(db: Session, filters: MemoryLibraryQuery, *, settings_ready: bool):
+    source, binding, entry = ReviewMemorySource, ReviewMemoryProjectSource, ReviewMemoryEntry
+    feedback = ReviewItemFeedback
+    conditions = _library_conditions(filters)
+    enabled = (
+        func.coalesce(ProjectReviewSettings.memory_enabled, True) if settings_ready else literal(None)
+    )
+    # Keep both tables in the inner query for the nested chapter selection predicate.
+    has_entries = exists(
+        select(entry.id)
+        .join(binding, binding.source_id == entry.source_id)
+        .where(
+            entry.source_id == source.id, binding.project_id == source.project_id,
+            entry.state == EntryState.ACTIVE, binding_includes_entry(),
+        )
+        .correlate(source)
+    )
+    statement = (
+        select(source, Project.name, enabled, binding, feedback, has_entries)
+        .select_from(source)
+        .outerjoin(Project, Project.id == source.project_id)
+        .outerjoin(binding, and_(binding.source_id == source.id, binding.project_id == source.project_id))
+        .outerjoin(feedback, and_(
+            source.origin == "FEEDBACK", feedback.id == source.source_feedback_id,
+            feedback.project_id == source.project_id, feedback.source_type == "AI_FINDING",
+        ))
+        .where(*conditions)
+        .order_by(source.updated_at.desc(), source.id.desc())
+    )
+    if settings_ready:
+        statement = statement.outerjoin(
+            ProjectReviewSettings, ProjectReviewSettings.project_id == source.project_id
+        )
+    if filters.case_effective is not None:
+        # The feedback digest uses Python canonicalization. Page only after checking it.
+        return db.execute(statement.execution_options(yield_per=200)), None
+    total = db.scalar(select(func.count()).select_from(source).where(*conditions)) or 0
+    page = statement.offset((filters.page_no - 1) * filters.page_size).limit(filters.page_size)
+    return db.execute(page), total
 
 
 def library_entry_targets(db: Session, source_ids: list[int]) -> dict[int, list[str | None]]:
@@ -303,6 +352,77 @@ def library_binding_summaries(
     }
 
 
+def list_memory_projects(
+    db: Session, filters: MemoryProjectsQuery, *, settings_ready: bool
+) -> tuple[list, int]:
+    enabled = (
+        func.coalesce(ProjectReviewSettings.memory_enabled, True) if settings_ready else literal(None)
+    )
+    statement = select(Project.id, Project.name, Project.status, enabled.label("memory_enabled"))
+    if settings_ready:
+        statement = statement.outerjoin(
+            ProjectReviewSettings, ProjectReviewSettings.project_id == Project.id
+        )
+    if filters.keyword:
+        fields = (Project.name, Project.git_project_id, Project.repository_url)
+        statement = statement.where(
+            or_(*(field.icontains(filters.keyword, autoescape=True) for field in fields))
+        )
+    if filters.memory_enabled is not None:
+        statement = statement.where(enabled == filters.memory_enabled)
+    binding = ReviewMemoryProjectSource
+    if filters.has_bindings is not None:
+        active = exists(
+            select(binding.id)
+            .where(binding.project_id == Project.id, binding.state == BindingState.ACTIVE)
+            .correlate(Project)
+        )
+        statement = statement.where(active if filters.has_bindings else ~active)
+    if filters.source_id is not None:
+        statement = statement.outerjoin(
+            binding, and_(binding.project_id == Project.id, binding.source_id == filters.source_id)
+        )
+        if filters.relation == "UNBOUND":
+            statement = statement.where(binding.id.is_(None))
+        elif filters.relation:
+            statement = statement.where(binding.state == filters.relation)
+    total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    if filters.source_id is not None:
+        statement = statement.add_columns(binding).options(selectinload(binding.selected_entries))
+        statement = statement.order_by(case((binding.state == BindingState.ACTIVE, 0), else_=1))
+    rows = db.execute(
+        statement.order_by(Project.id.desc())
+        .offset((filters.page_no - 1) * filters.page_size)
+        .limit(filters.page_size)
+    )
+    return list(rows), total
+
+
+def project_binding_counts(
+    db: Session, project_ids: list[int]
+) -> dict[int, tuple[int, int, int, int]]:
+    if not project_ids:
+        return {}
+    binding = ReviewMemoryProjectSource
+    kind = ReviewMemorySource.kind
+    rows = db.execute(
+        select(
+            binding.project_id,
+            func.count(binding.id),
+            func.count(case((kind == "STANDARD", 1))),
+            func.count(case((kind == "ARCHITECTURE", 1))),
+            func.count(case((kind.in_(("PITFALL", "INCIDENT")), 1))),
+        )
+        .outerjoin(ReviewMemorySource, ReviewMemorySource.id == binding.source_id)
+        .where(binding.project_id.in_(project_ids), binding.state == BindingState.ACTIVE)
+        .group_by(binding.project_id)
+    )
+    return {
+        pid: (total, standard, architecture, cases)
+        for pid, total, standard, architecture, cases in rows
+    }
+
+
 def list_source_projects(
     db: Session, source_id: int, filters: MemoryBindingQuery
 ) -> tuple[list[ReviewMemoryProjectSource], int]:
@@ -343,6 +463,7 @@ def list_project_bindings(
     )
     rows = db.execute(
         select(ReviewMemoryProjectSource, ReviewMemorySource, active_entries)
+        .options(selectinload(ReviewMemoryProjectSource.selected_entries))
         .outerjoin(ReviewMemorySource, ReviewMemorySource.id == ReviewMemoryProjectSource.source_id)
         .where(*conditions)
         .order_by(ReviewMemoryProjectSource.updated_at.desc(), ReviewMemoryProjectSource.id.desc())
