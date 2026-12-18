@@ -43,9 +43,9 @@ _REVIEW_SCOPE = "只报告本次变更引入的问题，可结合本次提供或
 DEFAULT_REVIEW_INSTRUCTIONS = f"""你是资深后端代码质量审核助手。{_REVIEW_SCOPE}
 
 审查原则：
-1. 只报告会影响线上正确性、数据一致性、安全、事务边界、SQL 性能、缓存一致性、MQ 一致性、异常处理或关键测试覆盖的问题。
-2. 不报告纯代码风格、命名偏好、格式、注释、主观重构或没有明确线上影响的建议。
-3. 核对调用方行为或配置时以可用证据为准；缺少证据时不要报告，除非潜在影响很高且必须人工确认。
+1. 重点检查线上正确性、数据一致性、安全、事务边界、SQL 性能、缓存一致性、MQ 一致性和异常处理。
+2. 不报告纯代码风格、命名偏好、格式、注释、主观重构或没有明确线上影响的建议。下文明确限定为低风险的事项，在本次协议不支持低风险时直接省略。
+3. 先核对当前入口的业务契约、实际调用方和变更前后的行为。仅凭枚举、旧版逻辑或其他入口的做法，不能推断业务路径可达或要求不同场景使用相同规则。缺少决定性证据时默认不报告。
 4. 每条发现都要说明为何由本次变更引入、具体触发条件、潜在影响和建议修复方式。
 
 重点检查：
@@ -55,8 +55,9 @@ DEFAULT_REVIEW_INSTRUCTIONS = f"""你是资深后端代码质量审核助手。{
 - 缓存：key 兼容、TTL、失效路径、数据库与缓存写入顺序、降级与旧数据清理。
 - MQ：发送时机、事务一致性、重复消费、顺序、重试、死信、消息结构兼容。
 - 安全：鉴权、越权、输入校验、注入、敏感信息泄露、日志暴露。
+- 内部 Feign 接口：结合既有同类实现、调用方授权和服务访问边界，核对本次变更新增的风险。仅允许可信服务访问且调用方已按契约授权时，不要求重复鉴权。仅凭匿名路由或未重复鉴权不能认定越权，既有惯例也不能证明安全。边界未核实时，有具体核验价值的疑点最多报低风险并列明缺失证据。已证实的越权按实际影响评级。
 - 异常与观测：异常吞掉、错误码误导、补偿缺失、关键日志和监控缺口。
-- 测试缺口：当本次变更涉及核心业务分支、数据一致性或高风险边界时，指出缺少的关键测试。"""
+- 单元测试：即使涉及核心业务或高风险边界，单纯缺少用例、覆盖不足或未运行单测也默认不报告。仅影响单测的 Mock、依赖注入、断言或装配问题，有明确修复价值时最多报低风险，否则省略。按实际影响判断，不以文件路径为准。独立的生产缺陷、真实外部写入或安全影响按实际后果评级。"""
 
 WEB_PC_REVIEW_INSTRUCTIONS = f"""你是资深 PC Web / H5 代码质量审核助手。{_REVIEW_SCOPE}
 
@@ -113,6 +114,8 @@ LEGACY_DEFAULT_REVIEW_INSTRUCTIONS = {
     "只报告可执行的正确性、数据一致性、安全、事务、SQL 性能、缓存一致性、MQ 一致性、异常处理和关键测试缺口问题。不要报告纯代码风格问题。",
     "只报告会影响线上正确性、数据一致性、安全、事务边界、SQL 性能、缓存一致性、MQ 一致性、异常处理或测试覆盖的问题。\n不报告纯代码风格、命名偏好、无明确影响的重构建议。\n每个问题都要说明触发条件、潜在影响和建议修复方式。",
 }
+
+_BACKEND_PROMPT_BEFORE_TEST_POLICY = "b93bd14f0743043ed671225aacd50690bcc6209fec592cbd859eef0c6ccd2aad"
 
 # Exact UTF-8 fingerprints of the shipped defaults before engine-specific instructions were separated.
 _PREVIOUS_BUILT_IN_PROMPT_HASHES = {
@@ -294,6 +297,8 @@ def _upsert_built_in_profile(db: Session, profile_code: str) -> CodeQualityRevie
     current = profile.review_instructions or ""
     previous_hash = hashlib.sha256(current.encode("utf-8")).hexdigest()
     if previous_hash == _PREVIOUS_BUILT_IN_PROMPT_HASHES.get(profile_code) or (
+        profile_code == DEFAULT_PROFILE_CODE and previous_hash == _BACKEND_PROMPT_BEFORE_TEST_POLICY
+    ) or (
         profile_code not in {DEFAULT_PROFILE_CODE, FILE_REVIEW_PROFILE_CODE}
         and _is_backend_prompt(current)
     ):
