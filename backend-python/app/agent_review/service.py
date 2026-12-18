@@ -68,6 +68,9 @@ from app.review_record.repository import (
 )
 from app.review_memory.service import select_review_memories
 from app.review_prompt_metadata import PlatformPromptMarker, review_profile_input
+from app.agent_review_spike.prompting import PROMPT_CAPABILITY
+from app.code_quality.prompt_snapshots import create_snapshot, record_execution
+from app.code_quality.prompt_revisions import freeze_templates, template_digest
 from app.review_rules.input import build_default_file_rule_input, build_file_rule_input, file_rule_keys
 from app.review_severity import overall_level_from_findings
 
@@ -240,8 +243,9 @@ def enqueue_agent_review(
         required_capability = LOCAL_GIT_REVIEW_CAPABILITY
     elif fixed_diff_retry:
         required_capability = PARTIAL_DIFF_REVIEW_CAPABILITY
-    if unified_review and not repository.worker_capability_online(db, required_capability, runner_type):
-        raise AppError("AGENT_REVIEW_UNAVAILABLE", "No online Worker supports unified Agent Review for this Runtime", 409)
+    capabilities = (required_capability,) if unified_review else ()
+    if not repository.worker_capability_online(db, PROMPT_CAPABILITY, runner_type, *capabilities):
+        raise AppError("AGENT_REVIEW_UNAVAILABLE", "No compatible Worker supports Agent prompt snapshots for this Runtime", 409)
     runtime_code = str(runtime.get("runtimeCode") or DEFAULT_RUNTIME)
     review_key = runtime_review_key(runtime_code)
     provider = runtime_provider(runtime)
@@ -422,12 +426,20 @@ def enqueue_agent_review(
         )
         profile_instructions = str(getattr(profile, "review_instructions", None) or "").strip()
         profile_input = review_profile_input(profile.profile_code, profile_instructions)
+        templates = freeze_templates(db)
+        if review_snapshot:
+            if expected_runtime and request.get("_promptDigest") != template_digest(templates):
+                raise AppError("AUTO_FIX_REVIEW_CONFIG_CHANGED", "Review templates changed since the original result", 409)
+            review_snapshot["promptDigest"] = template_digest(templates)
         file_rules = None
         if not request.get("_skipFileRules"):
-            file_rules = (build_default_file_rule_input() if unified_review
-                          else build_file_rule_input(changed_files, diff_text))
+            file_rules = (build_default_file_rule_input(templates) if unified_review
+                          else build_file_rule_input(changed_files, diff_text, templates=templates))
         if review_snapshot and file_rules:
-            review_snapshot["fileRuleCatalogVersion"] = file_rules["summary"]["catalogVersion"]
+            version = file_rules["summary"]["catalogVersion"]
+            if expected_runtime and review_snapshot.get("fileRuleCatalogVersion") != version:
+                raise AppError("AUTO_FIX_REVIEW_CONFIG_CHANGED", "File review rules changed since the original result", 409)
+            review_snapshot["fileRuleCatalogVersion"] = version
         base_instructions = "\n\n".join(
             value for value in (profile_instructions, policy_context.get("promptText"))
             if str(value or "").strip()
@@ -466,6 +478,7 @@ def enqueue_agent_review(
             "diff": "" if local_git else diff_text,
             "diffMode": diff_mode,
             "reviewInstructions": review_instructions,
+            "promptTemplates": templates,
             "severityPolicy": request.get("severityPolicy"),
             "baselineContext": baseline_context + memory.text,
             "reviewCoverage": {
@@ -627,6 +640,8 @@ def enqueue_agent_review(
             runtime=runtime,
             unified_review=unified_review,
         )
+        create_snapshot(db, run.id, input_case, profile_instructions,
+                        file_rules["summary"]["catalogVersion"] if file_rules else None)
         result_payload = {
             "status": "RUNNING",
             "overallLevel": None,
@@ -792,7 +807,7 @@ def claim_job(db: Session, request: dict[str, Any]) -> dict[str, Any] | None:
     if config_test is not None:
         return config_test
     _finish_expired_agent_jobs(db)
-    claimed = repository.claim_agent_job(db, worker_id=worker_id)
+    claimed = repository.claim_agent_job(db, worker_id=worker_id, prompt_protocol=request.get("promptProtocol") == 1)
     if claimed and "_failedRunId" in claimed:
         _settle_failed_agent_run(db, claimed["_failedRunId"])
         claimed = None
@@ -988,6 +1003,7 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         }
     if policy := (input_payload.get("case") or {}).get("severityPolicy"):
         result.setdefault("reviewSnapshot", {})["severityPolicy"] = policy
+    record_execution(db, run.id, claim_attempt, input_payload, run_summary)
     repository.finish_agent_records(
         db,
         job=job,

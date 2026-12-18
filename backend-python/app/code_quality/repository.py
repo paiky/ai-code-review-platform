@@ -23,6 +23,7 @@ from app.code_quality.models import (
 from app.code_quality.redaction import scrub_sensitive
 from app.core.config import get_settings
 from app.core.errors import AppError
+from app.code_quality.prompt_revisions import append_revision, conflict, digest
 from app.core.json_utils import format_datetime, page_response, read_json, read_json_array
 from app.notification.repository import ensure_webhook_schema
 from app.project_integration.models import (
@@ -262,11 +263,6 @@ def ensure_defaults(db: Session) -> None:
     _upsert_default_provider(db, "CUSTOM", "自定义 OpenAI-compatible", "OPENAI_CHAT_COMPATIBLE", None, None, None, False, 40)
 
     profile = _upsert_built_in_profile(db, DEFAULT_PROFILE_CODE)
-    if (profile.review_instructions or "").strip() in LEGACY_DEFAULT_REVIEW_INSTRUCTIONS:
-        profile.review_instructions = DEFAULT_REVIEW_INSTRUCTIONS
-        profile.openai_instructions = DEFAULT_REVIEW_INSTRUCTIONS
-        profile.codex_prompt = DEFAULT_REVIEW_INSTRUCTIONS
-        profile.updated_at = datetime.now()
     for profile_code in DEFAULT_PROFILE_DEFINITIONS:
         if profile_code == DEFAULT_PROFILE_CODE:
             continue
@@ -295,18 +291,28 @@ def _upsert_built_in_profile(db: Session, profile_code: str) -> CodeQualityRevie
         definition["description"],
     )
     current = profile.review_instructions or ""
-    previous_hash = hashlib.sha256(current.encode("utf-8")).hexdigest()
-    if previous_hash == _PREVIOUS_BUILT_IN_PROMPT_HASHES.get(profile_code) or (
-        profile_code == DEFAULT_PROFILE_CODE and previous_hash == _BACKEND_PROMPT_BEFORE_TEST_POLICY
-    ) or (
-        profile_code not in {DEFAULT_PROFILE_CODE, FILE_REVIEW_PROFILE_CODE}
-        and _is_backend_prompt(current)
-    ):
+    if effective_profile_instructions(profile_code, current) != current:
         profile.review_instructions = definition["instructions"]
         profile.openai_instructions = definition["instructions"]
         profile.codex_prompt = definition["instructions"]
         profile.updated_at = datetime.now()
     return profile
+
+
+def effective_profile_instructions(profile_code: str | None, current: str) -> str:
+    if profile_code not in DEFAULT_PROFILE_DEFINITIONS:
+        return current
+    previous_hash = hashlib.sha256(current.encode("utf-8")).hexdigest()
+    if not current.strip() or previous_hash == _PREVIOUS_BUILT_IN_PROMPT_HASHES.get(profile_code) or (
+        profile_code == DEFAULT_PROFILE_CODE and (
+            previous_hash == _BACKEND_PROMPT_BEFORE_TEST_POLICY or current.strip() in LEGACY_DEFAULT_REVIEW_INSTRUCTIONS
+        )
+    ) or (
+        profile_code not in {DEFAULT_PROFILE_CODE, FILE_REVIEW_PROFILE_CODE}
+        and _is_backend_prompt(current)
+    ):
+        return DEFAULT_PROFILE_DEFINITIONS[profile_code]["instructions"]
+    return current
 
 
 def _default_profile_definition(profile_code: str) -> dict[str, Any]:
@@ -927,6 +933,7 @@ def profile_to_dict(profile: CodeQualityReviewProfile) -> dict[str, Any]:
         "codexPrompt": profile.codex_prompt,
         "openaiInstructions": profile.openai_instructions,
         "reviewInstructions": profile.review_instructions,
+        "promptDigest": digest(profile.review_instructions or ""),
         "status": profile.status,
         "description": profile.description,
         "createdAt": format_datetime(profile.created_at),
@@ -965,6 +972,13 @@ def create_profile(db: Session, request: dict[str, Any]) -> dict[str, Any]:
 
 def update_profile(db: Session, profile_code: str, request: dict[str, Any]) -> dict[str, Any]:
     profile = get_profile(db, profile_code)
+    if "reviewInstructions" in request:
+        db.refresh(profile, with_for_update=True)
+        before = profile.review_instructions or ""
+        if request.get("promptDigest") and request["promptDigest"] != digest(before):
+            raise conflict()
+        if before != request["reviewInstructions"]:
+            append_revision(db, "profile." + profile.profile_code, before, request["reviewInstructions"])
     if "profileName" in request:
         profile.profile_name = request["profileName"]
     if "enabled" in request:
@@ -1017,6 +1031,9 @@ def reset_default_prompt(db: Session, profile_code: str) -> dict[str, Any]:
     profile = get_profile(db, profile_code)
     definition = _default_profile_definition(profile.profile_code)
     default_prompt = definition["instructions"]
+    db.refresh(profile, with_for_update=True)
+    if profile.review_instructions != default_prompt:
+        append_revision(db, "profile." + profile.profile_code, profile.review_instructions or "", default_prompt)
     profile.review_instructions = default_prompt
     profile.openai_instructions = default_prompt
     profile.codex_prompt = default_prompt

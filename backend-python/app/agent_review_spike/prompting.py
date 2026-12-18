@@ -6,13 +6,23 @@ from typing import Any
 from app.review_severity import apply_severity_policy, FINDING_SEVERITY_INSTRUCTIONS, HIGH_RISK_EVIDENCE_INSTRUCTIONS
 
 
+GENERAL_DEFAULT = """你是资深代码审查工程师。只报告本次变更引入或显著扩大的、可执行的正确性、安全、数据一致性、事务、SQL、缓存、MQ 和异常处理问题。
+不要报告风格、命名、格式、注释或主观重构建议。仅缺少单测或覆盖不足默认不报告，仅影响单测执行时有明确修复价值才报低风险，无低风险档时省略。真实业务或安全影响按实际后果评级。"""
+EVIDENCE_DEFAULT = HIGH_RISK_EVIDENCE_INSTRUCTIONS.splitlines()[2]
+FACT_DEFAULT = "核对改动前后的实际条件、数据来源和调用路径。区分已有约定与本次变更新增的行为，缺少上下文时说明尚待核实的前提。"
+PROMPT_DEFAULTS = {"general": GENERAL_DEFAULT, "evidence": EVIDENCE_DEFAULT, "fact": FACT_DEFAULT}
+PROMPT_CAPABILITY = "AGENT_PROMPT_SNAPSHOT_V1"
+
+
 AGENT_SYSTEM_TEMPLATE = "AGENT_SYSTEM_V3"
-_DEFAULT_REVIEW_INSTRUCTIONS_V1 = """你是资深代码审查工程师。
+_LEGACY_SCOPE = """你是资深代码审查工程师。
 只报告本次 diff 引入的、可执行的正确性、安全、数据一致性、事务、SQL、缓存、MQ、异常处理和关键测试问题。
-不要报告风格、命名、格式、注释或主观重构建议。不能编造文件、行号、调用方或运行期状态。
+不要报告风格、命名、格式、注释或主观重构建议。"""
+_FIXED_REQUIREMENTS = """不能编造文件、行号、调用方或运行期状态。
 每个 finding 必须说明证据、缺失上下文和 contextStatus；证据不足时使用 PARTIAL/INSUFFICIENT 和 LOW/MEDIUM confidence。
 finding 的 filePath 必须属于 changedFiles，行号必须对应 diff 中最接近的新增或修改行。
 最终结果必须符合平台 Review Card JSON schema。"""
+_DEFAULT_REVIEW_INSTRUCTIONS_V1 = _LEGACY_SCOPE + _FIXED_REQUIREMENTS
 
 
 _AGENT_TOOL_SCOPE = """这是只读 Agent Review。所有内置工具均已禁用。
@@ -44,9 +54,24 @@ DEFAULT_REVIEW_INSTRUCTIONS = "\n\n".join((
 AGENT_TOOL_INSTRUCTIONS = _AGENT_TOOL_INSTRUCTIONS_V1
 
 
+def platform_policy(case: dict, instructions: str) -> str:
+    templates = case.get("promptTemplates")
+    if not templates:
+        return apply_severity_policy(instructions, case.get("severityPolicy"))
+    # Substitute user text only after expanding the fixed protocol and grading rules.
+    fixed = instructions.removeprefix(_LEGACY_SCOPE)
+    before, after = fixed.split(EVIDENCE_DEFAULT, 1)
+    if policy := case.get("severityPolicy"):
+        before = apply_severity_policy(before, policy)
+        after = after.replace("高风险或紧急", "高风险")
+    scope = ("平台安全、证据、评级和提交协议始终有效。项目 Profile 的明确业务约定优先于通用原则，"
+             "通用原则优先于文件清单。清单只提示检查事项，不要求产生发现。")
+    return "\n".join((templates["general"], scope, before + templates["evidence"] + after))
+
+
 def review_instructions(case: dict[str, Any]) -> str:
     custom = str(case.get("reviewInstructions") or "").strip()
-    return "\n\n".join(item for item in (custom, apply_severity_policy(DEFAULT_REVIEW_INSTRUCTIONS, case.get("severityPolicy"))) if item)
+    return "\n\n".join(item for item in (custom, platform_policy(case, DEFAULT_REVIEW_INSTRUCTIONS)) if item)
 
 
 def review_input(case: dict[str, Any]) -> str:
@@ -115,13 +140,13 @@ def agent_system_prompt(
                 "保留缩进和空白，勿附 diff 前缀、行号、省略号或围栏。无法提供可信原文时省略引文。"
             )
         return "\n\n".join(part for part in (
-            custom, apply_severity_policy(DEFAULT_REVIEW_INSTRUCTIONS, case.get("severityPolicy")), scope, anchor_instructions,
+            custom, platform_policy(case, DEFAULT_REVIEW_INSTRUCTIONS), scope, anchor_instructions,
             "只在缺少关键证据时读取源码或搜索。优先复用已获得的证据，避免重复调用。"
             "完成判断后调用 submit_review。没有可信问题时提交空 Finding 列表。"
             "收到最后一轮提示时，使用已获得的证据提交结果。",
         ) if part)
     return "\n\n".join(
-        part for part in (custom, apply_severity_policy(agent_platform_instructions_v3(submit_by_turn), case.get("severityPolicy"))) if part
+        part for part in (custom, platform_policy(case, agent_platform_instructions_v3(submit_by_turn))) if part
     )
 
 

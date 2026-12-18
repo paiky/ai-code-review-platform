@@ -115,7 +115,9 @@ class ConversationCapture:
             self.events.append(event)
             try:
                 self.events.append(PlatformPromptMarker(
-                    templateId="AGENT_SYSTEM_V4" if self.case.get("severityPolicy") else AGENT_SYSTEM_TEMPLATE,
+                    templateId=(("AGENT_SYSTEM_V6" if self.case.get("severityPolicy") else "AGENT_SYSTEM_V5")
+                                if self.case.get("promptTemplates") else
+                                "AGENT_SYSTEM_V4" if self.case.get("severityPolicy") else AGENT_SYSTEM_TEMPLATE),
                     severityPolicy=self.case.get("severityPolicy"),
                     agentPromptMode=self.prompt_mode,
                     source="CLAUDE_CLI_APPEND" if self.protocol == "ANTHROPIC_COMPATIBLE" else "AGENT_HTTP",

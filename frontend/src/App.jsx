@@ -88,6 +88,7 @@ import 'prismjs/components/prism-sql';
 import 'prismjs/components/prism-tsx';
 import 'prismjs/components/prism-typescript';
 import 'prismjs/components/prism-yaml';
+import PromptTemplates, { Diff as PromptDiff, RunPrompts } from './PromptTemplates.jsx';
 import SeverityPolicySettings from './SeverityPolicySettings.jsx';
 import { fetchApi, riskColor, statusColor } from './api.js';
 import { formatDateTime, parseEventTime } from './dateTime.js';
@@ -3973,6 +3974,7 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
   const process = buildReviewExecutionPresentation(journey, review);
   const { agentConversation, agentInput, agentInstructions, standardInput, standardInstructions, final } = process;
   const memoryRunId = journey?.agentScope?.runId;
+  const promptRunId = memoryRunId ?? review?.agentRunId;
   const retrieval = process.agentRetrievalSummary;
   const conversationKey = agentConversation
     ? `${journey.selectorKey}:${agentConversation.scope.runId}:${agentConversation.scope.claimAttempt}`
@@ -4029,6 +4031,9 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
             instructions={agentInstructions}
             title="平台固定指令（Agent）"
           />
+        )}
+        {promptRunId && review?.taskId && review?.reviewKey && (
+          <RunPrompts key={promptRunId} review={review} runId={promptRunId} />
         )}
         {memoryRunId && review?.projectId && (
           <ReviewMemorySummary key={memoryRunId} projectId={review.projectId} runId={memoryRunId}
@@ -6553,6 +6558,7 @@ function TemplateConfig() {
   const [dirtyReviewConnectionId, setDirtyReviewConnectionId] = useState(null);
   const [dirtySettingsDraftTokens, setDirtySettingsDraftTokens] = useState(() => new Set());
   const [selectedProfileCode, setSelectedProfileCode] = useState(null);
+  const [profileConflict, setProfileConflict] = useState(null);
   const [profileDraft, setProfileDraft] = useState(null);
   const [profileCreateOpen, setProfileCreateOpen] = useState(false);
   const [profileCreateDraft, setProfileCreateDraft] = useState({ profileCode: '', profileName: '' });
@@ -6655,6 +6661,7 @@ function TemplateConfig() {
       ));
       setDirtyReviewConnectionId(null);
       setDirtySettingsDraftTokens(new Set());
+      setProfileConflict(null);
       setProfiles(profileItems);
       setSelectedProfileCode(nextSelectedProfileCode);
       setProfileDraft(profileItems.find(item => item.profileCode === nextSelectedProfileCode) || profileItems[0] || null);
@@ -7150,14 +7157,23 @@ function TemplateConfig() {
           profileName: profileDraft.profileName,
           providerCode: profileDraft.providerCode || null,
           reviewInstructions: profileDraft.reviewInstructions,
+          promptDigest: profileDraft.promptDigest,
           model: profileDraft.model
         })
       });
       setProfiles(current => current.map(item => item.profileCode === updated.profileCode ? updated : item));
       setProfileDraft(updated);
       clearSettingsDraftDirty('profile-settings:profile');
+      setProfileConflict(null);
       messageApi.success('AI Review 配置已保存');
     } catch (err) {
+      if (err.status === 409) {
+        try {
+          const latest = await fetchApi('/api/code-quality-review-profiles/' + profileDraft.profileCode);
+          setProfileConflict(latest);
+          setProfiles(current => current.map(item => item.profileCode === latest.profileCode ? latest : item));
+        } catch (loadError) { messageApi.error(loadError.message); }
+      }
       messageApi.error(err.message);
     } finally {
       setProfileSaving(false);
@@ -7197,26 +7213,6 @@ function TemplateConfig() {
       setProfileCreateError(err.message);
     } finally {
       setProfileCreating(false);
-    }
-  };
-
-  const resetProfilePrompt = async () => {
-    if (!profileDraft) return;
-    const profileCode = selectedProfileCode || profileDraft.profileCode;
-    setProfileSaving(true);
-    try {
-      const updated = await fetchApi(`/api/code-quality-review-profiles/${profileCode}/reset-default-prompt`, {
-        method: 'POST'
-      });
-      setProfiles(current => current.map(item => item.profileCode === updated.profileCode ? updated : item));
-      setSelectedProfileCode(updated.profileCode);
-      setProfileDraft(updated);
-      clearSettingsDraftDirty('profile-settings:profile');
-      messageApi.success(`${updated.profileName || updated.profileCode} 已恢复默认 Prompt`);
-    } catch (err) {
-      messageApi.error(err.message);
-    } finally {
-      setProfileSaving(false);
     }
   };
 
@@ -8133,6 +8129,10 @@ function TemplateConfig() {
       ),
       children: (
         <div className="settings-content">
+          <PromptTemplates onDirty={markSettingsDraftDirty} onClean={clearSettingsDraftDirty} profileSaving={profileSaving}
+            profile={profileDraft} editProfile={updateProfileDraft}
+            profileDirty={dirtySettingsDraftTokens.has('profile-settings:profile')}
+            openSeverity={() => requestSettingsNavigation(() => navigate('/settings/ai-review/severity'))}>
           {profileDraft ? (
             <div className="review-profile-layout">
               <div className="review-profile-toolbar">
@@ -8203,6 +8203,14 @@ function TemplateConfig() {
                   </div>
                 </section>
                 <section className="settings-subsection review-profile-prompt-card">
+                  {profileConflict?.profileCode === profileDraft.profileCode && <>
+                    <Alert type="warning" title="审查重点已被其他人修改，请核对最新内容与当前草稿" />
+                    <PromptDiff before={profileConflict.reviewInstructions || ''} after={profileDraft.reviewInstructions || ''} />
+                    <Button onClick={() => {
+                      setProfileDraft({ ...profileConflict, reviewInstructions: profileDraft.reviewInstructions });
+                      setProfileConflict(null);
+                    }}>载入最新配置并保留审查重点草稿</Button>
+                  </>}
                   <ProfileReviewInstructions key={profileDraft.profileCode}
                     value={profileDraft.reviewInstructions || ''}
                     onChange={value => updateProfileDraft('reviewInstructions', value)}
@@ -8212,16 +8220,19 @@ function TemplateConfig() {
               </div>
               <div className="settings-action-row review-profile-action-row">
                 <Space wrap>
-                  {profileDraft.builtIn && (
-                    <Button loading={profileSaving} onClick={resetProfilePrompt} disabled={profileCreating}>恢复默认审查重点</Button>
-                  )}
-                  <Button type="primary" loading={profileSaving} onClick={saveProfilePrompt} disabled={profileCreating}>保存 Profile</Button>
+                  <Button disabled={profileSaving || !dirtySettingsDraftTokens.has('profile-settings:profile')} onClick={() => {
+                    setProfileDraft(profiles.find(item => item.profileCode === selectedProfileCode));
+                    setProfileConflict(null);
+                    clearSettingsDraftDirty('profile-settings:profile');
+                  }}>撤销编辑</Button>
+                  <Button type="primary" loading={profileSaving} onClick={saveProfilePrompt} disabled={profileCreating || !!profileConflict}>保存 Profile</Button>
                 </Space>
               </div>
             </div>
           ) : (
             <Empty description="暂无 AI Review 设置" />
           )}
+          </PromptTemplates>
         </div>
       )
     }

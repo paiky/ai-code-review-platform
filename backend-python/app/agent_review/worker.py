@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import logging
 import os
@@ -17,6 +18,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from app.agent_review_spike.prompting import PROMPT_CAPABILITY, agent_system_prompt
 from app.agent_review.schemas import (
     GROUPED_CHAT_CAPABILITY,
     GROUPED_CHAT_RUNNER_VERSION,
@@ -72,6 +74,7 @@ RESPONSES_RUNNER_VERSION = "openai-responses-agent-v1"
 CHAT_COMPLETIONS_RUNNER_VERSION = "openai-chat-completions-agent-v1"
 ANTHROPIC_MESSAGES_RUNNER_VERSION = "anthropic-messages-agent-v1"
 WORKER_CAPABILITIES = [
+    PROMPT_CAPABILITY,
     DEFAULT_RUNTIME,
     CLAUDE_CODE_RUNNER,
     CUSTOM_RUNTIME,
@@ -285,7 +288,7 @@ def _worker_loop(
                 backend_url,
                 token,
                 "/internal/agent-review/jobs/claim",
-                {"workerId": worker_id},
+                {"workerId": worker_id, "promptProtocol": 1},
             )
             job = claimed.get("data")
             if job:
@@ -445,6 +448,9 @@ def _run_job(
             )
         else:
             raise ValueError("unsupported Agent runtime")
+        if review_input.get("promptTemplates") and not review_input.get("groupedReview"):
+            system = agent_system_prompt(review_input, job["budgets"]["submitByTurn"])
+            summary["systemDigest"] = sha256(system.encode()).hexdigest()
         snapshot = latest_audit.summary_snapshot()
         if "conversationEvents" in summary and "conversationEvents" in snapshot:
             snapshot["conversationEvents"] += summary["conversationEvents"]
@@ -773,6 +779,8 @@ def _resolve_worker_id() -> str:
 
 
 def _failure_message(error_code: str) -> str:
+    if error_code == "PROMPT_CATALOG_VERSION_MISMATCH":
+        return "Worker 与派发时的文件规则目录不一致，请核对 Backend 和 Worker 版本"
     if error_code == "AGENT_CUSTOM_NETWORK_ERROR":
         return "模型中转请求失败，未能完成分组审查"
     if error_code == "AGENT_INVALID_BUDGET_CONFIG":

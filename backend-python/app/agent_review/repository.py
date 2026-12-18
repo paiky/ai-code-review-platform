@@ -73,7 +73,9 @@ from app.agent_review_spike.grouped import EFFORT_PASSES
 from app.agent_review_spike.group_plan import plan_items
 from app.agent_review_spike.schema import SEVERITIES
 from app.agent_review_spike.workspace import ReviewToolError, validate_review_path
+from app.agent_review_spike.prompting import PROMPT_CAPABILITY
 from app.code_quality.models import (
+    AgentPromptSnapshot,
     CodeQualityReviewProgressEvent,
     CodeQualitySchedulerJob,
 )
@@ -1923,7 +1925,7 @@ def _bounded_completion_context_list(
     return normalized, truncated
 
 
-def claim_agent_job(db: Session, *, worker_id: str) -> dict[str, Any] | None:
+def claim_agent_job(db: Session, *, worker_id: str, prompt_protocol: bool = False) -> dict[str, Any] | None:
     # 已入队任务使用自己的不可变快照；全局开关只控制新任务，不阻断旧任务进入
     # 凭据解析或失败结算。
     settings_record = get_agent_settings_record(db)
@@ -1962,6 +1964,10 @@ def claim_agent_job(db: Session, *, worker_id: str) -> dict[str, Any] | None:
         .order_by(CodeQualitySchedulerJob.priority.desc(), CodeQualitySchedulerJob.queued_at.asc())
         .limit(1)
     )
+    if not prompt_protocol or PROMPT_CAPABILITY not in capabilities:
+        stmt = stmt.where(~select(AgentPromptSnapshot.run_id).where(
+            AgentPromptSnapshot.run_id == AgentReviewRun.id
+        ).exists())
     for version, capability in GROUPED_RUNNER_CAPABILITIES.items():
         if capability not in capabilities:
             stmt = stmt.where(AgentReviewRun.runner_version != version)
@@ -2081,19 +2087,24 @@ def expire_exhausted_agent_jobs(db: Session) -> list[int]:
     settings_record = get_agent_settings_record(db)
     worker_online = _worker_online(settings_record)
     jobs = db.execute(
-        select(CodeQualitySchedulerJob, AgentReviewRun)
+        select(CodeQualitySchedulerJob, AgentReviewRun, AgentPromptSnapshot.run_id)
         .outerjoin(AgentReviewRun, AgentReviewRun.scheduler_job_id == CodeQualitySchedulerJob.id)
+        .outerjoin(AgentPromptSnapshot, AgentPromptSnapshot.run_id == AgentReviewRun.id)
         .where(CodeQualitySchedulerJob.job_type == "AGENT_REVIEW")
         .where(CodeQualitySchedulerJob.status.in_(["QUEUED", "RUNNING"]))
     ).all()
-    grouped_online: dict[str, bool] = {}
+    grouped_online: dict[tuple[str, ...], bool] = {}
     run_ids: list[int] = []
-    for job, run in jobs:
+    for job, run, snapshot_id in jobs:
         eligible_worker_online = worker_online
-        if run is not None and (capability := GROUPED_RUNNER_CAPABILITIES.get(run.runner_version)):
-            if capability not in grouped_online:
-                grouped_online[capability] = worker_capability_online(db, capability)
-            eligible_worker_online = grouped_online[capability]
+        capability = GROUPED_RUNNER_CAPABILITIES.get(run.runner_version) if run else None
+        required = (capability,) if capability else ()
+        if snapshot_id:
+            required = (PROMPT_CAPABILITY, run.runner_type, *required)
+        if required:
+            if required not in grouped_online:
+                grouped_online[required] = worker_capability_online(db, *required)
+            eligible_worker_online = grouped_online[required]
         if job.status == "RUNNING" and job.lease_expires_at and job.lease_expires_at >= now:
             continue
         if job.status == "QUEUED" and (eligible_worker_online or not job.queued_at or job.queued_at >= now - timedelta(seconds=60)):

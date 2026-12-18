@@ -61,7 +61,7 @@ class PlatformPromptMarker(BaseModel):
     schemaVersion: Literal[1] = 1
     templateId: Literal[
         "STANDARD_SYSTEM_V1", "STANDARD_SYSTEM_V2", "STANDARD_SYSTEM_V3",
-        "AGENT_SYSTEM_V1", "AGENT_SYSTEM_V2", "AGENT_SYSTEM_V3", "AGENT_SYSTEM_V4", "STANDARD_SYSTEM_V4",
+        "AGENT_SYSTEM_V1", "AGENT_SYSTEM_V2", "AGENT_SYSTEM_V3", "AGENT_SYSTEM_V4", "STANDARD_SYSTEM_V4", "AGENT_SYSTEM_V5", "AGENT_SYSTEM_V6",
     ]
     severityPolicy: SeverityPolicy | None = None
     agentPromptMode: Literal["CONTEXT", "CONTEXT_ANCHORS"] | None = None
@@ -84,10 +84,10 @@ class PlatformPromptMarker(BaseModel):
 
     @model_validator(mode="after")
     def validate_source(self) -> PlatformPromptMarker:
-        if self.templateId.endswith("_V4") != (self.severityPolicy is not None):
+        if self.templateId.endswith(("_V4", "_V6")) != (self.severityPolicy is not None):
             raise ValueError("Severity policy and template version must match")
         if self.agentPromptMode and (
-            self.templateId not in {"AGENT_SYSTEM_V3", "AGENT_SYSTEM_V4"} or self.protocol not in {"OPENAI_RESPONSES", "OPENAI_CHAT_COMPLETIONS"}
+            self.templateId not in {"AGENT_SYSTEM_V3", "AGENT_SYSTEM_V4", "AGENT_SYSTEM_V5", "AGENT_SYSTEM_V6"} or self.protocol not in {"OPENAI_RESPONSES", "OPENAI_CHAT_COMPLETIONS"}
         ):
             raise ValueError("Invalid context review prompt marker")
         if self.source == "STANDARD_HTTP":
@@ -132,15 +132,18 @@ def public_platform_prompt_detail(raw_detail: str | None) -> str | None:
     else:
         if marker.runId is None or marker.submitByTurn is None:
             return None
-        if marker.templateId in {"AGENT_SYSTEM_V3", "AGENT_SYSTEM_V4"}:
+        if marker.templateId in {"AGENT_SYSTEM_V3", "AGENT_SYSTEM_V4", "AGENT_SYSTEM_V5", "AGENT_SYSTEM_V6"}:
             instructions = agent_system_prompt(
-                {}, marker.submitByTurn, context_review=bool(marker.agentPromptMode),
+                {"promptTemplates": {"general": "【通用审查原则 · 见配置快照】", "evidence": "【核验重点 · 见配置快照】"},
+                 "severityPolicy": marker.severityPolicy.model_dump() if marker.severityPolicy else None}
+                if marker.templateId in {"AGENT_SYSTEM_V5", "AGENT_SYSTEM_V6"} else {},
+                marker.submitByTurn, context_review=bool(marker.agentPromptMode),
                 finding_anchors=marker.agentPromptMode == "CONTEXT_ANCHORS",
             )
         else:
             render = agent_platform_instructions_v2 if marker.templateId == "AGENT_SYSTEM_V2" else agent_platform_instructions_v1
             instructions = render(marker.submitByTurn)
-    if marker.severityPolicy:
+    if marker.severityPolicy and marker.templateId != "AGENT_SYSTEM_V6":
         instructions = apply_severity_policy(instructions, marker.severityPolicy.model_dump())
     return json.dumps(
         {**marker.detail(), "platformInstructions": instructions},

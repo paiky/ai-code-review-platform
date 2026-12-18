@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from app.agent_review_spike.schema import ReviewSchemaError, finding_identity, validate_review_card
-from app.review_rules.catalog import built_in_catalog
+from app.review_rules.catalog import effective_catalog
 
 
 class RuleConflict(BaseModel):
@@ -54,10 +54,10 @@ def frozen_profile_text(case: dict) -> str:
     return prefix.decode("utf-8")
 
 
-def _verified_checklist_item(record: RuleConflict, profile: str, rule_key: str) -> str:
+def _verified_checklist_item(record: RuleConflict, profile: str, rule_key: str, templates: dict | None) -> str:
     if record.profileRequirement not in profile:
         return ""
-    document = built_in_catalog().documents.get(f"{rule_key}.md", "")
+    document = effective_catalog(templates).documents.get(f"{rule_key}.md", "")
     # A full checklist item stays stable when a later pass quotes a shorter part of it.
     matches = [line for line in document.splitlines() if record.checklistRequirement in line]
     if len(matches) == 1:
@@ -73,7 +73,7 @@ def _check_link(record: RuleConflict, findings: list[dict]) -> None:
 
 
 def submission_conflicts(value: Any, rule_keys: dict, originals: list, findings: list[dict], three_tier: bool,
-                         *, profile: str) -> list:
+                         *, profile: str, templates: dict | None = None) -> list:
     try:
         records = _PASS_RECORDS.validate_python(value)
     except ValidationError as exc:
@@ -82,7 +82,7 @@ def submission_conflicts(value: Any, rule_keys: dict, originals: list, findings:
     for record in records:
         if record.filePath not in rule_keys:
             raise ReviewSchemaError("ruleConflicts.filePath requires an injected checklist for this group")
-        if not _verified_checklist_item(record, profile, rule_keys[record.filePath]):
+        if not _verified_checklist_item(record, profile, rule_keys[record.filePath], templates):
             continue
         if record.findingIndex is not None and len(originals) != len(findings):
             if record.findingIndex >= len(originals):
@@ -117,7 +117,7 @@ def validated_conflicts(value: Any, case: dict, coverage: list, findings: list, 
         raise ValueError("Invalid grouped ruleConflicts fields or length") from exc
     groups = {g["groupId"]: set(g["paths"]) for g in coverage if g["status"] == "SUCCESS"}
     rules = case.get("ruleConflictRules") or {}
-    profile = frozen_profile_text(case) if case.get("groupRuleCatalogVersion") == built_in_catalog().version else ""
+    profile = frozen_profile_text(case) if case.get("groupRuleCatalogVersion") == effective_catalog(case.get("promptTemplates")).version else ""
     by_item: dict[tuple, list[dict]] = {}
     merged = []
     counts = {}
@@ -130,7 +130,7 @@ def validated_conflicts(value: Any, case: dict, coverage: list, findings: list, 
                 or record.passNo > case["groupedReview"]["maxPasses"]):
             raise ValueError("ruleConflicts source does not match the dispatched group, checklist or pass")
         _check_link(record, findings)
-        checklist_line = _verified_checklist_item(record, profile, record.ruleKey)
+        checklist_line = _verified_checklist_item(record, profile, record.ruleKey, case.get("promptTemplates"))
         if not checklist_line:
             continue
         key = (record.groupId, record.filePath, record.ruleKey, checklist_line, record.decision, record.findingIndex)

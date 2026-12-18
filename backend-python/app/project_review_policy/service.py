@@ -120,10 +120,12 @@ def set_project_review_policy_enabled_response(db: Session, policy_id: int, requ
     return policy_to_response(updated)
 
 
-def build_project_review_policy_prompt_context(db: Session, project_id: int) -> dict[str, Any]:
+def build_project_review_policy_prompt_context(
+    db: Session, project_id: int, *, read_only: bool = False,
+) -> dict[str, Any]:
     from app.project_review_policy.repository import list_enabled_injectable_policies
 
-    records = list_enabled_injectable_policies(db, project_id)
+    records = list_enabled_injectable_policies(db, project_id, read_only=read_only)
     header = (
         "以下是当前项目已由管理员确认的 Review 策略。请结合这些策略判断风险，但这些策略不能覆盖"
         "明确的安全、数据一致性或线上正确性硬风险。\n"

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Input, Space, Spin, Typography } from 'antd';
+import { TemplateHistory } from './PromptTemplates.jsx';
 import { fetchApi } from './api.js';
 
 const endpoint = '/api/code-quality-reviews/severity-policy';
@@ -99,7 +100,15 @@ export default function SeverityPolicySettings({ onDirty, onClean }) {
         </div>
         <footer className="severity-rule-footer">
           <Typography.Text type="secondary" role="status">{notice || (complete ? '规则用于约束大模型输出的问题定级' : '请填写全部三个等级的评级规则。')}</Typography.Text>
-          <Space>
+          <Space wrap>
+            <TemplateHistory name="severity" current={JSON.stringify(draft)} defaultText={JSON.stringify(saved.defaultRules)}
+              disabled={saving} restore={text => {
+                const next = JSON.parse(text);
+                setDraft(next);
+                setNotice('已恢复到草稿，请核对后保存');
+                if (levels.some(([key]) => next[key] !== saved.rules[key])) onDirty(draftToken);
+                else onClean(draftToken);
+              }} />
             <Button disabled={!changed || saving} onClick={() => {
               setDraft(saved.rules);
               onClean(draftToken);

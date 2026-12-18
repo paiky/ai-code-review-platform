@@ -241,6 +241,7 @@ class OpenAIChatCompletionsAgentRunner:
                     candidates=candidates,
                     rule_keys=effective_case.get("groupConflictRules"),
                     conflict_profile=effective_case.get("conflictProfile", ""),
+                    prompt_templates=effective_case.get("promptTemplates"),
                 )
                 conversation = ConversationCapture(
                     "OPENAI_CHAT_COMPLETIONS",

@@ -209,11 +209,17 @@ def _read_verdicts(content: str, ids: set[int], sections: list[DiffSection]) -> 
     return {finding_id: outcomes.get(finding_id, missing) for finding_id in ids}
 
 
+def fact_instructions(case: dict) -> str:
+    focus = (case.get("promptTemplates") or {}).get("fact")
+    return (focus + "\n\n" if focus else "") + FACT_CHECK_PROMPT
+
+
 def check_findings(
     runner: FactCheckRunner,
     findings: list[dict[str, Any]],
     sections: list[DiffSection],
     *,
+    instructions: str = FACT_CHECK_PROMPT,
     deadline: float | None = None,
     context_review: bool = False,
     cancel_event: Event | None = None,
@@ -242,10 +248,10 @@ def check_findings(
     )
     responses = isinstance(runner, OpenAIResponsesAgentRunner)
     payload = (
-        {"instructions": FACT_CHECK_PROMPT, "input": review_input, "store": False,
+        {"instructions": instructions, "input": review_input, "store": False,
          "reasoning": {"effort": runner.config.reasoning_effort}}
         if responses else {"messages": [
-            {"role": "system", "content": FACT_CHECK_PROMPT}, {"role": "user", "content": review_input},
+            {"role": "system", "content": instructions}, {"role": "user", "content": review_input},
         ]}
     )
     context_tokens = estimate_context_tokens(payload) if context_review else 0

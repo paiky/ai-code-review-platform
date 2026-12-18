@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 import logging
 from pathlib import Path
@@ -15,9 +16,10 @@ from app.agent_review_spike.chat_completions_runner import (
     OpenAIChatCompletionsAgentRunner,
 )
 from app.agent_review_spike.diff import DiffSection, owned_diff_sections
-from app.agent_review_spike.fact_check import FactCheckOutcome, check_findings
+from app.agent_review_spike.fact_check import FactCheckOutcome, check_findings, fact_instructions
 from app.agent_review_spike.anchor_relocation import AnchorRelocator
 from app.agent_review_spike.finding_anchor import ANCHOR_WAIT_SECONDS, AnchorPool, FindingAnchorIndex
+from app.agent_review_spike.prompting import agent_system_prompt
 from app.agent_review_spike.group_plan import request_group_plan
 from app.agent_review_spike.mr_diff import MISSING_DIFF_REASONS, restore_mr_diff_sections
 from app.agent_review_spike.responses_runner import (
@@ -35,7 +37,7 @@ from app.agent_review_spike.review_context import (
 )
 from app.agent_review_spike.rule_conflicts import MAX_RUN_CONFLICTS, frozen_profile_text
 from app.agent_review_spike.schema import ReviewSchemaError, finding_identity, validate_review_card
-from app.review_rules.catalog import built_in_catalog
+from app.review_rules.catalog import effective_catalog
 from app.review_rules.input import build_file_rule_input
 
 
@@ -194,6 +196,28 @@ _PROFILE_CHECKLIST_PRECEDENCE = (
 )
 
 
+def apply_profile_conflicts(group_case: dict, profile_text: str) -> None:
+    if group_case.get("groupConflictRules"):
+        instructions = group_case["reviewInstructions"]
+        if profile_text and instructions.startswith(profile_text):
+            group_case["conflictProfile"] = profile_text
+            group_case["reviewInstructions"] = (
+                f"【项目 Profile 原文】\n{profile_text}\n【项目 Profile 原文结束】"
+                + instructions[len(profile_text):]
+                + "\n\n提交前对每个 Finding 及已略过事项核对：若项目 Profile 明确要求报告清单允许放宽的事项，"
+                  "填写 REPORT 并关联 Finding；若项目 Profile 明确允许略过清单要求报告的事项，填写 SKIP。"
+                  "两项要求分别引用项目 Profile 和本文件清单的原文。通用审查范围、平台口径与项目策略"
+                  "不能充当具体的 Profile 业务约定。报告当前变更有证据支持的问题，勿把假设的未来需求当成故障。"
+            )
+        else:
+            del group_case["groupConflictRules"]
+
+
+def group_instructions(base: str, checklist: str) -> str:
+    precedence = _PROFILE_CHECKLIST_PRECEDENCE if checklist and base else ""
+    return "\n\n".join(value for value in (base, checklist, precedence) if value)
+
+
 def _group_case(
     case: dict[str, Any], paths: list[str], changes: list[dict[str, Any]], sections: dict[str, str],
     *, match_file_rules: bool = True, complete_file_rules: bool = False,
@@ -201,16 +225,13 @@ def _group_case(
     diff = "\n".join(sections[path] for path in paths)
     instructions = case.get("reviewInstructions")
     if match_file_rules:
-        rules = build_file_rule_input(paths, diff, complete=complete_file_rules)
-        precedence = _PROFILE_CHECKLIST_PRECEDENCE if rules and rules["text"] and case.get("groupBaseInstructions") else ""
-        instructions = "\n\n".join(
-            value for value in (case.get("groupBaseInstructions"), rules["text"] if rules else None, precedence)
-            if value
-        )
+        rules = build_file_rule_input(paths, diff, complete=complete_file_rules, templates=case.get("promptTemplates"))
+        instructions = group_instructions(case.get("groupBaseInstructions"), rules["text"] if rules else "")
         case = {**case, "fileRulesTruncated": bool(rules and rules["summary"]["promptTruncated"])}
         if complete_file_rules and rules:
             if frozen := case.get("ruleConflictRules"):
                 case["groupConflictRules"] = {p: key for p, key in rules["pathRuleKeys"].items() if frozen.get(p) == key}
+            case["groupRuleKeys"] = rules["pathRuleKeys"]
             rule_summary = rules["summary"]
             case["fileRuleSummary"] = {
                 "promptBytes": rule_summary["promptBytes"], "rules": rule_summary["promptRules"],
@@ -345,7 +366,13 @@ def run_grouped_review(
         return {"status": "FAILED", "errorCode": "AGENT_CANCELLED"}
     changes = []
     plan_enabled = unified and context_review and case.get("groupPlanEnabled") is True
-    match_file_rules = case.get("groupRuleCatalogVersion") == built_in_catalog().version
+    try:
+        catalog = effective_catalog(case.get("promptTemplates"))
+    except ValueError:
+        return {"status": "FAILED", "errorCode": "PROMPT_CATALOG_VERSION_MISMATCH"}
+    match_file_rules = case.get("groupRuleCatalogVersion") == catalog.version
+    if case.get("promptTemplates") and case.get("groupRuleCatalogVersion") and not match_file_rules:
+        return {"status": "FAILED", "errorCode": "PROMPT_CATALOG_VERSION_MISMATCH"}
     profile_text = frozen_profile_text(case) if match_file_rules and case.get("ruleConflictRules") else ""
     if missing and not reviewable_paths:
         grouped_paths, usage, mode = [], {}, "PER_FILE"
@@ -390,20 +417,7 @@ def run_grouped_review(
             if context_review and match_file_rules and (frozen := case.get("ruleConflictRules")):
                 group_case["groupConflictRules"] = {p: default_rule["ruleKey"] for p in group
                                                     if frozen.get(p) == default_rule["ruleKey"]}
-        if group_case.get("groupConflictRules"):
-            instructions = group_case["reviewInstructions"]
-            if profile_text and instructions.startswith(profile_text):
-                group_case["conflictProfile"] = profile_text
-                group_case["reviewInstructions"] = (
-                    f"【项目 Profile 原文】\n{profile_text}\n【项目 Profile 原文结束】"
-                    + instructions[len(profile_text):]
-                    + "\n\n提交前对每个 Finding 及已略过事项核对：若项目 Profile 明确要求报告清单允许放宽的事项，"
-                      "填写 REPORT 并关联 Finding；若项目 Profile 明确允许略过清单要求报告的事项，填写 SKIP。"
-                      "两项要求分别引用项目 Profile 和本文件清单的原文。通用审查范围、平台口径与项目策略"
-                      "不能充当具体的 Profile 业务约定。报告当前变更有证据支持的问题，勿把假设的未来需求当成故障。"
-                )
-            else:
-                del group_case["groupConflictRules"]
+        apply_profile_conflicts(group_case, profile_text)
         if context_review and mode != "WHOLE_TASK":
             tokens = estimate_context_tokens(runner.initial_request(
                 group_case, context_review=True, finding_anchors=True,
@@ -443,6 +457,7 @@ def run_grouped_review(
         }
         for index, (group, group_case) in enumerate(group_cases, 1)
     ]
+    prompt_audit: list[dict] = [{} for _ in grouped_paths]
     fact_checks: list[dict[tuple[Any, ...], dict[str, Any]]] = [{} for _ in grouped_paths]
     anchors: list[dict[tuple[Any, ...], dict[str, Any]]] = [{} for _ in grouped_paths]
     conflicts: list[list[tuple[dict, tuple | None]]] = [[] for _ in grouped_paths]
@@ -597,6 +612,16 @@ def run_grouped_review(
             tokens += _total_tokens(pass_usage)
             pass_progress["reviewDurationMs"] = int((monotonic() - pass_started) * 1000)
             completed_pass = result["status"] == "SUCCESS"
+            if completed_pass and case.get("promptTemplates"):
+                if not prompt_audit[index]:
+                    system = agent_system_prompt(pass_case, runner.config.submit_by_turn, context_review=context_review,
+                                                 finding_anchors=candidates is not None)
+                    prompt_audit[index] = {
+                        "sha256": sha256(system.encode()).hexdigest(),
+                        "keys": group_case.get("groupRuleKeys", {}),
+                        "passes": {},
+                    }
+                prompt_audit[index]["passes"][str(pass_no)] = "NO_NEW_FINDINGS"
             added = {}
             if not completed_pass:
                 if candidates is not None:
@@ -709,6 +734,7 @@ def run_grouped_review(
                 verdicts, check_usage = check_findings(
                     runner, list(added.values()),
                     [diff_sections[path] for path in group if path in diff_sections], deadline=deadline,
+                    instructions=fact_instructions(case),
                     context_review=context_review, cancel_event=cancel_event,
                     **({"on_request": fact_request} if on_pass_progress is not None else {}),
                 )
@@ -765,6 +791,12 @@ def run_grouped_review(
                                       if verdict.verdict != "CONTRADICTED"]
             for finding, verdict in zip(pass_progress["findings"], verdicts, strict=True):
                 finding.update(status=verdict.status, verdict=verdict.verdict, reason=verdict.reasonCode)
+            if completed_pass and prompt_audit[index]:
+                prompt_audit[index]["passes"][str(pass_no)] = (
+                    next((v.reasonCode for v in verdicts if v.reasonCode), "SKIPPED")
+                    if all(v.status == "SKIPPED" for v in verdicts)
+                    else sha256(fact_instructions(case).encode()).hexdigest()
+                )
             statuses = {verdict.status for verdict in verdicts}
             fact_progress["status"] = next(iter(statuses)) if len(statuses) == 1 else "PARTIAL"
             publish_pass()
@@ -826,6 +858,8 @@ def run_grouped_review(
         else:
             covered_paths.extend(group)
             entry["status"] = "SUCCESS"
+        if prompt_audit[index - 1]:
+            entry["promptAudit"] = prompt_audit[index - 1]
         coverage.append(entry)
     partial = bool(failed_reasons)
     for error in failed_reasons:

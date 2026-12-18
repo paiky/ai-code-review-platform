@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app.code_quality import service
+from app.code_quality.prompt_templates import router as prompt_router
 from app.code_quality.model_presets import list_agent_model_presets
 from app.code_quality.schemas import (
     CreateReviewProfileRequest,
@@ -18,6 +19,7 @@ from app.review_severity import DEFAULT_SEVERITY_RULES, SeverityPolicy
 
 
 review_router = APIRouter(prefix="/api/code-quality-reviews", tags=["code-quality-reviews"])
+review_router.include_router(prompt_router)
 profile_router = APIRouter(
     prefix="/api/code-quality-review-profiles", tags=["code-quality-review-profiles"]
 )

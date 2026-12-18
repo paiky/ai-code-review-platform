@@ -7,7 +7,7 @@ from typing import Any
 
 from app.agent_review_spike.diff import diff_by_file
 from app.agent_review_spike.workspace import ReviewToolError, validate_review_path
-from app.review_rules.catalog import FileRule, built_in_catalog
+from app.review_rules.catalog import FileRule, built_in_catalog, effective_catalog
 
 
 _MAX_PROMPT_BYTES = 16_000
@@ -26,23 +26,14 @@ _PROMPT_HEADER = (
 
 def build_file_rule_input(
     paths: list[str], diff: str, *, file_details: list[Any] | None = None,
-    complete: bool = False,
+    complete: bool = False, templates: dict | None = None,
 ) -> dict[str, Any] | None:
     matches = _match_rules(_safe_paths(paths, file_details or []), diff)
     if not matches:
         return None
-    catalog = built_in_catalog()
-    groups: dict[str, tuple[str, str, list[str]]] = {}
-    for rule in matches:
-        if rule.name is None:
-            continue
-        body = catalog.documents[rule.name]
-        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
-        if digest not in groups:
-            groups[digest] = (rule.name, body, [])
-        groups[digest][2].append(rule.path)
-
-    rule_groups = list(groups.values())
+    catalog = effective_catalog(templates)
+    keys = {rule.path: rule.name.removesuffix(".md") for rule in matches if rule.name}
+    rule_groups = checklist_groups(keys, catalog.documents)
     text, truncated = _render_groups(rule_groups, complete=complete)
     summary = {
         "catalogVersion": catalog.version,
@@ -57,9 +48,19 @@ def build_file_rule_input(
     summary["filesTruncated"] = len(summary["files"]) != len(matches)
     if complete:
         summary["promptRules"] = {name.removesuffix(".md"): len(paths) for name, _, paths in rule_groups}
-        return {"text": text, "summary": summary,
-                "pathRuleKeys": {path: name.removesuffix(".md") for name, _, paths in rule_groups for path in paths}}
+        return {"text": text, "summary": summary, "pathRuleKeys": keys}
     return {"text": text, "summary": summary}
+
+
+def checklist_groups(keys: dict[str, str], documents: dict[str, str]) -> list[tuple[str, str, list[str]]]:
+    # Identical checklists share one prompt section, but each path retains its own rule identity.
+    groups: dict[str, tuple[str, str, list[str]]] = {}
+    for path in sorted(keys):
+        name = keys[path] + ".md"
+        body = documents[name]
+        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        groups.setdefault(digest, (name, body, []))[2].append(path)
+    return list(groups.values())
 
 
 def _match_rules(allowed: list[str], diff: str) -> list[FileRule]:
@@ -79,8 +80,8 @@ def file_rule_keys(paths: list[str], diff: str) -> dict[str, str]:
     return {rule.path: rule.name.removesuffix(".md") for rule in _match_rules(_safe_paths(paths, []), diff) if rule.name}
 
 
-def build_default_file_rule_input() -> dict[str, Any]:
-    catalog = built_in_catalog()
+def build_default_file_rule_input(templates: dict | None = None) -> dict[str, Any]:
+    catalog = effective_catalog(templates)
     text = catalog.documents.get(catalog.default, "")
     return {
         "text": text,

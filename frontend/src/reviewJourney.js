@@ -817,7 +817,7 @@ function selectStandardInstructions(review, events, identity) {
 }
 
 function projectPlatformInstructions(detail, template, key) {
-  if (detail?.schemaVersion !== 1 || ![`${template}_V1`, `${template}_V2`, `${template}_V3`, `${template}_V4`].includes(detail.templateId)) return null;
+  if (detail?.schemaVersion !== 1 || ![`${template}_V1`, `${template}_V2`, `${template}_V3`, `${template}_V4`, ...(template === 'AGENT_SYSTEM' ? ['AGENT_SYSTEM_V5', 'AGENT_SYSTEM_V6'] : [])].includes(detail.templateId)) return null;
   const source = instructionSources.get(detail.source);
   if (source?.template !== template || !conversationProtocols.has(detail.protocol)) return null;
   if ((detail.source === 'CLAUDE_CLI_APPEND') !== (detail.protocol === 'ANTHROPIC_COMPATIBLE')) return null;

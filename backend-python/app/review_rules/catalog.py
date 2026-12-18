@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 import hashlib
 import json
@@ -69,6 +69,22 @@ class RuleCatalog:
 @cache
 def built_in_catalog() -> RuleCatalog:
     return load_catalog(_ASSETS)
+
+
+def effective_catalog(templates: dict | None = None) -> RuleCatalog:
+    base = built_in_catalog()
+    if not templates:
+        return base
+    if templates["catalogBase"] != base.version:
+        raise ValueError("PROMPT_CATALOG_VERSION_MISMATCH")
+    overrides = templates["overrides"]
+    if not overrides:
+        return base
+    if not overrides.keys() <= base.documents.keys():
+        raise ValueError("PROMPT_CATALOG_UNKNOWN_RULE")
+    content = json.dumps(overrides, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    version = hashlib.sha256((base.version + content).encode()).hexdigest()
+    return replace(base, version=version, documents={**base.documents, **overrides})
 
 
 def load_catalog(assets: Path) -> RuleCatalog:

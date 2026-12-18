@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from app.agent_review.schemas import GROUPED_RUNNER_CAPABILITIES
+from app.agent_review_spike.prompting import PROMPT_CAPABILITY
 from app.core.errors import AppError
 
 
@@ -23,6 +24,7 @@ RUNNER_CAPABILITIES = frozenset(
         OPENAI_RESPONSES_RUNNER,
         OPENAI_CHAT_RUNNER,
         *GROUPED_RUNNER_CAPABILITIES.values(),
+        PROMPT_CAPABILITY,
         ANTHROPIC_MESSAGES_RUNNER,
     }
 )

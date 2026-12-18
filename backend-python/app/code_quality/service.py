@@ -89,7 +89,8 @@ from app.review_record.repository import (
     save_notification_records,
 )
 from app.review_feedback.service import ai_finding_fingerprint
-from app.review_rules.catalog import built_in_catalog
+from app.review_rules.catalog import effective_catalog
+from app.code_quality.prompt_revisions import freeze_templates, template_digest
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -882,7 +883,10 @@ def dispatch_auto_fix_review(
     if not profile.enabled or review_profile_digest(profile) != original_snapshot.get("profileDigest"):
         raise AppError("AUTO_FIX_REVIEW_CONFIG_CHANGED", "Review profile changed since the original result", 409)
     file_rule_version = original_snapshot.get("fileRuleCatalogVersion")
-    if file_rule_version and file_rule_version != built_in_catalog().version:
+    templates = freeze_templates(db)
+    if original_snapshot.get("promptDigest") and original_snapshot["promptDigest"] != template_digest(templates):
+        raise AppError("AUTO_FIX_REVIEW_CONFIG_CHANGED", "Review templates changed since the original result", 409)
+    if file_rule_version and file_rule_version != effective_catalog(templates).version:
         raise AppError("AUTO_FIX_REVIEW_CONFIG_CHANGED", "File review rules changed since the original result", 409)
     request = _build_review_request(
         profile,
@@ -903,6 +907,7 @@ def dispatch_auto_fix_review(
         raise AppError("AUTO_FIX_REVIEW_INPUT_INCOMPLETE", "Auto-fix review requires a complete SHA-bound diff", 409)
     request["reviewKey"] = review_key
     request["_skipFileRules"] = not file_rule_version
+    request["_promptDigest"] = template_digest(templates)
     if file_rule_version:
         snapshot["fileRuleCatalogVersion"] = file_rule_version
     request["_reviewSnapshot"] = snapshot

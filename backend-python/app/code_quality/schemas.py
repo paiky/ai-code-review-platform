@@ -38,6 +38,7 @@ class UpdateReviewProfileRequest(BaseModel):
 
     profile_name: str | None = Field(default=None, alias="profileName", min_length=1, max_length=128)
     review_instructions: str | None = Field(default=None, alias="reviewInstructions")
+    prompt_digest: str | None = Field(default=None, alias="promptDigest", pattern=r"^[0-9a-f]{64}$")
     provider_code: str | None = Field(default=None, alias="providerCode", max_length=64)
     model: str | None = Field(default=None, max_length=128)
 

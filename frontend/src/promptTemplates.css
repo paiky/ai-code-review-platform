@@ -1,0 +1,46 @@
+.prompt-layout {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  container-type: inline-size;
+}
+.prompt-layout nav, .prompt-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.prompt-layout nav { gap: 4px; }
+.prompt-layout nav button { justify-content: flex-start; }
+.prompt-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.prompt-heading h4.ant-typography { margin: 0 0 4px; }
+.prompt-panel pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.75;
+  padding: 16px;
+  margin: 0;
+  border-radius: 8px;
+  background: #f6f8fb;
+  max-height: 60vh;
+  overflow: auto;
+}
+.prompt-diff del, .prompt-diff ins { display: block; text-decoration: none; }
+.prompt-diff del { background: #ffe9e9; color: #902b2b; }
+.prompt-diff ins { background: #daf5e7; color: #095c3b; }
+.prompt-panel summary { cursor: pointer; color: #235da7; padding: 6px 0; }
+.prompt-panel > .ant-btn { align-self: flex-start; }
+.prompt-panel .ant-select { min-width: 0; max-width: 100%; }
+@container (max-width: 1080px) {
+  .prompt-panel .review-profile-workspace { grid-template-columns: minmax(0, 1fr); }
+  .prompt-panel .review-profile-toolbar, .prompt-panel .review-profile-selector { flex-wrap: wrap; }
+}
+@media (max-width: 860px) {
+  .prompt-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .prompt-layout nav { flex-direction: row; overflow-x: auto; }
+  .prompt-layout nav button { flex-shrink: 0; }
+}

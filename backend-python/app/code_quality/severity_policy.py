@@ -5,6 +5,7 @@ import json
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from app.code_quality.prompt_revisions import append_revision
 from app.code_quality.models import CodeQualityReviewSettings
 from app.code_quality.repository import ensure_settings_schema, get_settings_record
 from app.core.errors import AppError
@@ -27,6 +28,7 @@ def read_policy(db: Session) -> dict:
 def save_policy(db: Session, policy: SeverityPolicy) -> dict:
     record = _policy_record(db)
     rules = policy.rules.model_dump()
+    previous = record.severity_policy_json or json.dumps(DEFAULT_SEVERITY_RULES, ensure_ascii=False)
     result = db.execute(update(CodeQualityReviewSettings).where(
         CodeQualityReviewSettings.id == record.id,
         CodeQualityReviewSettings.severity_policy_version == policy.version,
@@ -34,5 +36,6 @@ def save_policy(db: Session, policy: SeverityPolicy) -> dict:
     if result.rowcount != 1:
         db.rollback()
         raise AppError("SEVERITY_POLICY_CONFLICT", "评级规则已更新，请重新加载后合并修改", 409)
+    append_revision(db, "severity", previous, json.dumps(rules, ensure_ascii=False))
     db.commit()
     return {"version": policy.version + 1, "rules": rules}

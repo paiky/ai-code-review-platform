@@ -178,8 +178,11 @@ def set_policy_enabled(
     return record
 
 
-def list_enabled_injectable_policies(db: Session, project_id: int) -> list[ProjectReviewPolicy]:
-    ensure_project_review_policy_schema(db)
+def list_enabled_injectable_policies(
+    db: Session, project_id: int, *, read_only: bool = False,
+) -> list[ProjectReviewPolicy]:
+    if not read_only:
+        ensure_project_review_policy_schema(db)
     return db.scalars(
         select(ProjectReviewPolicy)
         .where(ProjectReviewPolicy.project_id == project_id)

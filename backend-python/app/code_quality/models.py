@@ -8,6 +8,22 @@ from app.core.database import Base
 ID_TYPE = BigInteger().with_variant(Integer, "sqlite")
 
 
+class PromptRevision(Base):
+    __tablename__ = "review_prompt_revisions"
+
+    template_key: Mapped[str] = mapped_column(String(96), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    body: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+    created_at: Mapped[object] = mapped_column(DateTime)
+
+
+class AgentPromptSnapshot(Base):
+    __tablename__ = "agent_prompt_snapshots"
+
+    run_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    snapshot_json: Mapped[str] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+
+
 class CodeQualityReviewProfile(Base):
     __tablename__ = "code_quality_review_profiles"
 
