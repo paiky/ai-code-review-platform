@@ -337,6 +337,16 @@ def enqueue_agent_review(
         )
     if task.trigger_type == "CODE_QUALITY_MANUAL" and task.after_sha and not _worktree_matches_head(worktree, task.after_sha):
         raise AppError("REVIEW_VERSION_CHANGED", "Agent 工作树与已确认的提交不一致", 409)
+    sensitive_files = list(excluded_files)
+    binary_files = _binary_review_paths(task, worktree, changed_files, diff_text) if unified_review else []
+    if binary_files:
+        binary_paths = set(binary_files)
+        changed_files = [path for path in changed_files if path not in binary_paths]
+        excluded_files.extend(binary_files)
+        if not changed_files:
+            raise AppError("AGENT_NO_TEXT_DIFF_FILES", "变更文件仅含二进制或已隔离路径，没有可审查的文本文件", 409)
+        diff_text = _filter_review_diff({"diffText": diff_text}, changed_files)
+        diff_bytes = 0 if local_git else len(diff_text.encode("utf-8"))
     if task.trigger_type == "GITLAB_PUSH_WEBHOOK":
         diff_text = _complete_push_diff(
             task, worktree, changed_files, diff_text, changed_file_details=request.get("changedFileDetails"),
@@ -486,6 +496,7 @@ def enqueue_agent_review(
                 "includedFileCount": len(changed_files),
                 "excludedFileCount": len(excluded_files),
                 "excludedPaths": excluded_files,
+                **({"binaryExcludedFileCount": len(binary_files)} if binary_files else {}),
             },
         }
         if fixed_diff_snapshot is not None:
@@ -508,7 +519,7 @@ def enqueue_agent_review(
                 if rule_summary["ruleKey"]:
                     if profile_input and profile_input.bytes:
                         sections = owned_diff_sections(diff_text, changed_files, unified=True)
-                        if fixed_diff_snapshot or len(sections) == len(changed_files):
+                        if fixed_diff_snapshot or sections:
                             # A restored .m file may select a different checklist after content sniffing.
                             verifiable = [p for p in changed_files if p in sections or not p.lower().endswith(".m")]
                             input_case["ruleConflictRules"] = file_rule_keys(verifiable, diff_text)
@@ -573,6 +584,7 @@ def enqueue_agent_review(
         "changedFileCount": len(requested_files),
         "includedFileCount": len(changed_files),
         "excludedFileCount": len(excluded_files),
+        **({"binaryExcludedFileCount": len(binary_files)} if binary_files else {}),
         "diffBytes": diff_bytes,
         "diffMode": input_case["diffMode"],
         "memoryLookupStatus": memory.snapshot.lookup_status,
@@ -672,7 +684,7 @@ def enqueue_agent_review(
             sort_order=5,
             result=result_payload,
         )
-        if excluded_files:
+        if sensitive_files:
             append_progress(
                 db,
                 int(task.id),
@@ -681,6 +693,12 @@ def enqueue_agent_review(
                 "Agent Review 已排除敏感路径，其余文件继续审查",
                 json.dumps(input_case["reviewCoverage"], ensure_ascii=False),
                 review_key=review_key,
+            )
+        if binary_files:
+            append_progress(
+                db, int(task.id), "AGENT_BINARY_PATHS_EXCLUDED", "INFO",
+                "Agent Review 已排除无文本 Diff 的二进制文件，其余文件继续审查",
+                json.dumps(input_case["reviewCoverage"], ensure_ascii=False), review_key=review_key,
             )
         _append_dispatch_progress(
             db,
@@ -2286,6 +2304,37 @@ def _complete_mr_diff(
 
 def _has_fixed_commit_range(before: str | None, after: str | None) -> bool:
     return all(ref and _COMMIT_SHA.fullmatch(ref) and ref.strip("0") for ref in (before, after))
+
+
+def _binary_review_paths(task: ReviewTask, worktree: Path, paths: list[str], diff_text: str) -> list[str]:
+    allowed = set(paths)
+    binary = {
+        path for section in split_diff_sections(diff_text)
+        if not section.patch and any(line.startswith(("Binary files ", "GIT binary patch"))
+                                     for line in section.text.splitlines())
+        if (path := section.changed_path(allowed)) is not None
+    }
+    before, after = task.before_sha or "", task.after_sha or ""
+    if _has_fixed_commit_range(before, after):
+        env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+        env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+        try:
+            with TemporaryFile() as output:
+                subprocess.run(
+                    ["git", "--no-replace-objects", "-C", str(worktree), "diff", "--no-ext-diff",
+                     "--no-textconv", "--no-renames", "--numstat", "-z", "--ignore-submodules=all",
+                     f"{before}^{{commit}}", f"{after}^{{commit}}", "--"],
+                    stdout=output, stderr=subprocess.DEVNULL, env=env, timeout=15, check=True,
+                )
+                output.seek(0)
+                data = output.read(repository.MAX_DIFF_BYTES + 1)
+            if len(data) <= repository.MAX_DIFF_BYTES:
+                records = [row.split("\t", 2) for row in data.decode("utf-8").split("\0") if row]
+                # Git's fixed-version classification takes precedence over supplied patch markers.
+                binary = {row[2] for row in records if len(row) == 3 and row[:2] == ["-", "-"]}
+        except (OSError, UnicodeDecodeError, subprocess.SubprocessError):
+            _LOGGER.info("Binary classification uses inline diff taskId=%s", task.id)
+    return [path for path in paths if path in binary]
 
 
 def _complete_push_diff(

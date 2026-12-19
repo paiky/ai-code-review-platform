@@ -2549,6 +2549,7 @@ def sanitize_group_progress(value: Any) -> dict[str, Any]:
             diagnostics.append((group, extra))
         if status == "FAILED" and reason in {
             "AGENT_MR_DIFF_UNAVAILABLE", "AGENT_MR_DIFF_TOO_LARGE", "AGENT_MR_WORKTREE_MISMATCH",
+            "AGENT_DIFF_UNAVAILABLE",
         } and isinstance(path := row.get("filePath"), str) and len(path) <= 320:
             try:
                 safe_path = validate_review_path(path)

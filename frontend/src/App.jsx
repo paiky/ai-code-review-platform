@@ -1979,6 +1979,7 @@ function agentReviewCoverage(progress, agentRunSummary) {
   const events = Array.isArray(progress) ? progress : [];
   const event = latestProgressEvent(events, [
     'AGENT_ALL_PATHS_EXCLUDED',
+    'AGENT_BINARY_PATHS_EXCLUDED',
     'AGENT_SENSITIVE_PATHS_EXCLUDED',
     'AGENT_QUEUED'
   ]);
@@ -1986,9 +1987,11 @@ function agentReviewCoverage(progress, agentRunSummary) {
   const excludedFileCount = Number(detail.excludedFileCount || 0);
   if (!Number.isFinite(excludedFileCount) || excludedFileCount <= 0) return null;
   return {
-    totalChangedFileCount: Number(detail.totalChangedFileCount || 0),
+    totalChangedFileCount: Number(detail.totalChangedFileCount || detail.changedFileCount || 0),
     includedFileCount: Number(detail.includedFileCount || 0),
     excludedFileCount,
+    binaryExcludedFileCount: Number(detail.binaryExcludedFileCount || 0),
+    hasBinaryExclusions: Number(detail.binaryExcludedFileCount || 0) > 0 || event?.phase === 'AGENT_BINARY_PATHS_EXCLUDED',
     excludedPaths: Array.isArray(detail.excludedPaths) ? detail.excludedPaths : []
   };
 }
@@ -3641,6 +3644,7 @@ const groupReviewReasons = {
   AGENT_CUSTOM_TOOL_CALL_INVALID: '模型工具调用无效', AGENT_GROUP_CARD_INVALID: '分组卡片校验失败',
   AGENT_RESPONSES_PROTOCOL_INVALID: '模型响应格式错误', AGENT_CHAT_COMPLETIONS_PROTOCOL_INVALID: '模型响应格式错误',
   AGENT_GROUP_EXECUTION_ERROR: '分组执行异常',
+  AGENT_DIFF_UNAVAILABLE: '文本 Diff 缺失或无法确定归属',
   AGENT_CUSTOM_AUTH_FAILED: '模型认证失败', AGENT_CUSTOM_MODEL_UNAVAILABLE: '模型不可用',
   AGENT_CUSTOM_CONFIG_INCOMPLETE: '模型连接配置不完整',
   AGENT_RESPONSES_UNSUPPORTED: '模型端不支持 Responses', AGENT_CHAT_COMPLETIONS_UNSUPPORTED: '模型端不支持 Chat Completions',
@@ -5358,8 +5362,10 @@ function CodeQualityReviewView({
         <Alert
           type="warning"
           showIcon
-          message={reviewCoverage.includedFileCount > 0 ? '部分敏感文件已隔离，其余文件继续 Agent Review' : '全部变更文件已按敏感路径策略安全跳过'}
-          description={`总文件 ${reviewCoverage.totalChangedFileCount}，Agent 审查 ${reviewCoverage.includedFileCount}，排除 ${reviewCoverage.excludedFileCount}`}
+          message={reviewCoverage.hasBinaryExclusions
+            ? (reviewCoverage.includedFileCount > 0 ? '已排除二进制及受限文件，其余文件继续 Agent Review' : '仅含二进制或受限文件，已跳过 Agent Review')
+            : (reviewCoverage.includedFileCount > 0 ? '部分敏感文件已隔离，其余文件继续 Agent Review' : '全部变更文件已按敏感路径策略安全跳过')}
+          description={`总文件 ${reviewCoverage.totalChangedFileCount}，纳入审查 ${reviewCoverage.includedFileCount}，排除 ${reviewCoverage.excludedFileCount}${reviewCoverage.binaryExcludedFileCount > 0 ? `（其中二进制 ${reviewCoverage.binaryExcludedFileCount}）` : ''}`}
         />
       )}
       {fallbackDiagnosticText && (

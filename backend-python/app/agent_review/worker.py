@@ -788,7 +788,9 @@ def _failure_message(error_code: str) -> str:
     if error_code == "AGENT_MAX_TURNS_EXCEEDED":
         return "Agent Review reached the turn budget before submitting a Review Card"
     if error_code == "AGENT_CONTEXT_LIMIT_EXCEEDED":
-        return "Agent Review could not fit the input context after compression"
+        return "Agent Review input exceeds the context threshold; initial input may have no history to compress"
+    if error_code == "AGENT_DIFF_UNAVAILABLE":
+        return "Agent Review could not obtain an unambiguous text diff for the changed file"
     if error_code == "AGENT_MR_DIFF_UNAVAILABLE":
         return "The diff from the original commits is unavailable for one or more required files"
     if error_code == "AGENT_MR_DIFF_TOO_LARGE":

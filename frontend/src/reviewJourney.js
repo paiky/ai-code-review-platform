@@ -271,6 +271,7 @@ const safePhaseLabels = Object.freeze({
   FAILED: 'Review 执行失败',
   JOB_INTERRUPTED: 'Review 已中断',
   AGENT_SENSITIVE_PATHS_EXCLUDED: 'Agent 已应用敏感路径隔离',
+  AGENT_BINARY_PATHS_EXCLUDED: 'Agent 已排除无文本 Diff 的二进制文件',
   AGENT_ALL_PATHS_EXCLUDED: 'Agent 已安全跳过全部敏感路径',
   AGENT_PREFLIGHT_FAILED: 'Agent 入队前检查未通过',
   HTTP_RESPONSE_HEADERS: 'Provider 响应已到达',
@@ -285,6 +286,7 @@ const safePhaseLabels = Object.freeze({
   CODEX_INTERRUPTED: '历史执行已中断'
 });
 const otherSafePhaseSet = new Set([
+  'AGENT_BINARY_PATHS_EXCLUDED',
   'AGENT_SENSITIVE_PATHS_EXCLUDED',
   'AGENT_ALL_PATHS_EXCLUDED',
   'AGENT_PREFLIGHT_FAILED',

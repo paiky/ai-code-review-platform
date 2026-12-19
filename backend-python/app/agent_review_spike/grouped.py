@@ -55,6 +55,7 @@ PASS_FAILURE_REASONS = frozenset({
 GROUP_FAILURE_REASONS = PASS_FAILURE_REASONS | {
     "AGENT_CUSTOM_AUTH_FAILED", "AGENT_CUSTOM_MODEL_UNAVAILABLE", "AGENT_CUSTOM_CONFIG_INCOMPLETE",
     "AGENT_RESPONSES_UNSUPPORTED", "AGENT_CHAT_COMPLETIONS_UNSUPPORTED",
+    "AGENT_DIFF_UNAVAILABLE",
 }
 _GROUP_SYSTEM = (
     "Partition the supplied changed files into semantically related groups. Keep interfaces, "
@@ -355,6 +356,9 @@ def run_grouped_review(
             worktree, fixed_mr_diff, paths, diff_sections, cancel_event, workspace_root=workspace_root,
             local_git=local_git,
         )
+    elif context_review:
+        # A missing text patch must not force every other file into one oversized request.
+        missing = {path: "AGENT_DIFF_UNAVAILABLE" for path in paths if path not in diff_sections}
     relocation_paths = frozenset()
     if unified and context_review and case.get("anchorRelocationEnabled") is True:
         relocation_paths = frozenset(diff_sections) if local_git else inline_paths

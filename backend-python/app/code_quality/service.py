@@ -277,7 +277,7 @@ def create_manual_review(
         )
         return {**agent_response, "reviews": list_result_responses(db, task.id)}
     except AppError as exception:
-        if exception.code not in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE"}:
+        if exception.code not in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE", "AGENT_NO_TEXT_DIFF_FILES"}:
             mark_task_failed(task, exception.code)
             append_progress(db, task.id, "FAILED", "WARN", "Agent Review 入队失败", exception.code)
             db.commit()
@@ -326,14 +326,23 @@ def retry_review_task(db: Session, task_id: int, request: dict[str, Any] | None 
     preflight_summary = ensure_deterministic_preflight(db, task_id)
     review_request["severityPolicy"] = severity_policy
     review_request["_deterministicPreflightSummary"] = preflight_summary
-    response = enqueue_agent_review(
-        db,
-        task=task,
-        project=project,
-        profile=profile,
-        request=review_request,
-        comparison_mode=True,
-    )
+    try:
+        response = enqueue_agent_review(
+            db,
+            task=task,
+            project=project,
+            profile=profile,
+            request=review_request,
+            comparison_mode=True,
+        )
+    except AppError as exception:
+        if exception.code != "AGENT_NO_TEXT_DIFF_FILES":
+            raise
+        skipped_review_key = _save_agent_sensitive_path_skip(
+            db, task=task, project=project, profile=profile,
+            changed_files=review_request["changedFiles"], failure_code=exception.code,
+        )
+        response = {"taskId": task.id, "status": "SKIPPED", "reviewKey": skipped_review_key}
     return {**response, "reviews": list_result_responses(db, task_id)}
 
 
@@ -356,9 +365,16 @@ def _save_agent_sensitive_path_skip(
     profile: Any,
     changed_files: list[str],
     failure_code: str,
-) -> None:
+) -> str:
     from app.agent_review.repository import AGENT_REVIEW_KEY
 
+    binary_excluded = failure_code == "AGENT_NO_TEXT_DIFF_FILES"
+    review_key = AGENT_REVIEW_KEY
+    if binary_excluded:
+        from app.agent_review.repository import selected_agent_runtime_snapshot
+        from app.agent_review.runtime import runtime_review_key
+
+        review_key = runtime_review_key(selected_agent_runtime_snapshot(db)["runtimeCode"])
     excluded_paths = [
         str(path or "").strip().replace("\\", "/")
         for path in changed_files
@@ -368,7 +384,8 @@ def _save_agent_sensitive_path_skip(
         "status": "SKIPPED",
         "fallbackTriggered": False,
         "failureCode": failure_code,
-        "failureMessage": "没有可安全发送给 Agent 的变更文件，已停止外部模型审查",
+        "failureMessage": ("变更文件仅含二进制或已隔离路径，没有可审查的文本文件" if binary_excluded
+                           else "没有可安全发送给 Agent 的变更文件，已停止外部模型审查"),
         "totalChangedFileCount": len(excluded_paths),
         "includedFileCount": 0,
         "excludedFileCount": len(excluded_paths),
@@ -377,7 +394,7 @@ def _save_agent_sensitive_path_skip(
     save_result(
         db,
         task_id=task.id,
-        review_key=AGENT_REVIEW_KEY,
+        review_key=review_key,
         project_id=project.id,
         profile_code=profile.profile_code,
         provider="-",
@@ -402,14 +419,15 @@ def _save_agent_sensitive_path_skip(
     append_progress(
         db,
         task.id,
-        "AGENT_ALL_PATHS_EXCLUDED",
+        "AGENT_BINARY_PATHS_EXCLUDED" if binary_excluded else "AGENT_ALL_PATHS_EXCLUDED",
         "WARN",
-        "全部变更文件均被敏感路径策略排除，未发送给外部模型",
+        summary["failureMessage"] if binary_excluded else "全部变更文件均被敏感路径策略排除，未发送给外部模型",
         json.dumps(summary, ensure_ascii=False),
-        review_key=AGENT_REVIEW_KEY,
+        review_key=review_key,
     )
     _sync_task_status_after_review(db, task.id, {"status": "SKIPPED"})
     db.commit()
+    return review_key
 
 
 def _build_agent_completion_context(
@@ -675,7 +693,7 @@ def trigger_auto_review(
         )
         return True
     except AppError as exception:
-        if exception.code in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE"}:
+        if exception.code in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE", "AGENT_NO_TEXT_DIFF_FILES"}:
             _save_agent_sensitive_path_skip(
                 db,
                 task=task,
@@ -821,7 +839,7 @@ def _trigger_push_auto_review(
         )
         return True
     except AppError as exception:
-        if exception.code in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE"}:
+        if exception.code in {"AGENT_NO_REVIEWABLE_FILES", "AGENT_SAFE_DIFF_UNAVAILABLE", "AGENT_NO_TEXT_DIFF_FILES"}:
             _save_agent_sensitive_path_skip(
                 db,
                 task=task,
