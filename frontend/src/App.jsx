@@ -4037,10 +4037,10 @@ function ReviewExecutionProcess({ journey, stage, review, onViewFormalResult }) 
           />
         )}
         {promptRunId && review?.taskId && review?.reviewKey && (
-          <RunPrompts key={promptRunId} review={review} runId={promptRunId} />
+          <RunPrompts key={`prompts-${promptRunId}`} review={review} runId={promptRunId} />
         )}
         {memoryRunId && review?.projectId && (
-          <ReviewMemorySummary key={memoryRunId} projectId={review.projectId} runId={memoryRunId}
+          <ReviewMemorySummary key={`memory-${memoryRunId}`} projectId={review.projectId} runId={memoryRunId}
             reviewStatus={review.status} effectiveEngine={review.effectiveEngine}
             requestRecorded={agentConversation?.input?.sourceSummaries.some(item => item.source === 'MEMORY' && item.count > 0) === true} />
         )}
