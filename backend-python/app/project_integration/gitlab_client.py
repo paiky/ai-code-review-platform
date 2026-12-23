@@ -13,6 +13,12 @@ class GitLabDiffsEndpointNotFoundError(Exception):
     pass
 
 
+class GitLabDiffOverflowError(AppError):
+    def __init__(self, files: list[dict[str, Any]]) -> None:
+        super().__init__("REVIEW_VERSION_UNAVAILABLE", "GitLab 返回的 MR 版本差异不完整", 409)
+        self.files = files
+
+
 MAX_RAW_FILE_BYTES = 1024 * 1024
 MAX_RAW_FILE_LINES = 20_000
 
@@ -151,12 +157,15 @@ def list_merge_request_version_diffs(
     diffs = version.get("diffs")
     if not isinstance(diffs, list):
         raise AppError("INTERNAL_ERROR", "GitLab MR diff version must contain a diffs array", 500)
+    files = [_to_diff_file(item) for item in diffs if isinstance(item, dict)]
     if require_complete and (
         version.get("overflow") or version.get("state") == "overflow"
         or (version.get("real_size") is not None and str(version["real_size"]) != str(len(diffs)))
     ):
+        if len(files) == len(diffs) and (version.get("overflow") is True or version.get("state") == "overflow"):
+            raise GitLabDiffOverflowError(files)
         raise AppError("REVIEW_VERSION_UNAVAILABLE", "GitLab 返回的 MR 版本差异不完整", 409)
-    return [_to_diff_file(item) for item in diffs if isinstance(item, dict)]
+    return files
 
 
 def get_raw_file(project_id: str, file_path: str, ref: str) -> list[str]:

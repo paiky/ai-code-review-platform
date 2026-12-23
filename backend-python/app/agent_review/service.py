@@ -2162,9 +2162,14 @@ def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request
     supplied = request.get("changedFileDetails") or []
     if matches(supplied) and set(_changed_file_paths(request)) == frozen.keys():
         return supplied, set()
-    files = gitlab_client.list_merge_request_version_diffs(
-        project.git_project_id, task.external_source_id, task.before_sha, task.after_sha, require_complete=True,
-    )
+    overflow = False
+    try:
+        files = gitlab_client.list_merge_request_version_diffs(
+            project.git_project_id, task.external_source_id, task.before_sha, task.after_sha, require_complete=True,
+        )
+    except gitlab_client.GitLabDiffOverflowError as exception:
+        files = exception.files
+        overflow = True
     if matches(files):
         return files, set()
 
@@ -2183,15 +2188,22 @@ def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request
             by_path[old] = {"path": old, "oldPath": old, "deletedFile": True}
             by_path[new] = {"path": new, "oldPath": new, "newFile": True}
 
-    # Git paired a rename that GitLab recorded as separate patches.
+    # Git paired a rename that GitLab recorded as separate patches. Overflow can omit either side.
     for new, old in frozen.items():
-        if new != old and by_path.get(old, {}).get("deletedFile") and by_path.get(new, {}).get("newFile"):
-            del by_path[old]
-            by_path[new] = {"path": new, "oldPath": old, "renamedFile": True}
+        if new != old:
+            deleted_old = by_path.get(old, {}).get("deletedFile") or (overflow and old not in by_path)
+            added_new = by_path.get(new, {}).get("newFile") or (overflow and new not in by_path)
+            if deleted_old and added_new:
+                by_path.pop(old, None)
+                by_path[new] = {"path": new, "oldPath": old, "renamedFile": True}
+        elif overflow and new not in by_path:
+            by_path[new] = {"path": new, "oldPath": old, "newFile": new in added, "deletedFile": new in deleted}
 
     aligned = list(by_path.values())
     if not matches(aligned):
         raise AppError("REVIEW_VERSION_UNAVAILABLE", "MR 文件清单与固定提交不一致", 409)
+    if overflow:
+        _LOGGER.info("GitLab MR diff overflow taskId=%s gitlabFiles=%s localFiles=%s", task.id, len(files), len(frozen))
     return aligned, excluded
 
 
