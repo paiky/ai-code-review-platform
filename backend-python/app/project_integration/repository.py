@@ -63,12 +63,12 @@ TARGET_TYPE_DEFAULTS = {
 
 DEFAULT_PUSH_REVIEW_POLICY = {
     "pushBranchPatterns": ["master"],
-    "pushMinChangedFiles": 10,
-    "pushMinDiffBytes": 30000,
-    "pushMinCommitCount": 3,
+    "pushMinChangedFiles": 0,
+    "pushMinDiffBytes": 0,
+    "pushMinCommitCount": 0,
     "pushMaxChangedFiles": -1,
     "pushMaxDiffBytes": -1,
-    "pushDebounceSeconds": 300,
+    "pushDebounceSeconds": 0,
 }
 _SCHEMA_LOCK = Lock()
 _SCHEMA_ENSURED_ENGINE_IDS: set[int] = set()

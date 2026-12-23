@@ -446,6 +446,8 @@ PUT /api/projects/{projectId}/review-settings
 - 综合更新同时提交所属端、端配置、模型、触发策略和机器人 ID 列表。`aiReviewModels` 和 `webhookIds` 传空数组可清除对应项目关系。`review-settings` 用于单独查询或更新项目触发策略。
 - 项目模型项要求 `providerCode`，可选 `modelName`、`displayName`、`reviewKey`、`enabled` 和 `sortOrder`。历史模型映射随项目保留；新审查使用当前 Agent Runtime。
 - 项目触发策略支持 `triggerOnMr`、`triggerOnPush`、`triggerOnlyWhenRiskMatched`、Push 分支与阈值、自动修复。自动链路默认解析为 Agent，由全局能力、Profile、项目触发条件和运行时可用性决定执行。
+- 项目默认关闭 Push 自动审查，分支模式默认仅为 `master`。在「设置 → 项目配置 → 配置 → Review 触发」开启 PUSH 自动 Review 并指定分支后，默认每次匹配分支且有可审查 Diff 的 Push 都可通过 Push 条件检查。`pushMinChangedFiles`、`pushMinDiffBytes`、`pushMinCommitCount` 和 `pushDebounceSeconds` 默认均为 `0`，`pushMaxChangedFiles` 和 `pushMaxDiffBytes` 默认均为 `-1`。可在 PUSH 高级条件中另设限制。
+- 升级时先用 `scripts/run-backend.ps1 migrate dry-run` 核对待执行版本，再用 `scripts/run-backend.ps1 migrate apply` 应用 V80。V80 仅对 Push 关闭且六项条件仍为旧默认组合（依上文顺序为 `10 / 30000 / 3 / 300 / -1 / -1`）的项目取消限制，保留分支和开关。已开启或自定义条件的项目沿用原策略。手动填写与旧默认组合完全相同的值无法区分，也会按旧默认处理。
 - 综合更新可选传 `memorySettings: {enabled, expectedVersion}`。缺省或 `null` 保留现有设置，版本冲突返回 `409` 并回滚该次配置更新。
 
 ## 5. Rule Template API

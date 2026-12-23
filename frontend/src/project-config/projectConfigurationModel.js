@@ -70,12 +70,12 @@ export function normalizeProjectConfiguration(configuration) {
       pushBranchPatterns: Array.isArray(reviewSettings.pushBranchPatterns)
         ? reviewSettings.pushBranchPatterns
         : ['develop', 'feature/*', 'bugfix/*', 'hotfix/*'],
-      pushMinChangedFiles: Number(reviewSettings.pushMinChangedFiles ?? 10),
-      pushMinDiffBytes: Number(reviewSettings.pushMinDiffBytes ?? 30000),
-      pushMinCommitCount: Number(reviewSettings.pushMinCommitCount ?? 3),
+      pushMinChangedFiles: Number(reviewSettings.pushMinChangedFiles ?? 0),
+      pushMinDiffBytes: Number(reviewSettings.pushMinDiffBytes ?? 0),
+      pushMinCommitCount: Number(reviewSettings.pushMinCommitCount ?? 0),
       pushMaxChangedFiles: Number(reviewSettings.pushMaxChangedFiles ?? -1),
       pushMaxDiffBytes: Number(reviewSettings.pushMaxDiffBytes ?? -1),
-      pushDebounceSeconds: Number(reviewSettings.pushDebounceSeconds ?? 300)
+      pushDebounceSeconds: Number(reviewSettings.pushDebounceSeconds ?? 0)
     },
     memorySettings: configuration?.memorySettings ? {
       enabled: configuration.memorySettings.enabled === true,
