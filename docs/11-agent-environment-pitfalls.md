@@ -273,6 +273,11 @@ docker version
   `docker compose logs --tail=80 backend`。Backend 在启动 Gunicorn 前先执行数据库迁移，长时间执行的迁移会延后 API 监听。
   如果容器仍在运行迁移，从实际数据库连接只读查看会话状态和迁移账本；本次 MySQL 5.7.31 的 V62 耗时约 201 秒。
   迁移完成后，核对脚本输出 `Stage 3 deployment completed.`，并复查公网健康检查及 Agent Settings 接口。
+- 若 `Stage 3 deployment completed.` 之后报 `service "agent-worker" is not running container #2`，
+  先在运行目录用 `docker compose ps -a agent-worker` 核对实际副本编号。曾有两个健康副本编号为 1 和 4，
+  部署控制台按 `--index 1`、`--index 2` 检查挂载时误报失败。用 `docker compose ps -q agent-worker`
+  核对运行数量，再对每个实际容器执行 `docker exec <容器ID> sh -c 'test -r /workspaces && test -x /workspaces'`。
+  同时核对各服务镜像版本、前端 `/api/health`、Agent 开关和在线容量，避免仅凭编号缺口重复升级。
 - Stage 3 升级时，Worker 容器显示 `Started` 但 `onlineCapacity` 持续为 0，可先用
   `docker compose logs --tail=80 agent-worker` 检查启动异常。若日志报 `No module named 'app.agent_review.schemas'`，
   检查 Worker 和独立 Agent CLI 镜像是否一并打包共享 schema、提示词元数据、标准提示词模块和 Pydantic 2。
