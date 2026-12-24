@@ -2,12 +2,12 @@ import json
 import logging
 import re
 import subprocess
-from datetime import timedelta
 from uuid import uuid4
 
 from sqlalchemy import inspect, select
 
-from app.core.json_utils import read_json, utc_now
+from app.core.errors import AppError
+from app.core.json_utils import read_json
 from app.project_integration.models import GitLabMergeRequestEvent
 from app.review_feedback.models import FeedbackLearning, ReviewItemFeedback
 from app.review_memory.models import ReviewMemorySource
@@ -23,14 +23,22 @@ def source_repo(db, task):
     return str(attrs["source_project_id"]) if attrs.get("source_project_id") else None
 
 
-def next_daily_assessment(now):
-    # Legacy DATETIME stores UTC. 01:00 in Shanghai is 17:00 UTC the previous day.
-    cutoff = now.replace(hour=17, minute=0, second=0, microsecond=0)
-    return cutoff if now <= cutoff else cutoff + timedelta(days=1)
+def withdraw_revision(db, feedback_id):
+    if inspect(db.connection()).has_table(FeedbackLearning.__tablename__):
+        row = db.get(FeedbackLearning, feedback_id, with_for_update=True)
+        if row:
+            row.revision = uuid4().hex
+            row.state = "SKIPPED"
+            row.available_at = None
+            # Invalidate the active draft and lease without discarding the worker history.
+            events = read_json(row.assessment_json, {}).get("events", [])
+            row.assessment_json = json.dumps({"events": events}, ensure_ascii=False) if events else None
 
 
-def record_revision(db, task, feedback, version):
+def record_revision(db, task, feedback, version, *, draft=None):
     if not inspect(db.connection()).has_table(FeedbackLearning.__tablename__):
+        if draft:
+            raise AppError("MEMORY_SCHEMA_PENDING", "保存草稿需要应用 V77 迁移", 503)
         return
     repo = source_repo(db, task)
     row = db.get(FeedbackLearning, feedback.id, with_for_update=True)
@@ -44,9 +52,16 @@ def record_revision(db, task, feedback, version):
     row.target_branch = task.target_branch
     row.source_repo = repo
     row.revision = uuid4().hex
-    row.state = "SCHEDULED" if feedback.feedback_type == "FALSE_POSITIVE" else "SKIPPED"
-    row.available_at = next_daily_assessment(utc_now())
+    row.state = "IDLE" if feedback.feedback_type == "FALSE_POSITIVE" else "SKIPPED"
+    row.available_at = None
     row.assessment_json = None
+    if draft:
+        row.state = "CANDIDATE"
+        row.assessment_json = json.dumps({
+            "draftOrigin": "CODEX", "draftTitle": draft.title,
+            "result": {"decision": "CANDIDATE", "reason": "本地核验时随反馈提交",
+                       **draft.model_dump(exclude={"title"})},
+        }, ensure_ascii=False)
 
 
 def select_branch_feedback(db, task, worktree, paths, selected):

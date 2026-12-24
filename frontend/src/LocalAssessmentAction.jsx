@@ -48,7 +48,8 @@ export default function LocalAssessmentAction({ task, review, finding, selected,
       : `${snapshot.baseSha} → ${snapshot.headSha}`;
     const prompt = `请评估项目 ${task.projectName} 的 ${scope}${instructions}`
       + `请核对 Git remote，在原审查提交 ${snapshot.headSha} 核验，再检查当前工作区是否已修复。`
-      + '若为误报或评级过高，请附证据按任务链接中的 API 说明回写；已有反馈时报告差异。'
+      + '逐条先读 GET 的 guidance 和 postExample。误报或评级过高时请在 reasonText 写明原提交反证位置、适用范围或剩余风险，已有反馈只报告差异。'
+      + '仅当示例支持 caseDraft 且误报的判断方法可复用时，同一次 POST 附草稿。评级过高、单次例外或旧接口省略草稿。按回执分别报告反馈和草稿是否新存。'
       + `我要求修复时，请先核对本地仓库和修改分支（${task.sourceBranch || '请先确认'}）。分支不符请先确认，修改后展示 diff 和验证结果。\n`
       + '结尾请说明本次回写结果或跳过原因。若风险仍需修复且我尚未要求动手，请用一句问句说明建议的具体改动和修改分支，问我是否执行；当前分支不匹配时指出差异，修改分支未知时请我指定。';
     const params = new URLSearchParams({ prompt });

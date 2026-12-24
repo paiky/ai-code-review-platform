@@ -4,15 +4,18 @@ import hashlib
 import json
 from datetime import datetime
 
-from sqlalchemy import func, inspect, select
+from sqlalchemy import case, func, inspect, select
 from sqlalchemy.orm import Session, undefer
 
 from app.core.errors import AppError
 from app.core.json_utils import read_json, read_json_array, utc_now
-from app.review_feedback.models import ReviewItemFeedback
+from app.review_feedback.models import FeedbackLearning, ReviewItemFeedback
+from app.review_feedback.repository import resolve_marking_source
 from app.review_feedback.service import _ai_targets
 from app.review_memory.models import ReviewMemorySource, ReviewMemoryWriteback
 from app.review_memory.schemas import (
+    FeedbackRecording,
+    format_case_content,
     MemoryCaseConfirmation,
     MemoryEntryDraft,
     MemoryFeedbackDetail,
@@ -59,6 +62,9 @@ def feedback_digest(record: ReviewItemFeedback) -> str:
         "suggest_as_project_rule",
         "updated_at",
     )
+    # Preserve existing source and job digests until the first handling decision.
+    if record.handling_version:
+        fields += ("record_only", "handling_version")
     return hashlib.sha256(
         canonical({key: getattr(record, key) for key in fields}).encode()
     ).hexdigest()
@@ -74,6 +80,7 @@ def valid_case_feedback(
         and source.visibility == "PROJECT"
         and feedback.source_type == "AI_FINDING"
         and feedback.feedback_type == "FALSE_POSITIVE"
+        and not feedback.record_only
         and feedback.status == "VALID"
         and source.feedback_digest == feedback_digest(feedback)
     )
@@ -102,7 +109,15 @@ def source_for_feedback(db: Session, feedback_id: int, *, lock: bool = False):
     return db.scalar(query)
 
 
+def feedback_learning(db, feedback_id):
+    if inspect(db.connection()).has_table(FeedbackLearning.__tablename__):
+        return db.get(FeedbackLearning, feedback_id)
+    return None
+
+
 def finding_available(db: Session, feedback: ReviewItemFeedback, *, learning=None) -> bool:
+    if learning is None:
+        learning = feedback_learning(db, feedback.id)
     task = db.get(ReviewTask, feedback.task_id)
     if task is None or task.project_id != feedback.project_id:
         return False
@@ -111,6 +126,9 @@ def finding_available(db: Session, feedback: ReviewItemFeedback, *, learning=Non
         target
         and (not learning or not learning.execution_id or (
             target.get("executionId") == learning.execution_id and target.get("headSha") == learning.head_sha
+            and (not task.after_sha or task.after_sha == learning.head_sha)
+            and (not learning.base_sha or (target.get("baseSha") == learning.base_sha
+                                           and (not task.before_sha or task.before_sha == learning.base_sha)))
         ))
         and target.get("reviewKey") == feedback.review_key
         and target.get("findingIndex") == feedback.finding_index
@@ -120,19 +138,10 @@ def finding_available(db: Session, feedback: ReviewItemFeedback, *, learning=Non
 
 
 def case_entry(request: MemoryCaseConfirmation) -> MemoryEntryDraft:
-    labels = ("适用条件", "原误判及原因", "正确判断方法", "下次应查证据", "例外/失效条件")
-    values = (
-        request.applicability,
-        request.misjudgment_cause,
-        request.correct_approach,
-        request.required_evidence,
-        request.exceptions,
-    )
     entry = MemoryEntryDraft(
         heading=request.title,
-        content="\n\n".join(
-            f"## {label}\n\n{value}" for label, value in zip(labels, values) if value
-        ),
+        content=format_case_content(request.applicability, request.misjudgment_cause, request.correct_approach,
+                                    request.required_evidence, request.exceptions),
         target_type=request.target_type,
         issue_type=request.issue_type,
         path_globs=request.path_globs,
@@ -153,17 +162,40 @@ def writeback_summary(job: ReviewMemoryWriteback) -> MemoryWritebackSummary:
     )
 
 
-def _summary(db: Session, record: ReviewItemFeedback) -> MemoryFeedbackSummary:
-    from app.review_memory.assessment import Learning, public_state, ready
-    source = source_for_feedback(db, record.id)
-    job = db.scalar(
-        select(ReviewMemoryWriteback)
-        .where(ReviewMemoryWriteback.feedback_id == record.id)
-        .order_by(ReviewMemoryWriteback.id.desc())
-        .limit(1)
+def handling_state():
+    feedback, source, job = ReviewItemFeedback, ReviewMemorySource, ReviewMemoryWriteback
+    return case(
+        (feedback.status == "IGNORED", "WITHDRAWN"),
+        (feedback.status == "CONVERTED", "CONVERTED"),
+        (feedback.feedback_type != "FALSE_POSITIVE", "RECORDED"),
+        (job.state.in_(IN_FLIGHT), "WRITING"),
+        (source.state == "PUBLISHED", "PUBLISHED"),
+        (source.state == "DISABLED", "DISABLED"),
+        (source.state == "DELETED", "DELETED"),
+        (feedback.record_only.is_(True), "RECORD_ONLY"),
+        (feedback.status == "INSUFFICIENT", "INSUFFICIENT"),
+        else_="PENDING",
     )
+
+
+def feedback_query(*columns):
+    feedback, source, job = ReviewItemFeedback, ReviewMemorySource, ReviewMemoryWriteback
+    latest = (select(func.max(job.id)).where(job.feedback_id == feedback.id)
+              .correlate(feedback).scalar_subquery())
+    return (select(*columns, handling_state().label("handling_state"),
+                   source.id.label("memory_source_id"), source.version.label("source_version"),
+                   source.state.label("source_state"), job.id.label("writeback_id"), job.state.label("writeback_state"))
+            .select_from(feedback).outerjoin(source, source.source_feedback_id == feedback.id)
+            .outerjoin(job, (job.feedback_id == feedback.id) & (job.id == latest)))
+
+
+def _summary(db: Session, record: ReviewItemFeedback, learning: FeedbackLearning | None) -> MemoryFeedbackSummary:
+    from app.review_memory.assessment import public_state
+    states = db.execute(feedback_query().where(ReviewItemFeedback.id == record.id)).mappings().one()
     return MemoryFeedbackSummary(
-        assessment=public_state(db.get(Learning, record.id)) if ready(db) else None,
+        **states,
+        marking_source=resolve_marking_source(record.marking_source, record.operator_name, record.operator_username),
+        assessment=public_state(learning),
         id=record.id,
         project_id=record.project_id,
         task_id=record.task_id,
@@ -176,11 +208,6 @@ def _summary(db: Session, record: ReviewItemFeedback) -> MemoryFeedbackSummary:
         reason_text=record.reason_text,
         status=record.status,
         feedback_digest=feedback_digest(record),
-        memory_source_id=source.id if source else None,
-        source_version=source.version if source else None,
-        source_state=source.state if source else None,
-        writeback_id=job.id if job else None,
-        writeback_state=job.state if job else None,
     )
 
 
@@ -203,7 +230,7 @@ def list_feedbacks(db: Session, project_id: int, query: MemoryFeedbackQuery) -> 
         .limit(query.page_size)
     )
     return MemoryFeedbackPage(
-        items=[_summary(db, row) for row in records],
+        items=[_summary(db, row, feedback_learning(db, row.id)) for row in records],
         total=total,
         page_no=query.page_no,
         page_size=query.page_size,
@@ -220,13 +247,44 @@ def get_feedback_detail(db: Session, project_id: int, feedback_id: int) -> Memor
     )
     if record is None:
         raise AppError("RESOURCE_NOT_FOUND", "AI feedback not found in project", 404)
+    learning = feedback_learning(db, record.id)
     return MemoryFeedbackDetail(
-        **_summary(db, record).model_dump(),
+        head_sha=learning.head_sha if learning else None,
+        execution_id=learning.execution_id if learning else None,
+        **_summary(db, record, learning).model_dump(),
         item_snapshot=read_json(record.item_snapshot_json, {}),
         missing_context_types=read_json_array(record.missing_context_types_json),
         task_url=f"/tasks/{record.task_id}",
-        finding_available=finding_available(db, record),
+        finding_available=finding_available(db, record, learning=learning),
     )
+
+
+def set_record_only(db: Session, project_id: int, feedback_id: int, request: FeedbackRecording):
+    feedback = lock_feedback(db, project_id, feedback_id)
+    if feedback_digest(feedback) != request.expected_feedback_digest:
+        raise AppError("MEMORY_FEEDBACK_CHANGED", "反馈已变化，请刷新后重试", 409)
+    if (feedback.feedback_type != "FALSE_POSITIVE" or feedback.status not in ("PENDING", "VALID")
+            or source_for_feedback(db, feedback_id, lock=True) is not None
+            or db.scalar(select(ReviewMemoryWriteback.id).where(
+                ReviewMemoryWriteback.feedback_id == feedback_id, ReviewMemoryWriteback.state.in_(IN_FLIGHT)
+            ).limit(1).with_for_update()) is not None
+            or not finding_available(db, feedback)):
+        raise AppError("MEMORY_FEEDBACK_NOT_CONFIRMABLE", "当前反馈不能仅记录或重新处理，请核对原任务和案例状态", 409)
+    if feedback.record_only != request.record_only:
+        feedback.record_only = request.record_only
+        feedback.handling_version += 1
+        learning = db.get(FeedbackLearning, feedback_id, with_for_update=True)
+        if learning and learning.state in ("QUEUED", "RUNNING", "SCHEDULED"):
+            from app.review_memory.assessment import record_event
+
+            learning.state = "IDLE"
+            learning.available_at = None
+            meta = read_json(learning.assessment_json, {})
+            record_event(learning, {"events": meta.get("events", [])}, "CANCELLED")
+        db.flush()
+        # MySQL updates updated_at automatically. Return the digest of the stored value.
+        db.refresh(feedback)
+    return get_feedback_detail(db, project_id, feedback_id)
 
 
 def finish_job(job: ReviewMemoryWriteback, state: str, code: str | None, now: datetime) -> None:
@@ -275,11 +333,14 @@ def confirm_feedback(
         raise AppError("MEMORY_TARGET_RETIRED", "反馈案例请使用项目与路径范围", 409)
     case_entry(request)
     feedback = lock_feedback(db, project_id, feedback_id)
+    if feedback.record_only:
+        raise AppError("MEMORY_FEEDBACK_NOT_CONFIRMABLE", "仅记录的误报需要先重新处理", 409)
     source = source_for_feedback(db, feedback_id, lock=True)
-    payload = request.model_dump(mode="json", exclude={"expected_feedback_digest"})
+    payload = request.model_dump(mode="json", exclude={"expected_feedback_digest", "retry_writeback_id"})
     serialized = canonical(payload)
+    retry = f":retry:{request.retry_writeback_id}" if request.retry_writeback_id else ""
     key = hashlib.sha256(
-        f"{feedback_id}:{request.expected_feedback_digest}:{serialized}".encode()
+        f"{feedback_id}:{request.expected_feedback_digest}:{serialized}{retry}".encode()
     ).hexdigest()
     jobs = list(
         db.scalars(
@@ -313,6 +374,10 @@ def confirm_feedback(
             if job.feedback_digest != current_digest or not source_valid:
                 raise AppError("MEMORY_VERSION_CONFLICT", "Confirmation is no longer current", 409)
             return writeback_summary(job)
+    if request.retry_writeback_id and (
+        not jobs or jobs[0].id != request.retry_writeback_id or jobs[0].state != "FAILED"
+    ):
+        raise AppError("MEMORY_VERSION_CONFLICT", "回写状态已变化，请刷新后再试", 409)
     if request.expected_feedback_digest != current_digest:
         raise AppError("MEMORY_FEEDBACK_CHANGED", "Feedback changed; reload before confirming", 409)
     if feedback.feedback_type != "FALSE_POSITIVE" or feedback.status not in ("PENDING", "VALID"):
@@ -335,6 +400,7 @@ def confirm_feedback(
             job.feedback_digest == current_digest
             and same_business_payload
             and job.expected_source_version == request.expected_source_version
+            and not request.retry_writeback_id
             and job.state in ("FAILED", "CANCELLED_STALE_SOURCE")
         ):
             return writeback_summary(job)

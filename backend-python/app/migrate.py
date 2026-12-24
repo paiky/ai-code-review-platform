@@ -560,6 +560,15 @@ def _migration_statement_already_satisfied(
     connection, migration: MigrationFile, statement: str
 ) -> bool:
     """Reconcile migration effects that already exist outside the migration ledger."""
+    if migration.version == 81:
+        name = "record_only" if "ADD COLUMN record_only" in statement else "handling_version"
+        column = next((c for c in inspect(connection).get_columns("review_item_feedbacks")
+                       if c["name"] == name), None)
+        types = {"TINYINT(1)", "BOOL", "BOOLEAN"} if name == "record_only" else {"INTEGER", "INT", "INTEGER(11)"}
+        if column is not None and (column["nullable"] or str(column["default"]).strip("'") != "0"
+                                   or str(column["type"]).upper() not in types):
+            raise MigrationError(f"Incompatible review_item_feedbacks.{name}")
+        return column is not None
     if migration.version == 76 and "ADD COLUMN marking_source" in statement:
         column = next((c for c in inspect(connection).get_columns("review_item_feedbacks")
                        if c["name"] == "marking_source"), None)

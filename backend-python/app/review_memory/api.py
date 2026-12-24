@@ -53,6 +53,8 @@ from app.review_memory.schemas import (
     MemoryCaseConfirmation,
     MemoryFeedbackDetail,
     AssessmentStatus,
+    AssessmentRequest,
+    FeedbackRecording,
     AssessmentSupplement,
     MemoryFeedbackPage,
     MemoryFeedbackQuery,
@@ -137,10 +139,18 @@ def get_memory_feedback(project_id: int, feedback_id: int, db: Session = Depends
     return ok(memory_feedback.get_feedback_detail(db, project_id, feedback_id))
 
 
+@router.put("/feedbacks/{feedback_id}/record-only", response_model=MemoryApiResponse[MemoryFeedbackDetail])
+def set_feedback_recording(project_id: int, feedback_id: int, request: FeedbackRecording, db: Session = Depends(get_db)):
+    result = memory_feedback.set_record_only(db, project_id, feedback_id, request)
+    db.commit()
+    return ok(result)
+
+
 @router.post("/feedbacks/{feedback_id}/assess", response_model=MemoryApiResponse[AssessmentStatus])
-def assess_feedback(project_id: int, feedback_id: int, db: Session = Depends(get_db)):
+def assess_feedback(project_id: int, feedback_id: int, request: AssessmentRequest | None = None,
+                    db: Session = Depends(get_db)):
     from app.review_memory.assessment import expedite
-    return ok(expedite(db, project_id, feedback_id))
+    return ok(expedite(db, project_id, feedback_id, expected_digest=request.expected_feedback_digest if request else None))
 
 
 @router.post("/feedbacks/{feedback_id}/reassess", response_model=MemoryApiResponse[AssessmentStatus])

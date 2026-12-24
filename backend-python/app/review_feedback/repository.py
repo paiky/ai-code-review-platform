@@ -140,6 +140,7 @@ def upsert_feedback(
     record.risk_type = target.get("riskType")
     record.risk_title = target.get("riskTitle")
     record.original_risk_level = target.get("originalRiskLevel")
+    record.record_only = False
     record.feedback_type = feedback_type
     record.marking_source = marking_source
     record.reason_type = reason_type
@@ -167,6 +168,12 @@ def update_feedback_status(
     admin_comment: str | None,
 ) -> ReviewItemFeedback:
     now = datetime.now()
+    if status in ("IGNORED", "CONVERTED", "INSUFFICIENT"):
+        record.record_only = False
+    if status == "IGNORED":
+        from app.review_memory.branch_feedback import withdraw_revision
+
+        withdraw_revision(db, record.id)
     record.status = status
     record.admin_comment = admin_comment
     record.updated_at = now

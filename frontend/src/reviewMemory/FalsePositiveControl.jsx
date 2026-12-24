@@ -8,7 +8,7 @@ import { MISSING_CONTEXT_TYPE_OPTIONS, REVIEW_FEEDBACK_REASON_OPTIONS, feedbackE
 
 const emptyFeedback = { reasonType: 'OTHER', reasonText: '', missingContextTypes: [] };
 
-export default function FalsePositiveControl({ taskId, review, finding, findingTitle, findingLocation, findingIndex, onRefresh }) {
+export default function FalsePositiveControl({ projectId, taskId, review, finding, findingTitle, findingLocation, findingIndex, onRefresh }) {
   const location = useLocation();
   const [messageApi, contextHolder] = message.useMessage();
   const [feedback, setFeedback] = useState(finding.feedback || null);
@@ -149,7 +149,16 @@ export default function FalsePositiveControl({ taskId, review, finding, findingT
         onClick={liked ? withdraw : () => submit({ ...emptyFeedback, feedbackType: 'USEFUL' })} />
       <Button size="small" className="finding-feedback-vote" title={disliked ? '撤回点踩' : '反馈问题'} aria-label="反馈问题" aria-pressed={disliked}
         icon={<span aria-hidden="true">👎</span>} disabled={!finding.fingerprint || saving}
-        onClick={disliked ? withdraw : () => open(negativeTypes.includes(feedback?.feedbackType) ? feedback.feedbackType : 'FALSE_POSITIVE')} />
+        onClick={() => {
+          if (activeType === 'FALSE_POSITIVE') {
+            Modal.confirm({ title: '确认撤回误报？', content: '同源案例将停用，在途回写将取消。原审查结论保持不变。',
+              okText: '撤回误报', cancelText: '取消', okButtonProps: { danger: true }, onOk: withdraw });
+          } else if (disliked) withdraw();
+          else open(negativeTypes.includes(feedback?.feedbackType) ? feedback.feedbackType : 'FALSE_POSITIVE');
+        }} />
+      {activeType === 'FALSE_POSITIVE' && feedback.id && projectId && <Button size="small" type="link"
+        href={`/settings/review-memory?tab=cases&projectId=${projectId}&feedbackId=${feedback.id}`}
+        target="_blank" rel="noreferrer">处理误报</Button>}
       <Modal title="Finding 反馈" open={modalOpen} onCancel={() => requestLeave()} onOk={() => submit(draft)}
         confirmLoading={saving} okButtonProps={{ disabled: loading || !loaded }}
         cancelButtonProps={{ disabled: saving }} maskClosable={!saving} keyboard={!saving}

@@ -200,6 +200,11 @@ def update_feedback_status_response(db: Session, feedback_id: int, request: dict
     if record is None:
         raise AppError("RESOURCE_NOT_FOUND", f"Feedback not found: {feedback_id}", 404)
     require_writable_feedback(record.source_type)
+    if request.get("expectedFeedbackDigest") is not None:
+        from app.review_memory.feedback import feedback_digest
+
+        if request["expectedFeedbackDigest"] != feedback_digest(record):
+            raise AppError("MEMORY_FEEDBACK_CHANGED", "反馈已变化，请刷新后重试", 409)
     status = _normalize_enum(request.get("status"), STATUSES, "status")
     updated = update_feedback_status(
         db,

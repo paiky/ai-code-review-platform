@@ -27,59 +27,17 @@ export const CASE_FIELDS = [
   ['exceptions', '例外/失效条件']
 ];
 export const isWritebackPending = (state) => ['PENDING', 'RUNNING', 'RETRY_WAIT'].includes(state);
-export const assessmentLabels = {
-  QUEUE_TIMEOUT: '等待领取超时',
-  SCHEDULED: '待定时评估', QUEUED: '待 worker 领取', CLAIMED: 'worker 已领取', RUNNING: '评估中',
-  MODEL_REQUEST: '等待模型响应', VALIDATING: '正在校验结果', RETRY_WAIT: '等待重试', LEASE_EXPIRED: '领取超时',
-  FAILED: '评估失败', CANDIDATE: '评估完成，已生成候选案例', NO_CANDIDATE: '未生成候选', SKIPPED: '已跳过'
+export const HANDLING_LABELS = {
+  PENDING: '待处理', RECORD_ONLY: '仅记录', RECORDED: '已记录', WRITING: '写入中', PUBLISHED: '已沉淀',
+  WITHDRAWN: '已撤回', DISABLED: '已停用', DELETED: '已删除', INSUFFICIENT: '信息不足', CONVERTED: '已转策略'
 };
-export const assessmentTime = value => value ? new Date(value).toLocaleString('zh-CN', {
-  timeZone: 'Asia/Shanghai', hour12: false
-}) : '';
+export const FEEDBACK_TYPES = { FALSE_POSITIVE: '误报', LEVEL_TOO_HIGH: '评级过高', DUPLICATE: '重复', USEFUL: '有帮助' };
+export const markingLabel = row => row.markingSource === 'CODEX' ? '本地 Codex' : '人工打标';
 
-const noCandidateLabels = {
-  INSUFFICIENT_EVIDENCE: '证据不足', ONE_OFF: '一次性例外', ALREADY_COVERED: '已有案例覆盖'
-};
-
-export function assessmentProgress(info, published, now = Date.now()) {
-  const cause = noCandidateLabels[info.result?.noCandidateReason];
-  if (info.state === 'NO_CANDIDATE' && cause) return `未生成候选 · ${cause}`;
-  const last = info.events?.at(-1);
-  if (info.state === 'FAILED' && last?.stage === 'QUEUE_TIMEOUT') return assessmentLabels.QUEUE_TIMEOUT;
-  const available = Date.parse(info.availableAt);
-  if (info.state === 'SCHEDULED') return `待定时评估 · ${assessmentTime(info.availableAt)}`;
-  if (info.state === 'QUEUED' && info.attempt && available > now) return `等待重试 · ${assessmentTime(info.availableAt)}`;
-  if (info.state === 'CANDIDATE') return published ? '已确认' : '评估完成 · 待人工确认';
-  const running = info.state === 'RUNNING';
-  const label = assessmentLabels[running ? last?.stage || 'RUNNING' : info.state] || info.state;
-  if (!running && info.state !== 'QUEUED') return label;
-  const since = running ? Date.parse(last?.at || info.claimedAt) : available;
-  const seconds = Math.max(0, Math.floor((now - since) / 1000));
-  const elapsed = Number.isFinite(seconds) ? ` · ${seconds} 秒` : '';
-  return label + elapsed + (running && info.attempt ? ` · 第 ${info.attempt} 次` : '');
-}
 export const WRITEBACK_LABELS = {
   PENDING: '已受理，等待回写', RUNNING: '回写处理中', RETRY_WAIT: '等待自动重试',
   SUCCEEDED: '回写已成功', FAILED: '回写失败', CANCELLED_STALE_SOURCE: '确认已失效'
 };
-
-export function memoryFeedbackState(row) {
-  if (isWritebackPending(row.writebackState)) return WRITEBACK_LABELS[row.writebackState];
-  if (row.sourceState === 'DELETED') return '案例已删除';
-  if (row.sourceState === 'DISABLED') return '已失效 / 停用';
-  if (row.writebackState === 'FAILED') return row.sourceState === 'PUBLISHED' ? '更新失败，原案例仍发布' : '回写失败';
-  if (row.sourceState === 'PUBLISHED') return '已沉淀';
-  if (row.writebackState === 'CANCELLED_STALE_SOURCE') return '已失效 / 停用';
-  if (row.status === 'CONVERTED') return '已转为旧项目策略';
-  return '尚未沉淀';
-}
-
-export function candidateStatus(row) {
-  const memory = memoryFeedbackState(row);
-  if (memory !== '尚未沉淀') return memory === '已沉淀' ? '已发布' : memory;
-  if (row.findingAvailable === false || !['PENDING', 'VALID'].includes(row.status)) return '当前不可确认';
-  return '待人工确认';
-}
 
 export function caseDraft(detail, source) {
   const entry = source?.entries?.[0];
@@ -98,7 +56,8 @@ export function caseDraft(detail, source) {
       const section = sections[index];
       draft[key] = section ? entry.content.slice(section.index + section[0].length, sections[index + 1]?.index).trim() : '';
     }
-  } else if (detail.assessment?.state === 'CANDIDATE') {
+  } else if (!source && detail.findingAvailable && detail.assessment?.state === 'CANDIDATE') {
+    draft.title = detail.assessment.draftTitle || draft.title;
     for (const [key] of CASE_FIELDS) draft[key] = detail.assessment.result?.[key] || '';
   }
   return draft;
@@ -126,7 +85,7 @@ export function feedbackError(error) {
     MEMORY_DATABASE_TEMPORARY: '数据库暂时不可用，系统正在等待重试。',
     MEMORY_WRITEBACK_ATTEMPTS_EXHAUSTED: '回写尝试次数已用完，请检查服务状态，再修正案例重新确认。',
     MEMORY_CONFIRMATION_INVALID: '确认内容不符合规则，请修正完整案例后重新确认。',
-    MEMORY_WRITEBACK_FAILED: '回写失败，请检查服务状态。相同内容再次提交会返回原失败记录。',
+    MEMORY_WRITEBACK_FAILED: '回写失败，请检查服务状态后确认并重试。',
     MEMORY_CONFIRMATION_SUPERSEDED: '此确认已被较新的确认替代，请刷新。',
     MEMORY_FEEDBACK_MISSING: '原反馈已不可用，请刷新。'
   })[code] || (typeof error === 'string' ? '请刷新核对反馈及案例状态。' : error?.message) || '请求失败，请重试。';

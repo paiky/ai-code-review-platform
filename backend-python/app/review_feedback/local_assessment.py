@@ -5,7 +5,7 @@ from typing import Annotated, Any, Generic, Literal, TypeVar
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,7 @@ from app.project_integration.models import Project
 from app.review_feedback.models import ReviewItemFeedback
 from app.review_feedback.repository import upsert_feedback
 from app.review_feedback.service import REASON_TYPES, ai_finding_fingerprint
+from app.review_memory.schemas import MAX_ENTRY_CONTENT_BYTES, format_case_content
 from app.review_record.models import ReviewTask
 from app.review_record.repository import assessment_origin
 
@@ -35,10 +36,39 @@ class AssessmentRef(BaseModel):
     itemFingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class CaseDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=255)
+    misjudgmentCause: str = Field(min_length=1, max_length=500)
+    correctApproach: str = Field(min_length=1, max_length=500)
+    applicability: str = Field(default="", max_length=500)
+    requiredEvidence: str = Field(default="", max_length=500)
+    exceptions: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def validate_content(self):
+        for field, value in self.model_dump().items():
+            if "\x00" in value:
+                raise ValueError(f"{field} 不能含空字符")
+        content = format_case_content(self.applicability, self.misjudgmentCause, self.correctApproach,
+                                      self.requiredEvidence, self.exceptions)
+        if len(content.encode()) > MAX_ENTRY_CONTENT_BYTES:
+            raise ValueError("草稿正文不得超过 4000 UTF-8 字节")
+        return self
+
+
 class AssessmentFeedback(AssessmentRef):
     feedbackType: Literal["FALSE_POSITIVE", "LEVEL_TOO_HIGH"]
     reasonText: str = Field(min_length=1, max_length=4000)
     reasonType: str | None = None
+    caseDraft: CaseDraft | None = None
+
+    @model_validator(mode="after")
+    def validate_draft(self):
+        if self.caseDraft and self.feedbackType != "FALSE_POSITIVE":
+            raise ValueError("仅 FALSE_POSITIVE 可携带 caseDraft")
+        return self
 
 
 class Receipt(BaseModel):
@@ -47,6 +77,7 @@ class Receipt(BaseModel):
     reasonText: str | None
     status: str
     created: bool
+    draftSaved: bool
     executionId: str
 
 
@@ -115,11 +146,18 @@ def assessment_detail(task_id: int, ref: Annotated[AssessmentRef, Query()], db: 
             "先核对原提交的代码、调用方和适用业务契约，再检查当前工作区。原结论被反证才标 FALSE_POSITIVE；"
             "故障成立但后果被夸大标 LEVEL_TOO_HIGH，同时写明剩余风险。没有契约证据时说明缺口。"
             "已在本地修复、证据不足或风险成立时不打误报标签。独立判断后 GET feedbackUrl，按指纹检查已有反馈；"
-            "已有结论时保留原记录并报告差异，否则按示例 POST JSON 到 writebackUrl。仅凭成功回执报告已保存。"
+            "已有结论时保留原记录并报告差异，否则按示例 POST JSON 到 writebackUrl。reasonText 必须独立写清反证和适用范围。"
+            "仅对有可复用判断方法的误报同次附 caseDraft，标题写正确判断，限 255 字，五段各限 500 字，"
+            "正文含小标题共限 4000 UTF-8 字节。仅本次例外或评级过高时省略草稿。"
+            "草稿校验失败可去掉草稿重试。按 created 和 draftSaved 分别报告反馈与草稿是否新存。"
         ),
         feedbackUrl=f"/api/review-tasks/{task_id}/feedback",
         writebackUrl=f"/api/review-tasks/{task_id}/local-assessment",
-        postExample=AssessmentFeedback(**ref.model_dump(), feedbackType="FALSE_POSITIVE", reasonText="填写原判断、反证位置和适用条件"),
+        postExample=AssessmentFeedback(
+            **ref.model_dump(), feedbackType="FALSE_POSITIVE", reasonText="填写原判断、反证位置和适用条件",
+            caseDraft=CaseDraft(title="下次如何判断", misjudgmentCause="误判原因", correctApproach="填写正确判断方法",
+                                applicability="填写适用条件", requiredEvidence="填写下次应查证据", exceptions="填写例外和失效条件"),
+        ),
     ))
 
 
@@ -146,8 +184,17 @@ def assessment_feedback(task_id: int, body: AssessmentFeedback, db: Session = De
             operator_username=None, marking_source="CODEX", item_snapshot_json=json.dumps(finding, ensure_ascii=False),
         )
         from app.review_memory.branch_feedback import record_revision
-        record_revision(db, task, record, version)
+        record_revision(db, task, record, version, draft=body.caseDraft)
+    else:
+        from app.review_memory.feedback import feedback_learning
+
+        revision = feedback_learning(db, record.id)
+        if revision and revision.execution_id and (
+            revision.execution_id != body.executionId or revision.head_sha != body.headSha
+        ):
+            raise AppError("ASSESSMENT_VERSION_CHANGED", "已有反馈属于其他执行版本，请核对原任务", 409)
     receipt = Receipt(id=record.id, status=record.status, feedbackType=record.feedback_type, created=created,
+                      draftSaved=created and body.caseDraft is not None,
                       reasonText=record.reason_text, executionId=body.executionId)
     if record.feedback_type != body.feedbackType:
         response = fail("ASSESSMENT_FEEDBACK_CONFLICT", "已有不同反馈，保留原记录")

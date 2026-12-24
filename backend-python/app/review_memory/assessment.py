@@ -64,20 +64,9 @@ def public_state(row):
         return None
     meta = read_json(row.assessment_json, {})
     return dict(state=row.state, availableAt=format_datetime(row.available_at),
-                **{k: meta[k] for k in ("workerId", "claimedAt", "attempt", "result", "error", "events") if k in meta})
-
-
-def release_daily(session_factory=SessionLocal):
-    with session_factory() as db:
-        if ready(db):
-            now = utc_now()
-            rows = db.scalars(select(Learning).where(Learning.state == "SCHEDULED", Learning.available_at <= now)
-                              .order_by(Learning.feedback_id).with_for_update())
-            for row in rows:
-                row.state = "QUEUED"
-                row.available_at = now
-                record_event(row, read_json(row.assessment_json, {}), "QUEUED", now=now)
-            db.commit()
+                **{k: meta[k] for k in (
+                    "workerId", "claimedAt", "attempt", "result", "error", "events", "draftOrigin", "draftTitle",
+                ) if k in meta})
 
 
 def mark_queue_timeout(row, now):
@@ -101,12 +90,12 @@ def expire_queued(session_factory=SessionLocal):
 
 def eligible():
     return (Feedback.source_type == "AI_FINDING", Feedback.feedback_type == "FALSE_POSITIVE",
-            Feedback.status.in_(("VALID", "PENDING")),
+            Feedback.record_only.is_(False), Feedback.status.in_(("VALID", "PENDING")),
             ~exists().where(Source.source_feedback_id == Feedback.id, Source.state.in_(("PUBLISHED", "DELETED"))),
             ~exists().where(Writeback.feedback_id == Feedback.id, Writeback.state.in_(IN_FLIGHT)))
 
 
-def expedite(db, project_id, feedback_id, request=None):
+def expedite(db, project_id, feedback_id, request=None, *, expected_digest=None):
     if not ready(db):
         raise AppError("MEMORY_SCHEMA_PENDING", "请先应用 V77 迁移", 503)
     fb = db.scalar(select(Feedback).where(Feedback.id == feedback_id, Feedback.project_id == project_id,
@@ -114,9 +103,10 @@ def expedite(db, project_id, feedback_id, request=None):
     if fb is None:
         raise AppError("MEMORY_FEEDBACK_NOT_CONFIRMABLE", "当前反馈不能评估", 409)
     row = db.get(Learning, feedback_id, with_for_update=True)
+    if (expected_digest and feedback_digest(fb) != expected_digest) or not finding_available(db, fb, learning=row):
+        raise AppError("MEMORY_FEEDBACK_CHANGED", "反馈或审查版本已变化，请刷新后重试", 409)
     if request is not None:
-        if (not row or row.state != "NO_CANDIDATE" or feedback_digest(fb) != request.expected_feedback_digest
-                or not finding_available(db, fb, learning=row)):
+        if not row or row.state != "NO_CANDIDATE" or feedback_digest(fb) != request.expected_feedback_digest:
             raise AppError("MEMORY_FEEDBACK_CHANGED", "反馈、评估或审查版本已变化，请刷新后重试", 409)
         text = request.supplement.strip()
         original = fb.reason_text or ""
@@ -132,12 +122,10 @@ def expedite(db, project_id, feedback_id, request=None):
         row.revision = uuid4().hex
     if row is None:
         task = db.get(ReviewTask, fb.task_id)
-        if not task or not finding_available(db, fb):
-            raise AppError("MEMORY_FINDING_UNAVAILABLE", "原 Finding 已变化", 409)
         record_revision(db, task, fb, {})
         db.flush()
         row = db.get(Learning, feedback_id)
-    if request is not None or row.state in ("SCHEDULED", "FAILED"):
+    if request is not None or row.state in ("IDLE", "SCHEDULED", "FAILED", "SKIPPED"):
         meta = {"events": read_json(row.assessment_json, {}).get("events", [])}
         row.state = "QUEUED"
         row.available_at = utc_now()
@@ -187,7 +175,7 @@ def claim(db, worker_id):
         return None
     meta = read_json(row.assessment_json, {})
     attempt = meta.get("attempt", 0) + 1
-    if attempt > 3 or not finding_available(db, fb):
+    if attempt > 3 or not finding_available(db, fb, learning=row):
         row.state = "FAILED" if attempt > 3 else "SKIPPED"
         record_event(row, meta, row.state, error="领取超时" if attempt > 3 else "原 Finding 已变化")
         db.commit()
@@ -238,11 +226,13 @@ def complete(db, feedback_id, body):
     meta = read_json(row.assessment_json, {})
     if meta.get("lease") != body.lease or meta.get("workerId") != body.workerId:
         return
-    if not fb or meta["digest"] != feedback_digest(fb) or not finding_available(db, fb):
+    if not fb or meta["digest"] != feedback_digest(fb) or not finding_available(db, fb, learning=row):
         row.state = "SKIPPED"
         record_event(row, meta, row.state, error="反馈或 Finding 已变化")
     elif body.result and (body.result.decision == "NO_CANDIDATE" or body.result.misjudgmentCause.strip()):
         row.state = body.result.decision
+        if row.state == "CANDIDATE":
+            meta["draftOrigin"] = "PLATFORM"
         meta["result"] = body.result.model_dump(exclude_none=True)
         record_event(row, meta, row.state)
     else:

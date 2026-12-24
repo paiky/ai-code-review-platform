@@ -81,6 +81,8 @@ export default function ReviewMemoryPage() {
   const [advancedDraft, setAdvancedDraft] = useState(null);
   const [projectFeedbackOpen, setProjectFeedbackOpen] = useState(false);
   const feedbackView = isCases && caseTab === 'feedbacks';
+  const linkedFeedbackId = feedbackView && projectId && /^[1-9]\d*$/.test(params.get('feedbackId') || '')
+    ? params.get('feedbackId') : '';
   const showList = isLibrary && !feedbackView;
   useEffect(() => {
     if (!legacyStyle) return;
@@ -116,10 +118,7 @@ export default function ReviewMemoryPage() {
   const [capabilities, setCapabilities] = useState(null);
   const [capabilityError, setCapabilityError] = useState(null);
   const [capabilityRetry, setCapabilityRetry] = useState(0);
-  const [drawer, setDrawer] = useState(() => {
-    return /^[1-9]\d*$/.test(linkedSourceId)
-      ? { mode: 'view', sourceId: linkedSourceId, projectId, library: !projectId, key: 0 } : null;
-  });
+  const [drawer, setDrawer] = useState(null);
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [legacy, setLegacy] = useState(null);
   const [legacyError, setLegacyError] = useState(null);
@@ -128,7 +127,7 @@ export default function ReviewMemoryPage() {
   const busyRef = useRef(null);
   const currentUrl = useRef('');
   const drawerSequence = useRef(0);
-  const previousSourceLink = useRef(`${projectId}:${linkedSourceId}`);
+  const previousSourceLink = useRef(null);
   currentUrl.current = `${location.pathname}${location.search}${location.hash}`;
   const handleDirty = useCallback((dirty) => {
     dirtyRef.current = dirty;
@@ -215,13 +214,17 @@ export default function ReviewMemoryPage() {
   }
 
   useEffect(() => {
-    const link = `${projectId}:${linkedSourceId}`;
+    const link = `${projectId}:${linkedSourceId}:${linkedFeedbackId}`;
     if (previousSourceLink.current === link) return;
     previousSourceLink.current = link;
     drawerSequence.current += 1;
+    if (linkedFeedbackId) {
+      setDrawer({ mode: 'feedback', feedbackId: linkedFeedbackId, projectId, key: drawerSequence.current });
+      return;
+    }
     setDrawer(/^[1-9]\d*$/.test(linkedSourceId)
       ? { mode: 'view', sourceId: linkedSourceId, projectId, library: !projectId, key: drawerSequence.current } : null);
-  }, [projectId, linkedSourceId]);
+  }, [projectId, linkedSourceId, linkedFeedbackId]);
 
   useEffect(
     () =>
@@ -341,6 +344,7 @@ export default function ReviewMemoryPage() {
     const query = new URLSearchParams(location.search);
     Object.entries(patch).forEach(([key, value]) => value ? query.set(key, value) : query.delete(key));
     query.delete('sourceId');
+    query.delete('feedbackId');
     navigate({ pathname: location.pathname, search: query.toString(), hash: location.hash });
     changeFilter(patch.tab ? { kind: '', keyword: '', state: '', targetType: '', issueType: '' } : filterPatch);
     setAdvancedDraft(null);
@@ -604,7 +608,7 @@ export default function ReviewMemoryPage() {
       {contextHolder}
       <Tabs aria-label="项目记忆库页签" activeKey={activeTab}
         items={[{ key: 'library', label: '记忆资料' }, { key: 'upload', label: '上传资料' },
-          { key: 'projects', label: '项目关联' }, { key: 'cases', label: '案例与打标' }]}
+          { key: 'projects', label: '项目关联' }, { key: 'cases', label: '审查反馈' }]}
         onChange={(tab) => updateQuery({ tab, projectId: null, view: null, ownerProjectId: null,
           usingProjectId: null, caseEffective: null, caseOrigin: null })} />
       <div className="settings-content">
@@ -639,7 +643,7 @@ export default function ReviewMemoryPage() {
                 projectLabel={projectLabel} onOpen={openDrawer} onAdd={() => openDrawer({ mode: 'candidates' })} />
             <Collapse ghost size="small" className="memory-top-space" activeKey={projectFeedbackOpen ? ['feedbacks'] : []}
               onChange={(keys) => setProjectFeedbackOpen(keys.includes('feedbacks'))}
-              items={[{ key: 'feedbacks', label: '更多信息 · 本项目待确认反馈', children: projectFeedbackOpen &&
+              items={[{ key: 'feedbacks', label: '更多信息 · 本项目误报反馈', children: projectFeedbackOpen &&
                 <MemoryFeedbackList key={projectId} projectId={projectId} refresh={refresh}
                   onOpen={(feedbackId) => openDrawer({ mode: 'feedback', feedbackId })} /> }]} />
             <Collapse ghost size="small"
@@ -683,8 +687,8 @@ export default function ReviewMemoryPage() {
           </Drawer>}
           </>
         ) : isCases ? <div className="memory-case-content">
-          <Tabs aria-label="案例与打标视图" activeKey={caseTab}
-            items={[{ key: 'feedbacks', label: '审查反馈' }, { key: 'saved', label: '已沉淀案例' }]}
+          <Tabs aria-label="审查反馈视图" activeKey={caseTab}
+            items={[{ key: 'feedbacks', label: '反馈记录' }, { key: 'saved', label: '已沉淀案例' }]}
             onChange={changeCaseTab} />
           {feedbackView ? <MemoryFeedbackList key={`global-${projectId}`} globalView projectId={projectId} refresh={refresh}
             projectOptions={projectOptions} projectLoading={projectLoading} onProjectSearch={setProjectSearch} projectLabel={projectLabel}

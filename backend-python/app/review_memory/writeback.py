@@ -141,6 +141,7 @@ def _write_claim(session_factory, claim) -> tuple[str, str | None]:
         now = utc_now()
         if (
             feedback.feedback_type != "FALSE_POSITIVE"
+            or feedback.record_only
             or feedback.status != "VALID"
             or feedback_digest(feedback) != job.feedback_digest
             or not finding_available(db, feedback)

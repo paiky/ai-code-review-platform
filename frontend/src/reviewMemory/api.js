@@ -94,8 +94,18 @@ export function saveFindingFeedback(taskId, payload) {
   });
 }
 
-export function assessFeedback(projectId, feedbackId) {
-  return request(`${root(projectId)}/feedbacks/${feedbackId}/assess`, { method: 'POST' });
+export function recordFeedback(projectId, feedbackId, expectedFeedbackDigest, recordOnly) {
+  return request(`${root(projectId)}/feedbacks/${feedbackId}/record-only`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedFeedbackDigest, recordOnly })
+  });
+}
+
+export function assessFeedback(projectId, feedbackId, expectedFeedbackDigest) {
+  return request(`${root(projectId)}/feedbacks/${feedbackId}/assess`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedFeedbackDigest })
+  });
 }
 
 export function reassessFeedback(projectId, feedbackId, expectedFeedbackDigest, supplement) {
@@ -105,11 +115,11 @@ export function reassessFeedback(projectId, feedbackId, expectedFeedbackDigest, 
   });
 }
 
-export function withdrawFeedback(feedbackId) {
+export function withdrawFeedback(feedbackId, expectedFeedbackDigest) {
   return request(`/api/risk-feedback/${feedbackId}/status`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status: 'IGNORED', adminComment: '撤回反馈' })
+    body: JSON.stringify({ status: 'IGNORED', adminComment: '撤回反馈', expectedFeedbackDigest })
   });
 }
 

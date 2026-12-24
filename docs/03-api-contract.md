@@ -955,13 +955,15 @@ PROJECT_POLICY_CONTEXT / TEST_RESULT_CONTEXT / OTHER
 | 请求 | 字段与结果 |
 |---|---|
 | GET | 查询参数 `reviewKey`、`executionId`、`headSha`、`itemFingerprint` 必填。返回所选正式 Finding、原提交范围、仓库及分支、判定说明、反馈查询地址和 POST JSON 示例。 |
-| POST | JSON 带以上四项，另传 `feedbackType`（`FALSE_POSITIVE` 或 `LEVEL_TOO_HIGH`）、`reasonText`（1～4000 字），可选 `reasonType` 沿用反馈枚举。成功回执包含 `id/status/feedbackType/reasonText/created/executionId`。相同标签复用原记录；不同标签返回 409 和原记录摘要。 |
+| POST | JSON 带以上四项，另传 `feedbackType`（`FALSE_POSITIVE` 或 `LEVEL_TOO_HIGH`）、`reasonText`（1～4000 字），可选 `reasonType` 沿用反馈枚举。成功回执包含 `id/status/feedbackType/reasonText/created/executionId/draftSaved`。仅误报允许可选 `caseDraft`，按 GET 示例填写标题、误判原因、正确判断方法和可选适用条件、证据、例外。格式见 [94 号方案](94-review-feedback-and-case-curation-plan.md)。草稿无效时整次拒绝，可去掉草稿重试。仅本次新存草稿时 draftSaved 为真。相同标签复用原记录；不同标签返回 409 和原记录摘要。 |
 
 任务已重跑、版本变化或指纹无法唯一定位时返回 409；查阅者须从任务详情重新选择。批量交接使用同一版本的 `code-quality-results` 取得选中项的指纹，再逐条使用上述 GET/POST。Finding 的 feedback.markingSource 与记忆库列表采用相同的 CODEX / MANUAL 语义。人工编辑使用原反馈接口。详见 [89 号计划](89-local-codex-finding-assessment-plan.md)。
 
 ### 8.2 反馈池
 
-记忆库管理列表 `GET /api/review-memory/feedbacks` 返回 AI Finding 的误报和等级过高反馈。每行包含 `feedbackType`（`FALSE_POSITIVE`、`LEVEL_TOO_HIGH`）和 `markingSource`（`CODEX`、`MANUAL`）。按 `projectId`、`status` 和 `keyword`（原结论或原因）组合查询后分页，兼容已有 `targetType` 查询参数。等级过高使用项目反馈详情查看；案例确认仍限符合条件的完整误报。
+记忆库管理列表 `GET /api/review-memory/feedbacks` 支持 `projectId/status/keyword/targetType` 与可选 `handlingState` 联合筛选，先过滤后分页。无参保留全部 AI 反馈（误报、评级过高、重复、有帮助）。全局与项目摘要返回 `markingSource`（CODEX / MANUAL）和 `handlingState`（PENDING、RECORD_ONLY、RECORDED、WRITING、PUBLISHED、DISABLED、DELETED、WITHDRAWN、CONVERTED、INSUFFICIENT）。详情包含原执行版本，assessment 可包含 draftOrigin 和 draftTitle。NO_CANDIDATE 属于整理结果，未决误报仍可人工处理。
+
+项目接口前缀为 `/api/projects/{projectId}/review-memory/feedbacks/{feedbackId}`。PUT `/record-only` 提交布尔值 recordOnly 和 expectedFeedbackDigest，成功返回详情。仅限无来源、无在途回写的有效误报，重开传 false。POST `/assess` 按需起草，可传 expectedFeedbackDigest，已有草稿或在途任务直接复用。POST `/reassess` 仅在无候选时提交 supplement 与 expectedFeedbackDigest 补证重评。已仅记录不得整理或确认，版本冲突返回 409。POST `/confirm` 异步写入，失败后可显式传 `retryWritebackId` 指向该反馈最新的 FAILED 任务，再次提交完整确认内容。同一次重试复用回执，普通重复确认沿用原幂等语义。撤回 PUT `/api/risk-feedback/{id}/status` 可传 expectedFeedbackDigest 防止旧窗口误撤回。
 
 ```http
 GET /api/risk-feedback

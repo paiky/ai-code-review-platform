@@ -481,8 +481,21 @@ class MemoryFeedbackQuery(MemorySchema):
     page_size: int = Field(default=20, alias="pageSize", ge=1, le=100)
 
 
-class AssessmentSupplement(MemorySchema):
+HandlingState = Literal[
+    "PENDING", "RECORD_ONLY", "RECORDED", "WRITING", "PUBLISHED",
+    "DISABLED", "DELETED", "WITHDRAWN", "CONVERTED", "INSUFFICIENT",
+]
+
+
+class AssessmentRequest(MemorySchema):
     expected_feedback_digest: str = Field(alias="expectedFeedbackDigest", pattern=r"^[a-f0-9]{64}$")
+
+
+class FeedbackRecording(AssessmentRequest):
+    record_only: bool = Field(alias="recordOnly", strict=True)
+
+
+class AssessmentSupplement(AssessmentRequest):
     supplement: str = Field(min_length=1, max_length=4000, pattern=r"\S")
 
 
@@ -495,6 +508,8 @@ class AssessmentEvent(MemorySchema):
 
 
 class AssessmentStatus(MemorySchema):
+    draftOrigin: Literal["CODEX", "PLATFORM"] | None = None
+    draftTitle: str | None = None
     events: list[AssessmentEvent] = Field(default_factory=list)
     state: str
     availableAt: str | None = None
@@ -506,6 +521,8 @@ class AssessmentStatus(MemorySchema):
 
 
 class MemoryFeedbackSummary(MemorySchema):
+    handling_state: HandlingState = Field(alias="handlingState")
+    marking_source: Literal["CODEX", "MANUAL"] = Field(alias="markingSource")
     assessment: AssessmentStatus | None = None
     id: int
     project_id: int = Field(alias="projectId")
@@ -527,6 +544,8 @@ class MemoryFeedbackSummary(MemorySchema):
 
 
 class MemoryFeedbackDetail(MemoryFeedbackSummary):
+    head_sha: str | None = Field(alias="headSha")
+    execution_id: str | None = Field(alias="executionId")
     item_snapshot: dict[str, Any] = Field(alias="itemSnapshot")
     missing_context_types: list[str] = Field(alias="missingContextTypes")
     task_url: str = Field(alias="taskUrl")
@@ -551,6 +570,7 @@ class MemoryFeedbackPage(MemorySchema):
 
 
 class MemoryFeedbackManagementQuery(MemorySchema):
+    handling_state: HandlingState | None = Field(default=None, alias="handlingState")
     project_id: int | None = Field(default=None, alias="projectId", gt=0)
     target_type: TargetType | None = Field(default=None, alias="targetType")
     status: Literal["PENDING", "VALID", "INSUFFICIENT", "IGNORED", "CONVERTED"] | None = None
@@ -562,6 +582,7 @@ class MemoryFeedbackManagementQuery(MemorySchema):
 
 
 class MemoryFeedbackManagementItem(MemorySchema):
+    handling_state: HandlingState = Field(alias="handlingState")
     assessment: AssessmentStatus | None = None
     id: int
     feedback_type: Literal["FALSE_POSITIVE", "LEVEL_TOO_HIGH", "DUPLICATE", "USEFUL"] = Field(alias="feedbackType")
@@ -589,7 +610,14 @@ class MemoryFeedbackManagementPage(MemorySchema):
     page_size: int = Field(alias="pageSize")
 
 
+def format_case_content(applicability, cause, approach, evidence, exceptions):
+    labels = ("适用条件", "原误判及原因", "正确判断方法", "下次应查证据", "例外/失效条件")
+    values = (applicability, cause, approach, evidence, exceptions)
+    return "\n\n".join(f"## {label}\n\n{value}" for label, value in zip(labels, values) if value)
+
+
 class MemoryCaseConfirmation(MemorySchema):
+    retry_writeback_id: int | None = Field(default=None, alias="retryWritebackId", gt=0, strict=True)
     expected_feedback_digest: str = Field(alias="expectedFeedbackDigest", pattern=r"^[a-f0-9]{64}$")
     expected_source_version: int | None = Field(
         default=None, alias="expectedSourceVersion", gt=0, strict=True

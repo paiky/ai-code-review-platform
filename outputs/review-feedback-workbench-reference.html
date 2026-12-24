@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>审查反馈 · 项目记忆库</title>
+<style>
+:root{--ink:#19283e;--muted:#5b6c82;--line:#e0e6ee;--blue:#245cd6;--pale:#eff5ff;--green:#0e7860;--red:#ba3845;--mono:Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:#f5f7fb;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
+body:has(dialog[open]){overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit;max-width:100%}
+button,summary,select{cursor:pointer}
+button{background:transparent;border:0;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:7px 11px;white-space:nowrap;font-weight:500}
+button:hover{color:var(--blue);background:var(--pale)}
+button:disabled{cursor:default;opacity:.55}
+button:focus-visible,summary:focus-visible,:is(input,select,textarea):focus{outline:3px solid #afcaff;outline-offset:1px}
+svg{height:17px;width:17px;flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,h3,p{margin:0}
+h1{font-size:26px;letter-spacing:-.5px;line-height:1.4}
+h2{font-size:19px;line-height:1.45}
+h3{font-size:15px}
+small,.small{font-size:12px}
+.muted,small{color:var(--muted)}
+.mono{font:13px/1.6 var(--mono)}
+.wrap{width:min(1456px,93%);margin:auto}
+.row{display:flex;align-items:center;gap:10px}
+.spread{justify-content:space-between}
+.grow{flex:1;min-width:0}
+.bar{background:white;border-bottom:1px solid var(--line)}
+.bar>.wrap{min-height:62px}
+.brand{font-size:16px;font-weight:700;letter-spacing:.1px}
+.logo{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--blue);color:white}
+.logo svg{width:22px;height:22px}
+.crumb{border-left:1px solid var(--line);margin-left:10px;padding-left:20px;gap:12px;color:var(--muted);font-size:13px}
+.crumb svg{width:13px;color:#94a2b6}
+.demo{font-size:12px;color:#53657c;gap:7px}
+.demo i,.tag:before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.demo i{color:#268974}
+.top{margin:30px 0 21px}
+.top p{margin-top:6px;color:var(--muted)}
+.outline,input,select,textarea{border:1px solid #cfd9e6;background:white;border-radius:7px}
+.outline:hover{border-color:#94b1ec}
+.primary,.danger{padding-inline:17px;background:var(--blue);color:white}
+.primary:hover{color:white;background:#174cbf}
+.danger{background:var(--red)}
+.danger:hover{background:#932b36;color:white}
+.negative{color:var(--red)}
+.negative:hover{background:#fff2f3;color:#9a2430}
+.panel{background:white;border:1px solid var(--line);border-radius:13px;box-shadow:0 3px 10px #21334a04;overflow:hidden}
+.tabs{display:flex;align-items:stretch;gap:26px;padding:0 24px;border-bottom:1px solid var(--line)}
+.tabs button{height:57px;padding:0 2px;border-radius:0;border-bottom:3px solid transparent;margin-bottom:-1px;font-size:15px;color:var(--muted);gap:9px}
+.tabs button:hover{background:none;color:var(--blue)}
+.tabs [aria-selected=true]{font-weight:650;color:var(--blue);border-color:var(--blue)}
+.count{font:600 12px/20px "Segoe UI",sans-serif;padding:0 7px;border-radius:6px;background:#f0f3f7}
+[aria-selected=true] .count{background:#e9f0ff}
+.filters{padding:18px 24px;display:flex;align-items:center;gap:12px}
+input,select,textarea{width:100%;padding:7px 11px;min-width:0}
+input,select{height:38px}
+select{width:auto;max-width:230px}
+.search{position:relative;flex:1;max-width:390px;min-width:160px}
+.search svg{position:absolute;left:12px;top:11px;color:#74849b}
+.search input{padding-left:37px}
+input::placeholder,textarea::placeholder{color:#78879b}
+#resetFilters{color:var(--muted);font-size:13px}
+#total{margin-left:auto;color:var(--muted);white-space:nowrap;font-size:13px}
+table{width:100%;border-collapse:collapse;text-align:left;table-layout:fixed}
+th{background:#f7f9fc;color:#56667a;font-size:13px;font-weight:550;padding:11px 12px;border-block:1px solid var(--line)}
+td{padding:17px 12px;vertical-align:middle;border-bottom:1px solid #ebeff4;overflow-wrap:anywhere}
+tr:last-child td{border:0}
+tbody tr:hover{background:#f9fbff}
+th:first-child,td:first-child{padding-left:24px;width:39%}
+th:nth-child(2){width:20%}
+th:last-child,td:last-child{width:134px;text-align:right;padding-right:22px}
+th[data-col="case"]{width:37%}
+th[data-col="origin"]{width:16%}
+.topic{font-weight:600;line-height:1.55;display:block}
+.reason,.sub{font-size:13px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:12px}
+.repo{font-weight:500;line-height:1.4}
+.source{display:inline-flex;align-items:center;gap:7px;font-size:13px}
+.source svg{color:#526782;width:16px}
+.source.codex svg{color:#426cc5}
+.tag{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:#52657c;background:#f0f3f7;border-radius:6px;padding:3px 9px;font-size:12px;font-weight:550}
+.wait{color:#90580b;background:#fff5de}
+.ok{color:var(--green);background:#e7f7f1}
+.link{padding:5px 0;color:var(--blue);font-size:14px;gap:3px}
+.link:hover{background:none;text-decoration:underline;text-underline-offset:3px}
+.link svg{width:14px}
+.helper{display:flex;gap:8px;align-items:flex-start;color:var(--muted);font-size:13px;padding:16px 3px 32px}
+.helper svg{margin-top:2px}
+.empty{text-align:center;padding:68px 12px}
+.empty svg{height:32px;width:32px;color:#8197ba;margin-bottom:8px}
+.empty p{color:var(--muted);margin:6px 0 14px}
+[hidden]{display:none!important}
+dialog{padding:0;border:none;color:inherit;box-shadow:0 12px 54px #10213c28;max-height:100dvh}
+dialog::backdrop{background:rgb(19 34 56 / 33%)}
+#drawer{margin:0 0 0 auto;width:min(655px,100%);height:100dvh;max-width:100%;overflow:hidden}
+#drawer[open]{display:flex;flex-direction:column}
+.dhead{padding:19px 26px;border-bottom:1px solid var(--line);flex:none}
+.dhead .muted{font-size:13px;margin-top:4px}
+.icon{padding:8px;color:#53647b}
+.icon svg{width:21px;height:21px}
+#body{flex:1;min-height:0;overflow:auto;padding:23px 26px 28px;overscroll-behavior:contain;overflow-wrap:anywhere}
+#body section+section{border-top:1px solid var(--line);margin-top:21px;padding-top:21px}
+#body p{margin-top:8px;white-space:pre-line}
+#body .topic{font-size:17px;margin-top:9px}
+.caption{font-size:13px;color:var(--muted)}
+.ref{margin-top:11px;display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;color:#536784;font:13px/1.6 var(--mono)}
+.callout{padding:14px 16px;border-radius:9px;background:#f4f7fb;margin-top:11px}
+.callout p:first-child{margin:0!important}
+.quote{border-left:3px solid #80a6eb;padding-left:13px;border-radius:1px 8px 8px 1px;background:#f4f8ff}
+.draft-note{border:1px solid #d8e6fd;background:#f5f9ff;border-radius:9px;padding:13px 15px;margin-top:13px}
+.draft-note .sectionTitle{color:#2655ac;font-size:13px}
+.draft-note strong{display:block;margin-top:5px;font-size:15px}
+.draft-note .caption{margin-top:4px}
+.caution{background:#fff7e6;color:#845015}
+.sectionTitle{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:650}
+.sectionTitle svg{color:var(--blue)}
+.foot{padding:15px 24px calc(15px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:white;display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.push{margin-right:auto}
+.fields label{display:block;margin-top:15px;font-weight:550;font-size:13px}
+.fields label>*{margin-top:6px;display:block;font-weight:400;font-size:14px}
+textarea{resize:vertical;line-height:1.6}
+summary{font-weight:550;margin-top:15px;color:#435671;font-size:13px}
+summary:hover{color:var(--blue)}
+.review{margin-top:13px;padding:15px;border:1px solid #cbdaf7;border-radius:9px;background:#f8faff}
+.review .row{margin-top:13px;justify-content:flex-end}
+dl{margin:0;overflow-wrap:anywhere}
+dt{color:var(--muted);font-size:13px;margin-top:12px}
+dd{margin:3px 0;white-space:pre-line}
+#confirm{width:min(430px,92%);border-radius:14px;padding:23px}
+#confirm p{margin:12px 0 22px;color:#4a5a71;white-space:pre-line;overflow-wrap:anywhere}
+#confirm .row{justify-content:flex-end}
+#toast{position:fixed;bottom:27px;left:50%;transform:translateX(-50%);max-width:92%;background:#20344d;color:white;padding:11px 18px;border-radius:9px;box-shadow:0 5px 20px #14274422;z-index:4;pointer-events:none}
+#err{color:var(--red);font-size:13px}
+@media(max-width:1100px){
+ .wrap{width:95%}th:first-child,td:first-child{width:34%}th:nth-child(2){width:21%}
+ .filters{gap:8px}.search{max-width:325px}select{max-width:180px}
+}
+@media(max-width:900px){
+ .filters{flex-wrap:wrap}.search{flex-basis:100%;max-width:none}select{flex:1;max-width:none;min-width:0}
+ table,tbody,tr,td{display:block}thead{display:none}
+ tbody tr{padding:17px 21px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+ tbody tr:last-child{border:0}td,td:first-child,td:last-child{border:0;padding:0;width:auto;text-align:left}
+ td:first-child{width:100%}td:nth-child(2){width:100%;display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;color:var(--muted)}
+ td:last-child{margin-left:auto}.sub{margin:0}.reason{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+ .crumb{display:none}
+}
+@media(max-width:600px){
+ .wrap{width:calc(100% - 26px)}.brand{font-size:14px;gap:7px}.logo{width:27px;height:27px}
+ .top{margin:18px 0 14px;align-items:start}.top h1{font-size:22px}.top p{font-size:13px}
+ .top>button{padding:6px 8px;font-size:12px}.demo{font-size:11px}
+ .tabs{padding:0 14px;gap:19px}.tabs button{font-size:14px;height:48px;gap:6px}
+ .filters{padding:13px 14px;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+ .search{grid-column:1/-1}#resetFilters{justify-self:start;padding:1px 0}#total{justify-self:end}
+ tbody tr{padding:15px 14px;gap:9px 13px;font-size:13px}.topic{font-size:14px}.link{font-size:13px}
+ .tag{padding:2px 6px}.source{gap:4px}
+ .dhead{padding:14px 16px}#body{padding:17px 16px 24px}.foot{padding:12px 12px calc(12px + env(safe-area-inset-bottom));gap:6px}
+ .foot button{padding:8px;font-size:13px}.dhead h2{font-size:17px}
+ .dhead .muted{font-size:12px}.foot .push{padding-inline:2px}
+ .fields input,.fields textarea{font-size:16px}
+}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="wrap row spread">
+    <div class="row brand"><span class="logo" data-icon="logo"></span>AI 代码审查
+      <div class="row crumb">设置 <span data-icon="right"></span> 项目记忆库</div>
+    </div>
+    <div class="row demo"><i></i>离线演示 · 示例数据</div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="row spread top">
+    <div><h1>审查反馈</h1><p>先核对反馈依据。已有草稿可直接编辑，无草稿时可按需整理。</p></div>
+    <button class="outline" data-act="reset"><span data-icon="reset"></span>重置演示</button>
+  </div>
+  <div class="panel">
+    <div class="tabs" role="tablist" aria-label="审查反馈视图">
+      <button role="tab" id="records" aria-controls="list" aria-selected="true" data-act="records">反馈记录 <span class="count" id="recordCount"></span></button>
+      <button role="tab" id="saved" aria-controls="list" aria-selected="false" data-act="saved">已沉淀案例 <span class="count" id="caseCount"></span></button>
+    </div>
+    <section role="tabpanel" id="list" aria-labelledby="records">
+      <div class="filters">
+        <div class="search"><span data-icon="search"></span><input type="search" id="key" aria-label="关键词" placeholder="搜索审查问题、反馈依据或任务号"></div>
+        <select id="project" aria-label="项目"></select>
+        <select id="status" aria-label="处理状态"></select>
+        <button id="resetFilters" data-act="clear">清空筛选</button><span id="total" role="status"></span>
+      </div>
+      <table aria-label="审查反馈列表"><thead id="cols"></thead><tbody id="rows"></tbody></table>
+      <div id="empty" class="empty" hidden><span data-icon="inbox"></span><h3></h3><p></p><button class="outline" data-act="clear">查看全部</button></div>
+    </section>
+  </div>
+  <p class="helper"><span data-icon="info"></span><span id="hint"></span></p>
+</main>
+<dialog id="drawer" aria-labelledby="drawerTitle">
+  <div class="row spread dhead">
+    <div><h2 id="drawerTitle"></h2><div id="meta" class="muted"></div></div>
+    <button class="icon" data-act="close" aria-label="关闭" data-icon="close"></button>
+  </div>
+  <div id="body"></div>
+  <div class="foot" id="foot"></div>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+  <h2 id="confirmTitle"></h2><p id="confirmText"></p>
+  <div class="row"><button class="outline" id="no" autofocus>取消</button><button class="primary" id="yes"></button></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+const paths = {
+  logo:'M8 5 2 12l6 7M16 5l6 7-6 7M9 12l2 2 4-5',
+  right:'m9 6 6 6-6 6',close:'m6 6 12 12M6 18 18 6',
+  reset:'M3 11a9 9 0 1 1 2.7 7M3 4v7h7',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6',
+  codex:'m12 2 9 5v10l-9 5-9-5V7l9-5Zm-5 8 3 2-3 2m5 0h4',
+  person:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 7 0 0 1 16 0',
+  info:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 11v5m0-9v.5',
+  inbox:'M3 13 6 4h12l3 9v7H3v-7Zm0 0h6l1 3h4l1-3h6',
+  doc:'M5 3h10l4 4v14H5V3Zm9 0v5h5M9 12h6m-6 4h6',
+  spark:'m10 4 2.5 7L19 13l-6.5 2.5L10 22l-2.5-6.5L1 13l6.5-2L10 4ZM19 2v6m-3-3h6',
+  edit:'M4 16 16 4l4 4L8 20l-5 1 1-5Zm10-10 4 4',
+  book:'M12 6c-3-2-7-2-10-1v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14',
+  check:'m4 12 5 5L20 6'
+};
+const icon = name => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[name]+'"/></svg>';
+const $ = id => document.getElementById(id);
+document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
+const escapeText = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const labels=['案例标题','误判原因','正确判断方法','适用条件','下次应查证据','例外 / 失效条件'];
+const pending='待处理', published='已沉淀', kept='仅记录', withdrawn='已撤回', noted='已记录';
+const examples=[
+  {id:15,task:2892,project:'user-center',sha:'d78dfb55',file:'McpGrantController.java · 86–103',source:'Codex',
+   title:'列表 limit 的文档上限低于实际接受上限',level:'中风险',
+   claim:'入口允许三位数字，因此 101 到 999 也能进入分页查询，超出接口约定的 100 条上限。',
+   reason:'查询对象在访问仓储前会拒绝大于 100 的值。入口只检查数字格式。',
+   evidence:'McpGrantManagementService.java · 211–235  先构造查询对象，参数无效时直接返回错误。\nMcpGrantQuery.java · 29–31  默认值为 20，限制范围为 1 至 100。',
+   fact:'原复核缺少上下文，未看到实际分页路径。',draftOrigin:'CODEX',
+   draft:['分页上限要追踪至查询对象','把入口格式初筛当成最终分页限制，漏看了查询对象的范围校验。','核对查询对象在访问仓储前是否拒绝非法输入。','列表请求依次经过控制器和查询对象。','对照文档上限，检查 100 和 101 的处理分支。','其他查询入口绕过该对象时需要另行核验。']},
+  {id:12,task:2812,project:'ljdw-client-internal',sha:'95f763f3',file:'ClientMembershipCoverageService.java · 58–67',source:'Codex',
+   title:'新余额过期后错误恢复旧会员身份',level:'中风险',
+   claim:'实际权益入口已切换至新余额，展示身份继续认可旧会员会让提示结果错误。',
+   reason:'业务方确认首页红点和 SIM 提示认可任一有效会员来源，实际权益另有选择规则。',
+   evidence:'ClientMembershipCoverageService.java · 117–136  计算覆盖当前时间的会员区间。\nClientDeviceEquityFacadeServiceImpl.java · 106–109  实际权益入口按来源选择。',
+   fact:'原复核保留了两处实现不同的观察。业务方随后补充了展示规则。',draftOrigin:'HISTORY',
+   draft:['首页红点与 SIM 提示认可任一有效会员来源','把实际权益入口的来源选择规则套用到展示身份。','核对展示的业务口径。新余额已过期但旧会员仍有效时，展示侧仍可判为会员。','首页红点与 SIM 提示中的会员身份展示。','展示入口、覆盖区间计算、实际权益路由及业务方说明。','涉及真实授权、支付或旧会员已失效时，单独核对。']},
+  {id:10,task:2809,project:'web-cloud',sha:'517aa3d0',file:'RemoteSimCardExpiryService.java · 10–18',source:'Codex',
+   title:'到期查询入口缺少重复鉴权',level:'中风险',
+   claim:'服务内没有再次校验设备归属，需要核实调用边界。',
+   reason:'调用方已按当前用户过滤设备，尚未确认所有入口是否都受相同访问边界约束。',
+   evidence:'调用方约定只传入已鉴权的设备。现有反馈只覆盖正常调用路径。',
+   gap:'缺少实际部署的访问边界证明。请由项目维护者确认，暂不将当前说明扩展为通用豁免。'},
+  {id:19,task:2893,project:'swdcloud',sha:'640f2baf',file:'McpJdbcSubjectRepository.java · 60–64',source:'Codex',
+   title:'角色或部门多行关联会误拒绝员工',level:'中风险',
+   claim:'多行关联结果会拒绝员工请求，可能误伤合法身份。',
+   reason:'当前业务约定单角色、单部门，出现多行时明确拒绝歧义身份。',draftOrigin:'CODEX',
+   evidence:'SaasUserServiceImpl.java · 336–337  按单个角色及部门读取。\nMcpSubjectRepositoryTest.java · 75–83  明确断言第二条记录触发拒绝。',
+   draft:['员工身份出现多行关联时核对拒绝策略','将多行关联直接视为合法身份。','核对当前入口对单角色、单部门的约定及歧义处理。','仅适用于现有员工身份读取路径。','写入方式、查询实现及多行拒绝用例。','业务开始支持多角色时重新核对。不能推断数据库存在唯一索引。']},
+  {id:4,task:2418,project:'swdcloud',sha:'2a3b0229',file:'UserMsgPushRuleServiceImpl.java · 217–227',source:'人工',
+   title:'没有消息规则记录时查询会触发空指针',level:'高风险',
+   claim:'数据库无记录时，控制器直接读取规则字段可能失败。',
+   reason:'服务层在无记录时构造默认规则，并填充主体信息后返回。',
+   evidence:'UserMsgPushRuleServiceImpl.java · 217–227  默认对象返回前已设置 fkId 与 fkIdType。',
+   sample:['无记录时核对默认规则对象','把数据库无记录等同于服务返回空值。','追踪无记录时的返回值和后续对象转换。','按主体查询消息规则。','服务默认分支与返回对象。','其他路径返回空值或转换失败时单独判断。']},
+  {id:13,task:2877,project:'ljdw2-saas-front-web',sha:'5bb04443',file:'Replace.vue · 290–300',source:'Codex',
+   title:'IMEI 校验请求异常后无法继续操作',level:'中风险',
+   claim:'普通网络异常会静默失败，用户无法获知原因。',
+   reason:'普通异常会继续进入失败分支，并通过表单字段展示错误。',
+   evidence:'lockedError.js · 30–32  仅重新抛出管控异常。\nReplace.vue · 105、119  页面绑定错误状态。',
+   state:kept,sample:['核对 IMEI 校验的表单错误提示','遗漏 catch 后的失败分支。','追踪错误转换、字段赋值和页面绑定。','普通网络错误。','异常辅助函数与表单字段。','管控异常单独判断。']},
+  {id:11,task:2812,project:'ljdw-client-internal',sha:'95f763f3',file:'DeviceMonitorV3SensorRoutesTest.java · 30–46',source:'Codex',
+   title:'独立路由测试未装配新增的提示服务',level:'中风险',type:'评级过高',state:noted,
+   claim:'手工构造控制器时缺少新依赖，测试可能中断。',reason:'影响限于测试装配，未发现线上影响。保留问题，建议下调评级。'},
+  {id:8,task:2808,project:'ljdw-client-internal',sha:'b9b90ed2',file:'SimCardHintServiceImpl.java · 265–285',source:'人工',
+   title:'为 SIM 提示核心分支补充边界测试',level:'中风险',state:published,enabled:true,
+   claim:'缺少针对到期边界的自动化用例，建议本次补充。',
+   reason:'本次验收范围已确认无需新增单测。边界行为经过静态检查。',
+   saved:['按项目约定确认是否需要补充单测','未核对本次验收范围就要求补充用例。','先确认仓库约定与本次交付要求。','仅涉及用例缺失时。','项目约定、验收范围及边界逻辑。','存在强制门禁或生产缺陷时单独报告。']},
+  {id:6,task:2611,project:'web-cloud',sha:'539f4e40',file:'LowBatteryAutoModeService.java · 222–235',source:'Codex',
+   title:'恢复流程查询不到切换前的定位模式',level:'高风险',state:published,enabled:false,
+   claim:'按前缀查找会排除普通模式。',reason:'实际传入指令族前缀，普通模式同样匹配。',
+   saved:['恢复定位模式时核对指令族前缀','将指令族前缀误认为完整指令。','核实机型选择的前缀，并按回执顺序取最近两条记录。','低电恢复流程。','前缀、实际指令和排序。','设备采用其他命令格式时重新核验。']}
+];
+let items,view,current,form,dirty=false,timer;
+const drawer=$('drawer'), ask=$('confirm'), keyword=$('key'), project=$('project'), statusFilter=$('status');
+const button=(act,text,style='outline',symbol='')=>'<button type="button" class="'+style+'" data-act="'+act+'">'+(symbol?icon(symbol):'')+text+'</button>';
+const sourceTag=r=>'<span class="source '+(r.source==='Codex'?'codex':'')+'">'+icon(r.source==='Codex'?'codex':'person')+r.source+'</span>';
+const draftNames={CODEX:'本地 Codex 草稿',HISTORY:'历史候选',PLATFORM:'平台 AI 草稿'};
+const draftNotes={
+  CODEX:'随本地评估结果一起回写。请核对适用范围和例外，无需平台再次生成。',
+  HISTORY:'沿用此前保存的候选内容。请结合原始反馈核对，不会重新调用模型。',
+  PLATFORM:'平台根据已有材料整理，未重新读取源码。请核对后再确认。'
+};
+function draftSummary(r){
+  if(!r.draft)return '';
+  return '<div class="draft-note">'+heading(draftNames[r.draftOrigin],r.draftOrigin==='CODEX'?'codex':'doc')+
+    '<strong>'+escapeText(r.draft[0])+'</strong><p class="caption">'+draftNotes[r.draftOrigin]+'</p></div>';
+}
+const tag=text=>'<span class="tag '+(text===pending?'wait':text===published||text==='生效中'?'ok':'')+'">'+text+'</span>';
+const opts=(all,values)=>'<option value="">'+all+'</option>'+values.map(v=>'<option>'+escapeText(v)+'</option>').join('');
+const savedState=r=>r.enabled?'生效中':'已停用';
+const heading=(text,kind)=>'<div class="sectionTitle">'+icon(kind)+text+'</div>';
+function reset(){
+  items=structuredClone(examples).map(r=>({type:'误报',state:pending,...r}));
+  project.innerHTML=opts('全部项目',[...new Set(items.map(r=>r.project))].sort());
+  changeView('records');
+}
+function changeView(next){
+  view=next;
+  const saved=view==='saved';
+  $('records').setAttribute('aria-selected',!saved);
+  $('saved').setAttribute('aria-selected',saved);
+  $('list').setAttribute('aria-labelledby',view);
+  keyword.placeholder=saved?'搜索案例、来源反馈或任务号':'搜索审查问题、反馈依据或任务号';
+  keyword.value=project.value='';
+  statusFilter.setAttribute('aria-label',saved?'生效状态':'处理状态');
+  statusFilter.innerHTML=saved?opts('全部生效状态',['生效中','已停用']):opts('全部处理状态',[pending,kept,noted,published,withdrawn]);
+  if(!saved)statusFilter.value=pending;
+  $('cols').innerHTML=saved?'<tr><th data-col="case">案例名称 / 判断方法</th><th>归属项目</th><th data-col="origin">来源反馈</th><th>生效状态</th><th>操作</th></tr>':
+    '<tr><th>审查问题 / 反馈依据</th><th>项目 / 任务</th><th>反馈类型</th><th>打标来源</th><th>处理状态</th><th>操作</th></tr>';
+  $('hint').textContent=saved?'生效中的案例可按条件参与本项目后续审查。停用后保留来源和内容，便于核对。':
+    '待处理和仅记录的误报均可供符合条件的同分支 MR 复核。只有人工确认沉淀后，案例才可在项目内跨分支检索。';
+  render();
+}
+function render(){
+  const saved=view==='saved',q=keyword.value.trim().toLowerCase();
+  const cases=items.filter(r=>r.saved);
+  const pool=saved?cases:items;
+  const rows=pool.filter(r=>(!project.value||r.project===project.value)&&
+    (!statusFilter.value||statusFilter.value===(saved?savedState(r):r.state))&&
+    [r.title,r.reason,r.project,'#'+r.task,'#'+r.id,r.source,r.type,...(r.saved||[])].join(' ').toLowerCase().includes(q));
+  $('recordCount').textContent=items.length;
+  $('caseCount').textContent=cases.length;
+  $('total').textContent='共 '+rows.length+' 条'+(saved?'案例':'反馈');
+  $('rows').innerHTML=rows.map(r=>{
+    const title=saved?r.saved[0]:r.title, subtitle=saved?r.saved[2]||r.saved[1]:r.reason;
+    const act=saved?'查看案例':r.state===pending?'查看并处理':r.state===published?'查看案例':'查看反馈';
+    return '<tr><td><span class="topic">'+escapeText(title)+'</span><div class="reason">'+escapeText(subtitle)+'</div></td>'+
+      '<td><div class="repo">'+r.project+'</div><div class="sub">任务 <span class="mono">#'+r.task+'</span></div></td>'+
+      (saved?'<td>反馈 <span class="mono">#'+r.id+'</span></td><td>'+tag(savedState(r))+'</td>':
+      '<td>'+r.type+'</td><td>'+sourceTag(r)+'</td><td>'+tag(r.state)+'</td>')+
+      '<td><button class="link" data-id="'+r.id+'" aria-label="'+act+' · 反馈 '+r.id+'">'+act+icon('right')+'</button></td></tr>';
+  }).join('');
+  $('empty').hidden=rows.length>0;
+  const done=!saved&&statusFilter.value===pending&&!project.value&&!q;
+  $('empty').querySelector('h3').textContent=done?'待处理反馈已清空':'没有匹配的记录';
+  $('empty').querySelector('p').textContent=done?'可以在全部反馈中查看此前的处理结果。':'换个关键词，或清空当前筛选。';
+}
+function notify(text){
+  clearTimeout(timer);$('toast').textContent=text;$('toast').hidden=false;
+  timer=setTimeout(()=>$('toast').hidden=true,3200);
+}
+function confirmAction(title,desc,action,callback,danger=false){
+  $('confirmTitle').textContent=title;$('confirmText').textContent=desc;
+  $('yes').textContent=action;$('yes').className=danger?'danger':'primary';
+  $('yes').onclick=()=>{ask.close();callback()};
+  ask.showModal();
+}
+$('no').onclick=()=>ask.close();
+function openPane(title,html,footer){
+  $('drawerTitle').textContent=title;
+  $('meta').textContent=current.project+'   /   任务 #'+current.task+'   /   反馈 #'+current.id;
+  $('body').innerHTML=html;$('foot').innerHTML=footer;
+  if(!drawer.open)drawer.showModal();
+  $('body').scrollTop=0;
+  drawer.querySelector('[data-act=close]').focus({preventScroll:true});
+}
+function evidence(r){
+  return '<section><div class="row spread">'+heading('原审查结论','doc')+tag(r.level)+'</div>'+
+    '<span class="topic">'+r.title+'</span><p>'+r.claim+'</p><div class="ref"><span>'+r.file+'</span><span>'+r.sha+'</span></div>'+
+    (r.fact?'<p class="caption">'+r.fact+'</p>':'')+'</section>'+
+    '<section><div class="row spread">'+heading(r.type==='误报'?'误报依据':'反馈依据','person')+'<span class="row caption">打标来源 '+sourceTag(r)+'</span></div>'+
+    '<div class="callout quote"><p>'+r.reason+'</p>'+(r.evidence?'<p class="caption">'+r.evidence+'</p>':'')+'</div>'+
+    (r.gap?'<div class="callout caution">'+r.gap+'</div>':'')+'</section>';
+}
+const closeButton=button('close','关闭');
+const withdrawButton=button('withdraw','撤回误报','negative push');
+function fieldsList(a){
+  return '<dl>'+a.map((v,i)=>v?'<dt>'+labels[i]+'</dt><dd>'+escapeText(v)+'</dd>':'').join('')+'</dl>';
+}
+function showEntry(){
+  dirty=false;
+  const r=current;
+  if(r.saved&&(view==='saved'||r.state===published)){
+    const blocked=r.state===withdrawn;
+    openPane('项目案例','<section><div class="row spread">'+heading('案例内容','book')+tag(savedState(r))+'</div>'+
+      '<span class="topic">'+escapeText(r.saved[0])+'</span>'+fieldsList(['',...r.saved.slice(1)])+'</section>'+
+      '<section>'+heading('来源与范围','doc')+'<p>仅适用于 '+r.project+' · 按需检索</p>'+
+      '<details><summary>来源反馈 #'+r.id+' · '+r.title+'</summary>'+evidence(r)+'</details>'+
+      (blocked?'<div class="callout caution">来源反馈已撤回，案例不再参与检索。</div>':'')+'</section>',
+      blocked?closeButton:withdrawButton+button('toggle',r.enabled?'停用案例':'恢复使用')+button('edit','编辑案例','primary','edit'));
+    return;
+  }
+  let actions=closeButton,content=evidence(r);
+  if(r.state===pending){
+    content+='<section>'+heading('处理决定','check')+
+      '<p><b>仅记录</b>　保留误报和依据，仍可供同分支复核。</p>'+
+      '<p><b>'+(r.draft?'核对草稿':'整理案例')+'</b>　适合能反复使用的项目经验，确认后才会发布。</p>'+
+      (r.draft?draftSummary(r):'<p class="caption">'+(r.gap?'证据不足时可关闭并保留待处理状态。':'可以直接手填，也可以按需使用平台 AI 辅助整理。')+'</p>')+'</section>';
+    actions=withdrawButton+button('keep','仅记录，不沉淀')+button('edit',r.draft?'核对草稿':'整理案例','primary','edit');
+  }else{
+    const notes={[kept]:'已保留反馈，未发布项目案例。同分支后续 MR 仍可按条件引用。',[withdrawn]:'已停止引用这条反馈。原审查结论和历史审查背景保持不变。',[noted]:'保留原评级与反馈依据，不进入误报沉淀流程。'};
+    content+='<section>'+tag(r.state)+'<p>'+notes[r.state]+'</p></section>';
+    if(r.state===kept)actions=withdrawButton+button('reopen','重新处理','primary');
+  }
+  openPane(r.state===pending?'查看并处理':'查看反馈',content,actions);
+}
+function showEditor(){
+  const r=current,editing=!!r.saved;
+  const data=r.saved||r.draft||['',r.gap?'':r.reason,'','','',''];
+  const inputs=labels.map((label,i)=>{
+    const attrs=' name="part'+i+'" '+(i<2?'required ':'')+'maxlength="'+(i?4000:255)+'"';
+    return '<label>'+label+(i<2?' <span style="color:var(--red)">*</span>':'')+
+      (!i?'<input'+attrs+' value="'+escapeText(data[i])+'" placeholder="写出下次审查应核对的判断规则">':
+        '<textarea rows="'+(i<3?3:2)+'"'+attrs+'>'+escapeText(data[i])+'</textarea>')+'</label>';
+  });
+  openPane(editing?'编辑项目案例':r.draft?'核对草稿':'整理案例',
+    '<section><h3>'+r.title+'</h3><p class="caption">'+r.source+' 打标 · '+r.reason+'</p>'+
+    '<details><summary>查看原结论与代码依据</summary>'+evidence(r)+'</details></section>'+
+    '<section><div id="draftHeader"></div>'+
+    '<div id="preview" hidden class="review"></div>'+
+    '<form class="fields" id="editor">'+inputs.slice(0,3).join('')+'<details id="extra"><summary>补充适用条件、核验证据与例外</summary>'+inputs.slice(3).join('')+'</details></form>'+
+    '<div class="row spread"><p class="caption">仅用于 '+r.project+'</p><p id="size" class="caption"></p></div><p role="alert" id="err"></p></section>',
+    button('back','返回','outline push')+button('save',editing?'确认更新案例':'确认沉淀案例','primary','check'));
+  renderDraftHeader();
+  form=$('editor');
+  form.addEventListener('submit',e=>{e.preventDefault();save()});
+  form.addEventListener('input',()=>{dirty=true;size()});
+  size();
+}
+function values(){return [...form.elements].map(el=>el.value.trim())}
+function size(){
+  const bytes=new TextEncoder().encode(values().map((v,i)=>i&&v?'## '+(i===1?'原误判及原因':labels[i].replaceAll(' ',''))+'\n\n'+v:'').filter(Boolean).join('\n\n')).length;
+  $('size').textContent=bytes+' / 4000 字节';
+  $('err').textContent=bytes>4000?'正文超过限制，请精简后再确认。':'';
+  return bytes;
+}
+function renderDraftHeader(){
+  const r=current;
+  let title='案例内容',hint='手动填写，或使用平台 AI 根据已有材料起草。演示使用预置内容，不访问仓库。';
+  let action=button('assist','AI 辅助整理','outline','spark');
+  if(r.saved){
+    hint='修改仅影响本项目后续检索，保留原反馈和打标来源。';
+    action='';
+  }else if(r.draft){
+    title=draftNames[r.draftOrigin];
+    hint=draftNotes[r.draftOrigin];
+    action=button('preview','查看原稿','outline','doc');
+  }else if(r.gap){
+    hint=r.gap;
+    action='';
+  }
+  $('draftHeader').innerHTML='<div class="row spread">'+heading(title,'book')+action+'</div>'+
+    '<p class="caption'+(r.gap&&!r.saved?' callout caution':'')+'">'+hint+'</p>';
+}
+function assist(){
+  if(current.saved||current.draft||!current.sample)return;
+  current.draft=current.sample;
+  current.draftOrigin='PLATFORM';
+  renderDraftHeader();
+  previewDraft();
+}
+function previewDraft(){
+  const p=$('preview');
+  p.hidden=false;
+  p.innerHTML='<strong>原稿预览</strong><p class="caption">采用后会替换下方表单内容，原始反馈保持不变。</p>'+fieldsList(current.draft)+
+    '<div class="row">'+button('hidePreview','保留当前内容','')+button('apply','采用草稿','primary')+'</div>';
+  p.scrollIntoView({block:'nearest'});
+}
+function applyDraft(){
+  current.draft.forEach((v,i)=>form.elements[i].value=v);
+  dirty=true;size();$('preview').hidden=true;form.elements[0].focus();
+}
+function leave(next){
+  if(dirty)confirmAction('放弃未保存的修改？','当前案例内容尚未保存，原始反馈会保留。','放弃修改',()=>{dirty=false;next()},true);
+  else next();
+}
+function finish(text){
+  dirty=false;drawer.close();render();notify(text);
+}
+function save(){
+  if(!form.reportValidity())return;
+  const data=values();
+  if(size()>4000)return;
+  if(!data[0]||!data[1]){$('err').textContent='请填写案例标题和误判原因。';return}
+  const editing=!!current.saved;
+  confirmAction(editing?'更新项目案例？':'确认沉淀到本项目？',
+    '「'+data[0]+'」\n'+current.project+' · '+(editing&&!current.enabled?'更新后仍为停用状态。':'后续审查可按条件检索这条经验。')+'\n演示结果仅在本页保留。',
+    editing?'确认更新':'确认沉淀',()=>{
+      current.saved=data;if(!editing)current.enabled=true;
+      current.state=published;finish(editing?'案例已更新':'已沉淀，可在「已沉淀案例」查看');
+    });
+}
+const actions={
+  records:()=>changeView('records'),saved:()=>changeView('saved'),
+  clear:()=>{project.value=keyword.value=statusFilter.value='';render()},
+  reset:()=>confirmAction('重置演示？','本页所有修改将还原为初始示例。','重置',()=>{reset();notify('已还原示例数据')}),
+  close:()=>leave(()=>drawer.close()),back:()=>leave(showEntry),
+  edit:showEditor,assist,preview:previewDraft,hidePreview:()=>$('preview').hidden=true,apply:applyDraft,save,
+  keep:()=>{current.state=kept;finish('已仅记录，可筛选「仅记录」重新处理')},
+  reopen:()=>{current.state=pending;render();showEntry()},
+  withdraw:()=>confirmAction('撤回这条误报？','后续审查将不再引用此反馈，关联案例也将停用。原审查结论和历史记录保留。','确认撤回',()=>{
+    current.state=withdrawn;current.enabled=false;finish('已撤回误报');
+  },true),
+  toggle:()=>{
+    const on=current.enabled;
+    confirmAction(on?'停用此案例？':'恢复使用此案例？',on?'本项目后续审查不再检索此案例。来源反馈仍保留，同分支仍可按条件引用。':'本项目后续审查可按适用范围检索此案例。',on?'确认停用':'确认恢复',()=>{
+      current.enabled=!on;finish(on?'案例已停用':'案例已恢复');
+    },on);
+  }
+};
+document.addEventListener('click',event=>{
+  const target=event.target.closest('button');
+  if(!target)return;
+  if(target.dataset.id){
+    current=items.find(r=>r.id===Number(target.dataset.id));
+    showEntry();
+  }else if(target.dataset.act)actions[target.dataset.act]();
+});
+drawer.addEventListener('cancel',e=>{e.preventDefault();actions.close()});
+drawer.addEventListener('click',e=>{if(e.target===drawer&&e.clientX<drawer.getBoundingClientRect().left)actions.close()});
+document.querySelector('.tabs').addEventListener('keydown',e=>{
+  if(['ArrowLeft','ArrowRight'].includes(e.key)){
+    e.preventDefault();changeView(view==='saved'?'records':'saved');$(view).focus();
+  }
+});
+project.onchange=statusFilter.onchange=keyword.oninput=render;
+reset();
+</script>
+</body>
+</html>

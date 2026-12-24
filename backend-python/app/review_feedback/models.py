@@ -43,6 +43,8 @@ class ReviewItemFeedback(Base):
     risk_title: Mapped[str | None] = mapped_column(String(255))
     original_risk_level: Mapped[str | None] = mapped_column(String(32))
     feedback_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    record_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    handling_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     marking_source: Mapped[str | None] = mapped_column(String(16))
     reason_type: Mapped[str | None] = mapped_column(String(64))
     reason_text: Mapped[str | None] = mapped_column(Text)
