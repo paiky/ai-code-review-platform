@@ -261,7 +261,9 @@ def ensure_defaults(db: Session) -> None:
         37,
     )
     _upsert_default_provider(db, "CUSTOM", "自定义 OpenAI-compatible", "OPENAI_CHAT_COMPATIBLE", None, None, None, False, 40)
+    db.flush()
 
+    # 新模板在创建时 flush。已有模板的兼容更新留到写事务提交，避免并发 GET 争抢同一行。
     profile = _upsert_built_in_profile(db, DEFAULT_PROFILE_CODE)
     for profile_code in DEFAULT_PROFILE_DEFINITIONS:
         if profile_code == DEFAULT_PROFILE_CODE:
@@ -276,7 +278,6 @@ def ensure_defaults(db: Session) -> None:
     profile.push_max_changed_files = _default_unlimited(profile.push_max_changed_files, 80)
     profile.push_max_diff_bytes = _default_unlimited(profile.push_max_diff_bytes, 300000)
     profile.push_debounce_seconds = profile.push_debounce_seconds if profile.push_debounce_seconds is not None else 300
-    db.flush()
 
 
 def _upsert_built_in_profile(db: Session, profile_code: str) -> CodeQualityReviewProfile:

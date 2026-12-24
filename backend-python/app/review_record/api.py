@@ -58,7 +58,7 @@ async def rerun_in_place(task_id: int, db: Session = Depends(get_db)) -> dict:
 
 
 @router.get("")
-async def find_review_tasks(
+def find_review_tasks(
     project_id: int | None = Query(default=None, alias="projectId"),
     target_type: str | None = Query(default=None, alias="targetType"),
     trigger_type: str | None = Query(default=None, alias="triggerType"),

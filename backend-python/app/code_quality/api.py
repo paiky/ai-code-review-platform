@@ -69,7 +69,7 @@ async def update_severity_policy(request: SeverityPolicy, db: Session = Depends(
 
 
 @review_router.get("/settings")
-async def get_settings(response: Response, db: Session = Depends(get_db)) -> dict:
+def get_settings(response: Response, db: Session = Depends(get_db)) -> dict:
     from app.auto_fix.api import settings_fields
 
     response.headers["Cache-Control"] = "private, no-store"
@@ -98,7 +98,7 @@ async def test_agent_settings(db: Session = Depends(get_db)) -> dict:
 
 
 @review_router.get("/job-queue")
-async def get_job_queue(db: Session = Depends(get_db)) -> dict:
+def get_job_queue(db: Session = Depends(get_db)) -> dict:
     return ok(service.get_job_queue_response(db))
 
 
@@ -108,7 +108,7 @@ async def cancel_job(job_id: int, db: Session = Depends(get_db)) -> dict:
 
 
 @review_router.get("/failure-notifications")
-async def get_failure_notifications(db: Session = Depends(get_db)) -> dict:
+def get_failure_notifications(db: Session = Depends(get_db)) -> dict:
     return ok(service.get_failure_notifications_response(db))
 
 
@@ -131,7 +131,7 @@ async def cancel_task_jobs(task_id: int, request: dict | None = None, db: Sessio
 
 
 @profile_router.get("")
-async def list_profiles(db: Session = Depends(get_db)) -> dict:
+def list_profiles(db: Session = Depends(get_db)) -> dict:
     from app.code_quality.repository import list_enabled_profiles
 
     return ok(list_enabled_profiles(db))
@@ -143,7 +143,7 @@ async def create_profile(request: CreateReviewProfileRequest, db: Session = Depe
 
 
 @profile_router.get("/{profile_code}")
-async def get_profile(profile_code: str, db: Session = Depends(get_db)) -> dict:
+def get_profile(profile_code: str, db: Session = Depends(get_db)) -> dict:
     return ok(service.get_profile_response(db, profile_code))
 
 
@@ -164,7 +164,7 @@ async def reset_default_prompt(profile_code: str, db: Session = Depends(get_db))
 
 
 @provider_router.get("")
-async def list_providers(db: Session = Depends(get_db)) -> dict:
+def list_providers(db: Session = Depends(get_db)) -> dict:
     return ok(service.list_provider_response(db))
 
 
