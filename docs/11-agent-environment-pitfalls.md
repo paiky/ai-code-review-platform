@@ -275,7 +275,7 @@ docker version
   迁移完成后，核对脚本输出 `Stage 3 deployment completed.`，并复查公网健康检查及 Agent Settings 接口。
 - 若 `Stage 3 deployment completed.` 之后报 `service "agent-worker" is not running container #2`，
   先在运行目录用 `docker compose ps -a agent-worker` 核对实际副本编号。曾有两个健康副本编号为 1 和 4，
-  部署控制台按 `--index 1`、`--index 2` 检查挂载时误报失败。用 `docker compose ps -q agent-worker`
+  旧版部署控制台按 `--index 1`、`--index 2` 检查挂载时误报失败。当前控制台通过 `docker compose ps -q agent-worker`
   核对运行数量，再对每个实际容器执行 `docker exec <容器ID> sh -c 'test -r /workspaces && test -x /workspaces'`。
   同时核对各服务镜像版本、前端 `/api/health`、Agent 开关和在线容量，避免仅凭编号缺口重复升级。
 - Stage 3 升级时，Worker 容器显示 `Started` 但 `onlineCapacity` 持续为 0，可先用

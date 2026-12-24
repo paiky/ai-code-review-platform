@@ -324,9 +324,11 @@ def apply(req, plan, root, upload):
         mounts = workspace_paths(config(target), actual, target)
         workers = [row for row in actual if row[:3] == (target, plan["project"], "agent-worker")]
         require(len(workers) == req["workers"], "Unexpected Worker count or deployment directory.")
-        for replica in range(1, req["workers"] + 1):
-            run(compose(target) + ["exec", "-T", "--index", str(replica), "agent-worker",
-                                   "sh", "-c", "test -r /workspaces && test -x /workspaces"])
+        # Compose replica numbers can have gaps after scaling.
+        worker_ids = output(compose(target) + ["ps", "-q", "agent-worker"]).split()
+        require(len(worker_ids) == req["workers"], "Unexpected running Worker count.")
+        for worker_id in worker_ids:
+            run(["docker", "exec", worker_id, "sh", "-c", "test -r /workspaces && test -x /workspaces"])
         for attempt in range(10):
             result = subprocess.call(compose(target) + ["exec", "-T", "frontend", "wget", "-q", "-T", "3",
                                                         "-O", "/dev/null", "http://127.0.0.1/api/health"])
