@@ -38,3 +38,11 @@
 最小人工复现：在测试项目的固定 Push 提交中同时修改文本代码和二进制图片，触发审查后查看 `AGENT_BINARY_PATHS_EXCLUDED` 及 `AGENT_QUEUED` 的纳入/排除计数；分组界面应只对文本文件生成组。再以一份可用文本 Diff 和一份缺失文本 Diff 发起手工审查，确认仅缺失文件未完成且总结果 PARTIAL。纯二进制提交应为 SKIPPED，不生成 Worker Job。上述步骤不应直接对生产任务执行。
 
 未新增、修改或运行单元测试；未连接真实 GitLab、模型或钉钉，未在生产数据库写入或重审任务 2825。实际模型分组效果、生产发布及原任务复核留给部署验收。
+
+## Push 2917 的固定提交取材修复
+
+任务 2917 的 GitLab Compare 返回 271 条记录，前 100 条有正文，其中 9 个文件为二进制。旧 Push 首审在 Backend 逐文件补取时，1 MiB 内联总额度只剩 512 字节，45 个文件无法放入。命令设置的同值 `core.bigFileThreshold` 还使 Git 对 `project.pbxproj` 只返回二进制提示，最终覆盖 216/262。
+
+Chat Completions 和 Responses 的 Push 首审、原地重跑和 AI 重试在具备有效非零 before/after SHA 时使用 [本地 Git 协议](03-api-contract.md)。Backend 核对固定区间的文件清单与重命名，无法对齐时返回 `REVIEW_VERSION_UNAVAILABLE`。Worker 从冻结工作树按每批 32 个路径读取，沿用单文件 8 MiB、累计 32 MiB 的材料上限。缺少有效提交范围的 Push 继续使用原派发方式。发布时先更新 Worker，再更新 Backend，使 Push 组失败时两端均按派发记录保留成功组。
+
+隔离复验使用原事件摘要和提交区间 `659e37cc..a92be419`，以 SQLite 保存结果，模型和通知使用替身。自动入口与 AI 重试均应在 `AGENT_QUEUED` 看到 `LOCAL_GIT` 和零内联字节。两次回放均读取 262 个文件，缺失 0 个，`project.pbxproj` 文本进入审查请求。模拟一个 10 文件组超时后，结果为 `PARTIAL`，已审 252 个文件。另核对了敏感旧路径、纯重命名、清单不一致、全零 before SHA 和 MR 回传校验。

@@ -866,9 +866,10 @@ def run_grouped_review(
             entry["promptAudit"] = prompt_audit[index - 1]
         coverage.append(entry)
     partial = bool(failed_reasons)
+    allow_group_failures = context_review and (not local_git or case.get("triggerType") == "GITLAB_PUSH_WEBHOOK")
     for error in failed_reasons:
         if not covered_paths or not (
-            (context_review and not local_git and error in GROUP_FAILURE_REASONS)
+            (allow_group_failures and error in GROUP_FAILURE_REASONS)
             or (allow_partial and error in MISSING_DIFF_REASONS)
         ):
             return {**result, "status": "FAILED", "errorCode": error}

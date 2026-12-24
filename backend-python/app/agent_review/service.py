@@ -33,7 +33,6 @@ from app.agent_review.schemas import (
     CONTEXT_REVIEW_RUNNER_VERSIONS,
     LOCAL_GIT_REVIEW_CAPABILITY,
     LOCAL_GIT_REVIEW_RUNNER_VERSION,
-    PARTIAL_DIFF_REVIEW_CAPABILITY,
     PARTIAL_DIFF_REVIEW_RUNNER_VERSION,
     AgentConversationTurnEvent,
     parse_agent_conversation_events,
@@ -233,16 +232,11 @@ def enqueue_agent_review(
     runtime = repository.selected_agent_runtime_snapshot(db)
     runner_type = runtime.get("runnerType")
     unified_review = runner_type in {OPENAI_CHAT_RUNNER, OPENAI_RESPONSES_RUNNER}
-    local_git = unified_review and task.trigger_type == "GITLAB_MR_WEBHOOK"
-    fixed_diff_retry = (unified_review and comparison_mode and task.trigger_type == "GITLAB_PUSH_WEBHOOK"
-                        and _has_fixed_commit_range(task.before_sha, task.after_sha))
-    required_capability = CONTEXT_REVIEW_CAPABILITY
-    if local_git:
-        if not _has_fixed_commit_range(task.before_sha, task.after_sha):
-            raise AppError("REVIEW_VERSION_UNAVAILABLE", "MR 缺少固定的 base/head 提交", 409)
-        required_capability = LOCAL_GIT_REVIEW_CAPABILITY
-    elif fixed_diff_retry:
-        required_capability = PARTIAL_DIFF_REVIEW_CAPABILITY
+    fixed_range = _has_fixed_commit_range(task.before_sha, task.after_sha)
+    if unified_review and task.trigger_type == "GITLAB_MR_WEBHOOK" and not fixed_range:
+        raise AppError("REVIEW_VERSION_UNAVAILABLE", "MR 缺少固定的 base/head 提交", 409)
+    local_git = unified_review and fixed_range and task.trigger_type in {"GITLAB_MR_WEBHOOK", "GITLAB_PUSH_WEBHOOK"}
+    required_capability = LOCAL_GIT_REVIEW_CAPABILITY if local_git else CONTEXT_REVIEW_CAPABILITY
     capabilities = (required_capability,) if unified_review else ()
     if not repository.worker_capability_online(db, PROMPT_CAPABILITY, runner_type, *capabilities):
         raise AppError("AGENT_REVIEW_UNAVAILABLE", "No compatible Worker supports Agent prompt snapshots for this Runtime", 409)
@@ -278,8 +272,8 @@ def enqueue_agent_review(
             mark_review_failed=mark_review_failed, frozen_head=True,
         )
         if (task.before_sha, task.after_sha) != (base_sha, head_sha):
-            raise AppError("REVIEW_VERSION_CHANGED", "准备工作树期间 MR 提交已变化，请重新执行审阅", 409)
-        files, excluded_rename_paths = _frozen_mr_files(task, project, worktree, request)
+            raise AppError("REVIEW_VERSION_CHANGED", "准备工作树期间提交已变化，请重新执行审阅", 409)
+        files, excluded_rename_paths = _frozen_review_files(task, project, worktree, request)
         if files is not request.get("changedFileDetails"):
             version_files = files
             request = {**request, "changedFiles": [file["path"] for file in files], "changedFileDetails": files,
@@ -301,7 +295,7 @@ def enqueue_agent_review(
         )
     diff_text = _filter_review_diff(request, changed_files, allow_unheaded=not excluded_files)
     fixed_diff_snapshot = None
-    if fixed_diff_retry or (local_git and comparison_mode):
+    if local_git and comparison_mode:
         diff_text, fixed_diff_snapshot = _prepare_fixed_retry_diff(task, request, changed_files, diff_text)
     elif local_git:
         included_paths = set(changed_files)
@@ -347,7 +341,7 @@ def enqueue_agent_review(
             raise AppError("AGENT_NO_TEXT_DIFF_FILES", "变更文件仅含二进制或已隔离路径，没有可审查的文本文件", 409)
         diff_text = _filter_review_diff({"diffText": diff_text}, changed_files)
         diff_bytes = 0 if local_git else len(diff_text.encode("utf-8"))
-    if task.trigger_type == "GITLAB_PUSH_WEBHOOK":
+    if task.trigger_type == "GITLAB_PUSH_WEBHOOK" and not local_git:
         diff_text = _complete_push_diff(
             task, worktree, changed_files, diff_text, changed_file_details=request.get("changedFileDetails"),
         )
@@ -502,6 +496,8 @@ def enqueue_agent_review(
         if fixed_diff_snapshot is not None:
             # Keep the frozen input compatible with Workers already supporting MR retry.
             input_case["fixedMrDiff"] = fixed_diff_snapshot
+            if task.trigger_type == "GITLAB_PUSH_WEBHOOK":
+                input_case["triggerType"] = task.trigger_type
         if unified_review:
             if os.getenv("AGENT_REVIEW_GROUP_PLAN", "true").lower() == "true":
                 input_case["groupPlanEnabled"] = True
@@ -941,7 +937,8 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         if isinstance(input_payload.get("runtimeSnapshot"), dict)
         else {}
     )
-    changed_files = ((input_payload.get("case") or {}).get("changedFiles") or [])
+    case = input_payload.get("case") or {}
+    changed_files = case.get("changedFiles") or []
     partial = run_summary.get("status") == "PARTIAL"
     terminal_status = "PARTIAL" if partial else "SUCCEEDED"
     covered_paths = changed_files
@@ -956,8 +953,11 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
         if run.runner_version in GROUPED_RUNNER_CAPABILITIES:
             covered_paths, missing = validate_group_coverage(
                 run_summary.get("groupCoverage"), changed_files, partial=partial,
-                allow_group_failures=run.runner_version != LOCAL_GIT_REVIEW_RUNNER_VERSION,
-                allow_missing_diff=bool((input_payload.get("case") or {}).get("fixedMrDiff") and (
+                allow_group_failures=(
+                    run.runner_version != LOCAL_GIT_REVIEW_RUNNER_VERSION
+                    or case.get("triggerType") == "GITLAB_PUSH_WEBHOOK"
+                ),
+                allow_missing_diff=bool(case.get("fixedMrDiff") and (
                     run.runner_version == LOCAL_GIT_REVIEW_RUNNER_VERSION
                     or (run.runner_version == PARTIAL_DIFF_REVIEW_RUNNER_VERSION and run.comparison_mode)
                 )),
@@ -965,10 +965,9 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
             if partial:
                 coverage = _partial_review_coverage(len(covered_paths), missing)
         card = validate_review_card(request.get("reviewCard"), covered_paths,
-                                    three_tier=bool((input_payload.get("case") or {}).get("severityPolicy")))
+                                    three_tier=bool(case.get("severityPolicy")))
         conflicts = []
         if "ruleConflicts" in run_summary:
-            case = input_payload.get("case") or {}
             if not case.get("ruleConflictRules") or run.runner_version not in CONTEXT_REVIEW_RUNNER_VERSIONS:
                 raise ValueError("ruleConflicts not enabled for this execution")
             if len(card["findings"]) != len(request["reviewCard"]["findings"]):
@@ -1019,7 +1018,7 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
                 )
             ),
         }
-    if policy := (input_payload.get("case") or {}).get("severityPolicy"):
+    if policy := case.get("severityPolicy"):
         result.setdefault("reviewSnapshot", {})["severityPolicy"] = policy
     record_execution(db, run.id, claim_attempt, input_payload, run_summary)
     repository.finish_agent_records(
@@ -1038,7 +1037,6 @@ def complete_job(db: Session, job_id: int, request: dict[str, Any]) -> dict[str,
     successful_groups = [
         group for group in run_summary.get("groupCoverage", []) if group["status"] == "SUCCESS"
     ] if run.runner_version in GROUPED_RUNNER_CAPABILITIES else []
-    case = input_payload.get("case") or {}
     validation_diff = str(case.get("diff") or "")
     original_diff_paths = None
     worktree = None
@@ -1801,7 +1799,7 @@ def _prepare_agent_worktree_with_progress(
     try:
         worktree = _ensure_worktree(task, project, frozen_head=frozen_head)
         if frozen_head and not _worktree_matches_head(worktree, task.after_sha):
-            raise AppError("AGENT_MR_WORKTREE_MISMATCH", "MR 工作树与冻结提交不一致", 409)
+            raise AppError("AGENT_MR_WORKTREE_MISMATCH", "工作树与冻结提交不一致", 409)
     except Exception as exception:
         wrapped = _persist_dispatch_failure(
             db,
@@ -2132,7 +2130,7 @@ def _worktree_git_dir_relative(worktree: Path, root: Path) -> str | None:
         return None
 
 
-def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request: dict) -> tuple[list[dict], set[str]]:
+def _frozen_review_files(task: ReviewTask, project: Project, worktree: Path, request: dict) -> tuple[list[dict], set[str]]:
     # Compare only names here. The Worker reads the patch bodies, from the same two object IDs.
     try:
         output = subprocess.run(
@@ -2153,7 +2151,7 @@ def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request
             elif status == "D":
                 deleted.add(path)
     except (OSError, UnicodeError, StopIteration, subprocess.SubprocessError) as exception:
-        raise AppError("REVIEW_VERSION_UNAVAILABLE", "无法读取 MR 固定提交的文件清单", 409) from exception
+        raise AppError("REVIEW_VERSION_UNAVAILABLE", "无法读取固定提交的文件清单", 409) from exception
 
     def matches(files: list[dict]) -> bool:
         aliases = {f.get("path"): f.get("oldPath") or f.get("path") for f in files if isinstance(f, dict)}
@@ -2163,24 +2161,27 @@ def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request
     if matches(supplied) and set(_changed_file_paths(request)) == frozen.keys():
         return supplied, set()
     overflow = False
-    try:
-        files = gitlab_client.list_merge_request_version_diffs(
-            project.git_project_id, task.external_source_id, task.before_sha, task.after_sha, require_complete=True,
-        )
-    except gitlab_client.GitLabDiffOverflowError as exception:
-        files = exception.files
-        overflow = True
-    if matches(files):
-        return files, set()
+    files = supplied
+    if task.trigger_type == "GITLAB_MR_WEBHOOK":
+        try:
+            files = gitlab_client.list_merge_request_version_diffs(
+                project.git_project_id, task.external_source_id, task.before_sha, task.after_sha, require_complete=True,
+            )
+        except gitlab_client.GitLabDiffOverflowError as exception:
+            files = exception.files
+            overflow = True
+        if matches(files):
+            return files, set()
 
-    by_path = {file["path"]: file for file in files}
+    by_path = {file["path"]: file for file in files if isinstance(file, dict) and file.get("path")}
     if len(by_path) != len(files):
-        raise AppError("REVIEW_VERSION_UNAVAILABLE", "MR 文件清单与固定提交不一致", 409)
+        raise AppError("REVIEW_VERSION_UNAVAILABLE", "文件清单与固定提交不一致", 409)
     excluded = set()
     # GitLab paired a rename that the Worker's Git will read as separate patches.
     for file in files:
         old, new = file.get("oldPath"), file["path"]
-        if file.get("renamedFile") and old in deleted and new in added and old not in by_path:
+        renamed = file.get("renamedFile") or file.get("changeType") == "RENAMED"
+        if renamed and old in deleted and new in added and old not in by_path:
             allowed_paths, denied_paths = _partition_review_paths([old, new])
             if denied_paths:
                 excluded.update(allowed_paths)
@@ -2191,8 +2192,10 @@ def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request
     # Git paired a rename that GitLab recorded as separate patches. Overflow can omit either side.
     for new, old in frozen.items():
         if new != old:
-            deleted_old = by_path.get(old, {}).get("deletedFile") or (overflow and old not in by_path)
-            added_new = by_path.get(new, {}).get("newFile") or (overflow and new not in by_path)
+            previous = by_path.get(old, {})
+            current = by_path.get(new, {})
+            deleted_old = previous.get("deletedFile") or previous.get("changeType") == "DELETED" or (overflow and not previous)
+            added_new = current.get("newFile") or current.get("changeType") == "ADDED" or (overflow and not current)
             if deleted_old and added_new:
                 by_path.pop(old, None)
                 by_path[new] = {"path": new, "oldPath": old, "renamedFile": True}
@@ -2201,7 +2204,7 @@ def _frozen_mr_files(task: ReviewTask, project: Project, worktree: Path, request
 
     aligned = list(by_path.values())
     if not matches(aligned):
-        raise AppError("REVIEW_VERSION_UNAVAILABLE", "MR 文件清单与固定提交不一致", 409)
+        raise AppError("REVIEW_VERSION_UNAVAILABLE", "文件清单与固定提交不一致", 409)
     if overflow:
         _LOGGER.info("GitLab MR diff overflow taskId=%s gitlabFiles=%s localFiles=%s", task.id, len(files), len(frozen))
     return aligned, excluded
