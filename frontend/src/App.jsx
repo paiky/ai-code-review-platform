@@ -2619,7 +2619,30 @@ function excerptRows(hunks, hasLocation, inRange) {
   return contextMatch || [];
 }
 
-function FindingDiffExcerpt({ finding, changedFile, taskId, canExpand }) {
+function findingRiskText(body) {
+  const text = cleanAiMarkdown(body).trim();
+  const lead = text.match(/^.*?(?:。|\.(?=\s)|$)/m)[0];
+  return { lead, detail: text.slice(lead.length).trim() };
+}
+
+function FindingRiskDescription({ risk, selectedLine, onSelectLine }) {
+  const renderText = text => !onSelectLine ? text : text.split(/(第\s*\d+(?:\s*[-–—至、，,]\s*\d+)*\s*行)/g).map((part, i) =>
+    i % 2 === 0 ? part : <span key={i}>{part.split(/(\d+)/g).map((token, j) =>
+      j % 2 === 0 || Number(token) < 1 ? token : (
+        <button type="button" key={j} className="finding-line-link" title={`在当前文件查看第 ${token} 行`}
+          aria-pressed={selectedLine === Number(token)} onClick={() => onSelectLine(Number(token))}>{token}</button>
+      )
+    )}</span>
+  );
+  return (
+    <Paragraph className="review-finding-copy">
+      {risk.lead ? renderText(risk.lead) : '本条审查结果未记录风险描述。'}
+      {risk.detail && <span className="finding-risk-detail">{renderText(risk.detail)}</span>}
+    </Paragraph>
+  );
+}
+
+function FindingDiffExcerpt({ finding, risk, changedFile, taskId, canExpand }) {
   const location = findingDiffLocation(finding, changedFile);
   const verified = location === finding.anchor?.location;
   const { startLine, endLine, side } = location;
@@ -2658,15 +2681,6 @@ function FindingDiffExcerpt({ finding, changedFile, taskId, canExpand }) {
   }
   const label = codeLocationText(location.filePath, startLine, endLine);
   const language = diffLanguageForPath(location.filePath);
-  const description = cleanAiMarkdown(finding.body);
-  const riskCopy = changedFile && description.split(/(第\s*\d+(?:\s*[-–—至、，,]\s*\d+)*\s*行)/g).map((part, i) =>
-    i % 2 === 0 ? part : <span key={i}>{part.split(/(\d+)/g).map((token, j) =>
-      j % 2 === 0 || Number(token) < 1 ? token : (
-        <button type="button" key={j} className="finding-line-link" title={`在当前文件查看第 ${token} 行`}
-          aria-pressed={selectedLine === Number(token)} onClick={() => setSelectedLine(Number(token))}>{token}</button>
-      )
-    )}</span>
-  );
   let emptyText = '已保存的 Diff 未包含可定位的代码片段。';
   if (!changedFile) emptyText = '未匹配到唯一的变更文件。';
   else if (showSource) {
@@ -2702,12 +2716,12 @@ function FindingDiffExcerpt({ finding, changedFile, taskId, canExpand }) {
         </div>}
       </section>
       <section className="finding-inspection-panel">
-        <h4>问题定位与风险说明</h4>
+        <h4>为什么有风险</h4>
         <div className="finding-risk-description">
+          <FindingRiskDescription risk={risk} selectedLine={selectedLine} onSelectLine={changedFile && setSelectedLine} />
           {startLine > 0 && <strong title={label}>
             {verified ? '已核验位置' : '参考位置'} · {side === 'OLD' ? '变更前' : '变更后'}第 {startLine}{endLine > startLine && `–${endLine}`} 行
           </strong>}
-          <Paragraph className="review-finding-copy">{description ? riskCopy || description : '本条审查结果未记录风险描述。'}</Paragraph>
         </div>
       </section>
     </div>
@@ -5410,6 +5424,9 @@ function CodeQualityReviewView({
               const fixPreviewBusy = fixPreviewStatus === 'RUNNING' || fixPreviewStatus === 'QUEUED';
               const fixPreviewLoading = fixPreviewLoadingIndex === index || fixPreviewStatus === 'RUNNING';
               const filePath = finding.filePath || '';
+              const title = cleanAiMarkdown(finding.title).trim();
+              const risk = findingRiskText(finding.body);
+              const preview = risk.lead.replace(/[。.]$/, '') === title.replace(/[。.]$/, '') ? risk.detail : risk.lead;
               const changedFile = findChangedFileForFinding(finding, changedFilesSummary);
               const fileNameStart = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1;
               const findingLocation = codeLocationText(filePath, finding.startLine, finding.endLine);
@@ -5440,8 +5457,11 @@ function CodeQualityReviewView({
                     <span className="review-finding-title">
                       <Tag color={severityColor(finding.severity)}>{severityLabel(finding.severity)}</Tag>
                       {showAssessment && finding.category && <Text type="secondary">{categoryLabel(finding.category)}</Text>}
-                      <Text className="review-finding-subject" strong>{cleanAiMarkdown(finding.title) || '未命名问题'}</Text>
+                      <Text className="review-finding-subject" strong>{title || '未命名问题'}</Text>
                     </span>
+                    {!activeFindingIndexes.includes(index) && preview && (
+                      <span className="review-finding-preview">{preview}</span>
+                    )}
                     {filePath && (
                       <Text
                         type="secondary"
@@ -5470,8 +5490,8 @@ function CodeQualityReviewView({
                       {feedback.reasonText && <p>{feedback.reasonText}</p>}
                     </section>}
                     {filePath ? <FindingDiffExcerpt key={`${taskId}:${filePath}:${finding.anchor?.location?.side || ''}`}
-                      finding={finding} changedFile={changedFile} taskId={taskId} canExpand={diffContextCapabilities?.diff} />
-                      : finding.body && <Paragraph className="review-finding-copy">{cleanAiMarkdown(finding.body)}</Paragraph>}
+                      finding={finding} risk={risk} changedFile={changedFile} taskId={taskId} canExpand={diffContextCapabilities?.diff} />
+                      : finding.body && <FindingRiskDescription risk={risk} />}
                     {finding.suggestion && (
                       <div className="review-finding-suggestion">
                         <Text strong>修复建议</Text>

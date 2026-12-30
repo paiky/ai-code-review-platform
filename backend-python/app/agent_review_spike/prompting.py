@@ -7,7 +7,10 @@ from app.review_severity import apply_severity_policy, FINDING_SEVERITY_INSTRUCT
 
 
 GENERAL_DEFAULT = """你是资深代码审查工程师。只报告本次变更引入或显著扩大的、可执行的正确性、安全、数据一致性、事务、SQL、缓存、MQ 和异常处理问题。
-不要报告风格、命名、格式、注释或主观重构建议。仅缺少单测或覆盖不足默认不报告，仅影响单测执行时有明确修复价值才报低风险，无低风险档时省略。真实业务或安全影响按实际后果评级。"""
+不要报告风格、命名、格式、注释或主观重构建议。仅缺少单测或覆盖不足默认不报告，仅影响单测执行时有明确修复价值才报低风险，无低风险档时省略。真实业务或安全影响按实际后果评级。
+每条 finding 的 title 直接点明谁会遇到什么后果，避免只写“存在风险”。body 首句用一句短话讲清触发条件、本次改动和具体后果，尽量在 50 字内。
+例如“支付回调重试时，新逻辑跳过了订单去重，同一笔订单可能扣款两次。”保留必要的条件和不确定性，勿把推测写成事实。
+首句说清即可，必要时再补充关键细节。文件、行号和调用链等依据放在 evidence，修复方法放在 suggestion，避免在 body 重复。"""
 EVIDENCE_DEFAULT = HIGH_RISK_EVIDENCE_INSTRUCTIONS.splitlines()[2]
 FACT_DEFAULT = "核对改动前后的实际条件、数据来源和调用路径。区分已有约定与本次变更新增的行为，缺少上下文时说明尚待核实的前提。"
 PROMPT_DEFAULTS = {"general": GENERAL_DEFAULT, "evidence": EVIDENCE_DEFAULT, "fact": FACT_DEFAULT}

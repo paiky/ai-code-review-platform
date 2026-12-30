@@ -1031,7 +1031,7 @@ body {
 }
 
 .with-assessment .review-finding-subject {
-  flex-basis: 100%;
+  flex: 1;
   font-size: 17px;
   line-height: 1.45;
 }
@@ -1045,11 +1045,15 @@ body {
 .assessment-single { grid-area: action; }
 .assessment-scope { max-width: min(420px, 75vw); max-height: 250px; overflow: auto; padding-left: 20px; margin: 0; }
 .review-findings-card .ant-card-head-wrapper { flex-wrap: wrap; gap: 6px; padding-block: 6px; }
+.review-findings-card .ant-card-head-title { flex-basis: max-content; }
 .finding-feedback-result { background: #f6f9fc; border: 1px solid #cedbea; border-inline-start: 3px solid #6684ab; border-radius: 8px; padding: 12px 15px; }
 .finding-feedback-result > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .finding-feedback-result p { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid #dfe7ef; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @container (max-width: 650px) {
+  .with-assessment .review-finding-subject {
+    flex-basis: 100%;
+  }
   .review-finding-list .with-assessment > .ant-collapse-header {
     grid-template-columns: minmax(0, 1fr) 32px;
     grid-template-areas: "title title" "action toggle";
@@ -1087,6 +1091,15 @@ body {
 .review-finding-title .ant-typography {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.review-finding-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: #354152;
 }
 
 .review-finding-location {
@@ -1203,15 +1216,22 @@ body {
   background: #e1edff;
 }
 
+.finding-risk-detail {
+  display: block;
+  margin-top: 6px;
+  color: #526174;
+}
+
 .finding-risk-description > strong {
   display: block;
-  margin-bottom: 6px;
+  margin-top: 6px;
   color: #345c8a;
   font-size: 12px;
 }
 
 @container (max-width: 760px) {
   .finding-inspection { grid-template-columns: minmax(0, 1fr); }
+  .finding-inspection-panel:last-child { grid-row: 1; }
 }
 
 .review-finding-actions {
